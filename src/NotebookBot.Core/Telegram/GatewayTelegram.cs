@@ -223,10 +223,11 @@ public sealed class GatewayTelegram
                 avaliacaoD20.AgendamentosPreservados,
                 async () =>
                 {
-                    var respostaMutavel = _roteador.ProcessarComando(
+                    var respostaMutavel = await _roteador.ProcessarComandoAsync(
                         comandoNormalizado,
                         status,
-                        avaliacaoD20.AgendamentosPreservados.Count);
+                        avaliacaoD20.AgendamentosPreservados.Count,
+                        cancellationToken).ConfigureAwait(false);
 
                     await EnviarRespostaMensagemAsync(atualizacao.ChatId, token, respostaMutavel, cancellationToken)
                         .ConfigureAwait(false);
@@ -241,10 +242,11 @@ public sealed class GatewayTelegram
                 cancellationToken).ConfigureAwait(false);
         }
 
-        var respostaTexto = _roteador.ProcessarComando(
+        var respostaTexto = await _roteador.ProcessarComandoAsync(
             comandoNormalizado,
             status,
-            avaliacaoD20.AgendamentosPreservados.Count);
+            avaliacaoD20.AgendamentosPreservados.Count,
+            cancellationToken).ConfigureAwait(false);
 
         await EnviarRespostaMensagemAsync(atualizacao.ChatId, token, respostaTexto, cancellationToken)
             .ConfigureAwait(false);
@@ -268,10 +270,11 @@ public sealed class GatewayTelegram
         // Navegação em painel antigo é sempre permitida para o proprietário autenticado.
         if (RoteadorComandosTelegram.EhCallbackNavegacaoPainel(atualizacao.DadosCallback))
         {
-            var respostaNav = _roteador.ProcessarCallback(
+            var respostaNav = await _roteador.ProcessarCallbackAsync(
                 atualizacao.DadosCallback,
                 status,
-                agendamentosAtuais.Count);
+                agendamentosAtuais.Count,
+                cancellationToken).ConfigureAwait(false);
 
             await ResponderCallbackEMensagemAsync(
                 atualizacao,

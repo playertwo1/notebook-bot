@@ -4,7 +4,7 @@
 
 | Etapa | Escopo | Estado | Índice |
 |---|---|---|---|
-| **Windows (N0–N9)** | Fundação `.NET 10` C#, serviço Windows + bandeja WPF, Telegram privado, sensores, energia/tampa/perfis, apps/agentes, automações, histórico SQLite/relatórios, UI completa e instalador/QA (sem WoL/`/ligar` por D17) | N0 concluída em 13/12/2026 (CP0 aprovado); N1 concluída no escopo automatizado em 13/12/2026 (CP1 aceito, 45/45 TRX, sem instalação ou UI real); N2 em andamento (CP2 pendente); N3–N9 não iniciadas | [WINDOWS.md](docs/roadmap/WINDOWS.md) |
+| **Windows (N0–N9)** | Fundação `.NET 10` C#, serviço Windows + bandeja WPF, Telegram privado, sensores, energia/tampa/perfis, apps/agentes, automações, histórico SQLite/relatórios, UI completa e instalador/QA (sem WoL/`/ligar` por D17) | N0 concluída em 13/12/2026 (CP0 aprovado); N1 concluída no escopo automatizado em 13/12/2026 (CP1 aceito, 45/45 TRX, sem instalação ou UI real); N2 concluída no escopo automatizado em 13/12/2026 (CP2 aceito, 67/67 TRX, sem Telegram real, SCM ou WPF real); N3 em andamento (CP3 pendente); N4–N9 não iniciadas | [WINDOWS.md](docs/roadmap/WINDOWS.md) |
 
 ## Documentos de apoio
 

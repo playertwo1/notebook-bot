@@ -5,7 +5,9 @@ using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
+using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Telegram;
+using NotebookBot.Service.Telemetria;
 
 namespace NotebookBot.Service;
 
@@ -72,6 +74,25 @@ public static class ConfiguracaoServicoNotebookBot
             return new TransporteTelegramBotApi();
         });
         services.AddSingleton<IRelogio, RelogioSistema>();
+        services.AddSingleton(OpcoesColetaTelemetria.Padrao);
+        services.AddSingleton<IColetorDesempenho, ColetorDesempenhoWindows>();
+        services.AddSingleton<IColetorBateria, ColetorBateriaWindows>();
+        services.AddSingleton<IColetorTermico, ColetorTermicoWindows>();
+        services.AddSingleton<IColetorRede, ColetorRedeWindows>();
+        services.AddSingleton<IColetorSamsung, ColetorSamsungWindows>();
+        services.AddSingleton<IAgregadorTelemetria>(sp =>
+        {
+            var opcoesColeta = sp.GetRequiredService<OpcoesColetaTelemetria>();
+            return new AgregadorTelemetria(
+                sp.GetRequiredService<IRelogio>(),
+                sp.GetRequiredService<IColetorDesempenho>(),
+                sp.GetRequiredService<IColetorBateria>(),
+                sp.GetRequiredService<IColetorTermico>(),
+                sp.GetRequiredService<IColetorRede>(),
+                sp.GetRequiredService<IColetorSamsung>(),
+                opcoesColeta.TimeoutPorColetor,
+                opcoesColeta.Limiares);
+        });
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();
@@ -81,6 +102,7 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton<ServidorIpcNamedPipe>();
         services.AddHostedService<NotebookBotWorker>();
         services.AddHostedService<TelegramPollingWorker>();
+        services.AddHostedService<ColetorTelemetriaWorker>();
 
         return services;
     }

@@ -1,6 +1,6 @@
 # Etapa: Windows (Notebook Bot)
 
-**Estado:** N0 concluída em 13/12/2026 (CP0 aprovado); N1 concluída no escopo automatizado em 13/12/2026 (CP1 aceito, 45/45 TRX, sem instalação ou UI real); N2 em andamento (CP2 pendente); N3–N9 não iniciadas. Atualizado em 13/12/2026.
+**Estado:** N0 concluída em 13/12/2026 (CP0 aprovado); N1 concluída no escopo automatizado em 13/12/2026 (CP1 aceito, 45/45 TRX, sem instalação ou UI real); N2 concluída no escopo automatizado em 13/12/2026 (CP2 aceito, 67/67 TRX, sem Telegram real, SCM ou WPF real); N3 em andamento (CP3 pendente); N4–N9 não iniciadas. Atualizado em 13/12/2026.
 
 **Objetivo:** Entregar o aplicativo Windows completo (serviço + bandeja WPF) e bot privado no Telegram em pt-BR para o **Notebook Bot**, excluindo definitivamente despertar remoto/Wake-on-LAN (`D17`) e abandonando qualquer integração que dependa de hardware/servidor auxiliar (`D14`, `D16`).
 
@@ -12,8 +12,8 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 |---|---|---|---|---|
 | N0 | Solução `.NET 10` Windows (`Core`, `Worker`, `WPF`, `xUnit`), build `Release`, isolamento e regra `D20` testada | CP0 | Concluída (13/12/2026) | [N0 — Fundação](windows/N0-FUNDACAO.md) |
 | N1 | Serviço Windows automático com recuperação e IPC local seguro autenticado com a bandeja WPF | CP1 | Concluída no escopo automatizado (13/12/2026; 45/45 TRX) | [N1 — Serviço, Bandeja e IPC](windows/N1-SERVICO-BANDEJA-IPC.md) |
-| N2 | Vínculo local seguro (`D10`), token protegido por DPAPI e pipeline Telegram com expiração (`D20`) | CP2 | Em andamento | [N2 — Vínculo e Telegram](windows/N2-VINCULO-TELEGRAM.md) |
-| N3 | Coleta isolada de CPU, GPU, RAM, SSD, bateria, rede e sensores Samsung com falhas degradadas | CP3 | Não iniciada | [N3 — Sensores](windows/N3-SENSORES.md) |
+| N2 | Vínculo local seguro (`D10`), token protegido por DPAPI e pipeline Telegram com expiração (`D20`) | CP2 | Concluída no escopo automatizado (13/12/2026; 67/67 TRX; sem Telegram real, SCM ou WPF real) | [N2 — Vínculo e Telegram](windows/N2-VINCULO-TELEGRAM.md) |
+| N3 | Coleta isolada de CPU, GPU, RAM, SSD, bateria, rede e sensores Samsung com falhas degradadas | CP3 | Em andamento (CP3 pendente) | [N3 — Sensores](windows/N3-SENSORES.md) |
 | N4 | Controle de tela sem bloqueio, tampa, modos (`/autonomo`, `/transporte`) e 8 perfis (`D6`, `D7`) | CP4 | Não iniciada | [N4 — Energia, Tampa e Perfis](windows/N4-ENERGIA-TAMPA-PERFIS.md) |
 | N5 | Gestão de apps autorizados, grupos, recuperação e acompanhamento de agentes/OpenUsage (`D5`) | CP5 | Não iniciada | [N5 — Apps e Agentes](windows/N5-APPS-AGENTES.md) |
 | N6 | Modo `/inteligente` e agendamentos protegidos com políticas configuráveis (`D7`, `D11`, `D12`) | CP6 | Não iniciada | [N6 — Automações](windows/N6-AUTOMACOES.md) |

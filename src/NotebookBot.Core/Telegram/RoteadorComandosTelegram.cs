@@ -1,9 +1,10 @@
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Telemetria;
 
 namespace NotebookBot.Core.Telegram;
 
 /// <summary>
-/// Roteador base de comandos em pt-BR para a fase N2 (D17, D18, D21).
+/// Roteador base de comandos em pt-BR para as fases N2/N3 (D3, D17, D18, D21).
 /// Proibido conter comando de despertar remoto/WoL (D17) ou infraestrutura auxiliar (D14, D16).
 /// </summary>
 public sealed class RoteadorComandosTelegram
@@ -11,6 +12,13 @@ public sealed class RoteadorComandosTelegram
     public const string PrefixoControleCallback = "controle:";
     public const string PrefixoConfirmacaoCallback = "confirmar:";
     public const string PrefixoCancelamentoCallback = "cancelar:";
+
+    private readonly IAgregadorTelemetria? _agregadorTelemetria;
+
+    public RoteadorComandosTelegram(IAgregadorTelemetria? agregadorTelemetria = null)
+    {
+        _agregadorTelemetria = agregadorTelemetria;
+    }
 
     private static readonly HashSet<string> AcoesControleCatalogoN2 = new(StringComparer.Ordinal)
     {
@@ -25,6 +33,7 @@ public sealed class RoteadorComandosTelegram
         "/ajuda",
         "/menu",
         "/status",
+        "/statuscompleto",
         "/testeconexao",
         "/ping",
         "/start",
@@ -32,6 +41,25 @@ public sealed class RoteadorComandosTelegram
     };
 
     public event Action<string>? ControleConfirmadoExecutado;
+
+    public async Task<string> ProcessarComandoAsync(
+        string comandoNormalizado,
+        StatusVinculoTelegram statusVinculo,
+        int quantidadeAgendamentosPreservados,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(statusVinculo);
+
+        if (comandoNormalizado is "/status" or "/statuscompleto" && _agregadorTelemetria is not null)
+        {
+            var snapshot = await _agregadorTelemetria.ColetarAgoraAsync(cancellationToken).ConfigureAwait(false);
+            return comandoNormalizado == "/statuscompleto"
+                ? FormatadorPainelTelemetria.FormatarStatusCompleto(statusVinculo, quantidadeAgendamentosPreservados, snapshot)
+                : FormatadorPainelTelemetria.FormatarStatusResumido(statusVinculo, quantidadeAgendamentosPreservados, snapshot);
+        }
+
+        return ProcessarComando(comandoNormalizado, statusVinculo, quantidadeAgendamentosPreservados);
+    }
 
     public string ProcessarComando(
         string comandoNormalizado,
@@ -43,7 +71,13 @@ public sealed class RoteadorComandosTelegram
         return comandoNormalizado switch
         {
             "/ajuda" or "/menu" => MontarMenuAjuda(),
-            "/status" => MontarResumoStatus(statusVinculo, quantidadeAgendamentosPreservados),
+            "/status" => _agregadorTelemetria is not null
+                ? FormatadorPainelTelemetria.FormatarStatusResumido(statusVinculo, quantidadeAgendamentosPreservados, _agregadorTelemetria.UltimoSnapshot)
+                : MontarResumoStatus(statusVinculo, quantidadeAgendamentosPreservados),
+            "/statuscompleto" => FormatadorPainelTelemetria.FormatarStatusCompleto(
+                statusVinculo,
+                quantidadeAgendamentosPreservados,
+                _agregadorTelemetria?.UltimoSnapshot),
             "/testeconexao" or "/ping" =>
                 $"Conexão ativa com o {IdentidadeProduto.NomeProduto}. Canal privado autenticado (sessão v{statusVinculo.VersaoSessao}).",
             _ => "Comando não reconhecido. Envie /ajuda para listar os comandos disponíveis."
@@ -53,7 +87,7 @@ public sealed class RoteadorComandosTelegram
     public static bool EhCallbackNavegacaoPainel(string? dadosCallback)
     {
         var normalizado = (dadosCallback ?? string.Empty).Trim().ToLowerInvariant();
-        return normalizado is "atualizar_status" or "status" or "teste_conexao" or "ping" or "ajuda" or "menu" or "painel"
+        return normalizado is "atualizar_status" or "status" or "statuscompleto" or "teste_conexao" or "ping" or "ajuda" or "menu" or "painel"
             || normalizado.StartsWith("navegar:", StringComparison.Ordinal);
     }
 
@@ -129,6 +163,26 @@ public sealed class RoteadorComandosTelegram
         return !string.IsNullOrWhiteSpace(token);
     }
 
+    public async Task<string> ProcessarCallbackAsync(
+        string? dadosCallback,
+        StatusVinculoTelegram statusVinculo,
+        int quantidadeAgendamentosPreservados,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(statusVinculo);
+
+        var normalizado = (dadosCallback ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalizado is "atualizar_status" or "status" or "statuscompleto" && _agregadorTelemetria is not null)
+        {
+            var snapshot = await _agregadorTelemetria.ColetarAgoraAsync(cancellationToken).ConfigureAwait(false);
+            return normalizado == "statuscompleto"
+                ? FormatadorPainelTelemetria.FormatarStatusCompleto(statusVinculo, quantidadeAgendamentosPreservados, snapshot)
+                : FormatadorPainelTelemetria.FormatarStatusResumido(statusVinculo, quantidadeAgendamentosPreservados, snapshot);
+        }
+
+        return ProcessarCallback(dadosCallback, statusVinculo, quantidadeAgendamentosPreservados);
+    }
+
     public string ProcessarCallback(
         string? dadosCallback,
         StatusVinculoTelegram statusVinculo,
@@ -139,7 +193,13 @@ public sealed class RoteadorComandosTelegram
         var normalizado = (dadosCallback ?? string.Empty).Trim().ToLowerInvariant();
         return normalizado switch
         {
-            "atualizar_status" or "status" => MontarResumoStatus(statusVinculo, quantidadeAgendamentosPreservados),
+            "atualizar_status" or "status" => _agregadorTelemetria is not null
+                ? FormatadorPainelTelemetria.FormatarStatusResumido(statusVinculo, quantidadeAgendamentosPreservados, _agregadorTelemetria.UltimoSnapshot)
+                : MontarResumoStatus(statusVinculo, quantidadeAgendamentosPreservados),
+            "statuscompleto" => FormatadorPainelTelemetria.FormatarStatusCompleto(
+                statusVinculo,
+                quantidadeAgendamentosPreservados,
+                _agregadorTelemetria?.UltimoSnapshot),
             "teste_conexao" or "ping" =>
                 $"Teste de conexão OK ({IdentidadeProduto.NomeProduto}, sessão v{statusVinculo.VersaoSessao}).",
             "ajuda" or "menu" or "painel" => MontarMenuAjuda(),
@@ -266,7 +326,8 @@ public sealed class RoteadorComandosTelegram
             Environment.NewLine,
             [
                 $"{IdentidadeProduto.NomeProduto} — Comandos disponíveis (pt-BR):",
-                "/status — Exibe o estado do vínculo, sessão e regra D20",
+                "/status — Exibe o estado resumido do sistema, vínculo e telemetria",
+                "/statuscompleto — Exibe telemetria detalhada (Medido/Estimado/Indisponível)",
                 "/testeconexao — Testa a comunicação privada com o serviço local",
                 "/ajuda — Exibe este menu de comandos",
                 "/vincular <codigo> — Solicita vínculo com código temporário gerado no Windows"
