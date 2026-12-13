@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -134,6 +136,80 @@ public sealed class TransporteTelegramBotApi : ITransporteTelegram, IDisposable
             return true;
         }, cancellationToken).ConfigureAwait(false);
     }
+
+    public async Task EnviarFotoAsync(
+        string tokenBot,
+        long chatId,
+        byte[] png,
+        string legendaPtBr,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenBot);
+        ArgumentNullException.ThrowIfNull(png);
+
+        await ExecutarComProtecaoSegredoAsync(async () =>
+        {
+            using var conteudo = MontarFormularioMidia(chatId, legendaPtBr);
+            using var arquivo = new ByteArrayContent(png);
+            arquivo.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            conteudo.Add(arquivo, "photo", "grafico.png");
+
+            using var resposta = await _httpClient
+                .PostAsync($"/bot{tokenBot.Trim()}/sendPhoto", conteudo, cancellationToken)
+                .ConfigureAwait(false);
+
+            resposta.EnsureSuccessStatusCode();
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task EnviarDocumentoAsync(
+        string tokenBot,
+        long chatId,
+        byte[] conteudo,
+        string nomeArquivo,
+        string legendaPtBr,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenBot);
+        ArgumentNullException.ThrowIfNull(conteudo);
+        ArgumentException.ThrowIfNullOrWhiteSpace(nomeArquivo);
+
+        await ExecutarComProtecaoSegredoAsync(async () =>
+        {
+            using var formulario = MontarFormularioMidia(chatId, legendaPtBr);
+            using var arquivo = new ByteArrayContent(conteudo);
+            arquivo.Headers.ContentType = new MediaTypeHeaderValue(TipoMimeDocumento(nomeArquivo));
+            formulario.Add(arquivo, "document", Path.GetFileName(nomeArquivo));
+
+            using var resposta = await _httpClient
+                .PostAsync($"/bot{tokenBot.Trim()}/sendDocument", formulario, cancellationToken)
+                .ConfigureAwait(false);
+
+            resposta.EnsureSuccessStatusCode();
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static MultipartFormDataContent MontarFormularioMidia(long chatId, string legendaPtBr)
+    {
+        var formulario = new MultipartFormDataContent();
+        formulario.Add(new StringContent(chatId.ToString(CultureInfo.InvariantCulture)), "chat_id");
+        if (!string.IsNullOrWhiteSpace(legendaPtBr))
+        {
+            formulario.Add(new StringContent(legendaPtBr), "caption");
+        }
+
+        return formulario;
+    }
+
+    private static string TipoMimeDocumento(string nomeArquivo) => Path.GetExtension(nomeArquivo).ToLowerInvariant() switch
+    {
+        ".pdf" => "application/pdf",
+        ".csv" => "text/csv",
+        ".png" => "image/png",
+        _ => "application/octet-stream"
+    };
 
     public async Task<IReadOnlyList<AtualizacaoTelegram>> ReceberAtualizacoesAsync(
         string tokenBot,

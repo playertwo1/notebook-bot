@@ -1,6 +1,7 @@
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Telemetria;
 
@@ -28,6 +29,7 @@ public sealed class RoteadorComandosTelegram
     private readonly GerenciadorAcoesEnergia? _gerenciadorAcoes;
     private readonly GerenciadorAplicativosEAgentes? _gerenciadorAplicativos;
     private readonly GerenciadorAgendamentosProtegidos? _gerenciadorAgendamentos;
+    private readonly ComandosHistoricoTelegram? _comandosHistorico;
 
     public RoteadorComandosTelegram(
         IAgregadorTelemetria? agregadorTelemetria = null,
@@ -36,8 +38,13 @@ public sealed class RoteadorComandosTelegram
         GerenciadorPerfisEnergia? gerenciadorPerfis = null,
         GerenciadorAcoesEnergia? gerenciadorAcoes = null,
         GerenciadorAplicativosEAgentes? gerenciadorAplicativos = null,
-        GerenciadorAgendamentosProtegidos? gerenciadorAgendamentos = null)
+        GerenciadorAgendamentosProtegidos? gerenciadorAgendamentos = null,
+        IAnaliticoHistorico? analiticoHistorico = null,
+        IRelogio? relogio = null)
     {
+        _comandosHistorico = analiticoHistorico is null
+            ? null
+            : new ComandosHistoricoTelegram(analiticoHistorico, relogio ?? new RelogioSistema());
         _agregadorTelemetria = agregadorTelemetria;
         _controleTela = controleTela;
         _gerenciadorModos = gerenciadorModos;
@@ -106,10 +113,29 @@ public sealed class RoteadorComandosTelegram
         "/agendar",
         "/agendamentos",
         "/cancelaragendamento",
-        "/autorizar"
+        "/autorizar",
+        "/grafico",
+        "/relatorio",
+        "/exportar"
     };
 
     public event Action<string>? ControleConfirmadoExecutado;
+
+    /// <summary>Comandos de leitura que respondem com foto ou documento (N7.6). Passam pelo gateway como os demais.</summary>
+    public static bool EhComandoHistorico(string? comandoNormalizado) => ComandosHistoricoTelegram.EhComando(comandoNormalizado);
+
+    public Task<RespostaMidiaTelegram> ProcessarComandoHistoricoAsync(
+        string? textoCompleto,
+        string comandoNormalizado,
+        CancellationToken cancellationToken = default)
+    {
+        if (_comandosHistorico is null)
+        {
+            return Task.FromResult(new RespostaMidiaTelegram("Histórico local não configurado neste serviço. Nada foi enviado.", []));
+        }
+
+        return _comandosHistorico.ProcessarAsync(textoCompleto, comandoNormalizado, cancellationToken);
+    }
 
     public async Task<string> ProcessarComandoAsync(
         string comandoNormalizado,
@@ -1316,6 +1342,9 @@ public sealed class RoteadorComandosTelegram
                 "/agendarapp <abrir|fechar> <app> <HH:mm|em 30m> — Agenda aplicativo (fechar sempre pede autorização)",
                 "/agendamentos | /cancelaragendamento <id> | /autorizar <id> — Lista, cancela ou autoriza agendamentos (autorizar exige confirmação de 60 s)",
                 "/suspender | /hibernar | /reiniciar | /desligar | /cancelar — Ações de energia",
+                "/grafico <cpu|gpu|ram|temperatura|bateria|energia> [hoje|ontem|7d] — Gráfico PNG do histórico (lacunas = indisponível)",
+                "/relatorio [hoje|ontem|7d|mes] — Indicadores com origem, eventos e gráficos do período",
+                "/exportar <csv|pdf> [hoje|ontem|7d|mes] — Envia o relatório em CSV (UTF-8 com BOM, separador ;) ou PDF",
                 "/ajuda — Exibe este menu de comandos",
                 "/vincular <codigo> — Solicita vínculo com código temporário gerado no Windows"
             ]);

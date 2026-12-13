@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using NotebookBot.Core.Automacoes;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 
@@ -244,6 +245,30 @@ public sealed class GatewayTelegram
         }
 
         var comandoNormalizado = ExtrairComandoNormalizado(atualizacao.TextoMensagem);
+
+        // N7.6: leitura do histórico (gráficos, relatório e exportação) passa pelas mesmas guardas acima e responde com mídia.
+        if (RoteadorComandosTelegram.EhComandoHistorico(comandoNormalizado))
+        {
+            var respostaMidia = await _roteador.ProcessarComandoHistoricoAsync(
+                atualizacao.TextoMensagem,
+                comandoNormalizado,
+                cancellationToken).ConfigureAwait(false);
+
+            await EnviarRespostaMidiaAsync(atualizacao.ChatId, token, respostaMidia, cancellationToken)
+                .ConfigureAwait(false);
+
+            var textoResposta = respostaMidia.TextoPtBr.Length > 0
+                ? respostaMidia.TextoPtBr
+                : string.Join(" ", respostaMidia.Arquivos.Select(a => a.NomeArquivo));
+
+            return new ResultadoProcessamentoAtualizacao(
+                Autorizada: true,
+                DescartadaPorExpiracao: false,
+                RespostaEnviadaPtBr: textoResposta,
+                TentativaNaoAutorizada: null,
+                AgendamentosPreservados: avaliacaoD20.AgendamentosPreservados);
+        }
+
         if (RoteadorComandosTelegram.EhComandoTextoMutavel(comandoNormalizado))
         {
             return await ExecutarControleMutavelComProtecaoAsync(
@@ -768,6 +793,38 @@ public sealed class GatewayTelegram
 
         await _transporte.EnviarMensagemAsync(token, chatId, mensagemPtBr, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task EnviarRespostaMidiaAsync(
+        long chatId,
+        string? token,
+        RespostaMidiaTelegram resposta,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(resposta.TextoPtBr))
+        {
+            await _transporte.EnviarMensagemAsync(token, chatId, resposta.TextoPtBr, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        foreach (var arquivo in resposta.Arquivos)
+        {
+            if (arquivo.Tipo == TipoMidiaTelegram.Foto)
+            {
+                await _transporte.EnviarFotoAsync(token, chatId, arquivo.Conteudo, arquivo.LegendaPtBr, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await _transporte.EnviarDocumentoAsync(token, chatId, arquivo.Conteudo, arquivo.NomeArquivo, arquivo.LegendaPtBr, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
     }
 
     private async Task ResponderCallbackEMensagemAsync(
