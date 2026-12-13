@@ -16,7 +16,9 @@ public sealed record ResultadoExecutorSessaoWindows(
     IReadOnlyList<ProcessoAutorizadoEmExecucao>? ProcessosAutorizados = null,
     IReadOnlyList<EvidenciaSaidaProcessoAutorizado>? SaidasObservadas = null,
     ResumoCotasOpenUsage? CotasOpenUsage = null,
-    IReadOnlyList<AplicativoSessaoAutorizado>? AplicativosNaoVerificaveis = null);
+    IReadOnlyList<AplicativoSessaoAutorizado>? AplicativosNaoVerificaveis = null,
+    int? SegundosOcioso = null,
+    int DownloadsParciaisRecentes = 0);
 
 public sealed record EstadoSessaoWindowsAtual(
     bool? TelaApagada,
@@ -69,4 +71,11 @@ public interface IExecutorSessaoWindows
 
     ResultadoExecutorSessaoWindows ConsultarCotasOpenUsage()
         => new(false, "Consulta de cotas OpenUsage não implementada neste executor.", Indisponivel: true);
+
+    /// <summary>
+    /// Ociosidade (GetLastInputInfo) e contagem de downloads parciais na pasta Downloads.
+    /// A resposta nunca inclui nomes de arquivo.
+    /// </summary>
+    ResultadoExecutorSessaoWindows ConsultarAtividadeSessao()
+        => new(false, "Consulta de atividade da sessão não implementada neste executor.", Indisponivel: true);
 }

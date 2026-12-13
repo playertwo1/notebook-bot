@@ -166,6 +166,10 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
                     _executor.ConsultarCotasOpenUsage());
                 break;
 
+            case TipoAcaoSessao.ConsultarAtividadeSessao:
+                evento = ConverterResultado(comando, _executor.ConsultarAtividadeSessao());
+                break;
+
             default:
                 evento = new EventoSessaoIpc(
                     EventoId: Guid.NewGuid(),
@@ -237,7 +241,9 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
             ProcessosAutorizados: resultado.ProcessosAutorizados,
             SaidasObservadas: resultado.SaidasObservadas,
             CotasOpenUsage: resultado.CotasOpenUsage,
-            AplicativosNaoVerificaveis: resultado.AplicativosNaoVerificaveis);
+            AplicativosNaoVerificaveis: resultado.AplicativosNaoVerificaveis,
+            SegundosOcioso: resultado.SegundosOcioso,
+            DownloadsParciaisRecentes: resultado.DownloadsParciaisRecentes);
     }
 
     private string? ObterCaminhoLocalConfigurado(AplicativoSessaoAutorizado aplicativo)
