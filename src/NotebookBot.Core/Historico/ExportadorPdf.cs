@@ -24,6 +24,12 @@ public sealed class ExportadorPdf
         ArgumentNullException.ThrowIfNull(relatorio);
         ArgumentNullException.ThrowIfNull(fusoLocal);
         ArgumentNullException.ThrowIfNull(renderizador);
+        // Falha clara antes de montar o documento se o sistema não tiver nenhuma fonte TrueType.
+        if (ResolvedorFontesPdf.EscolherArquivo(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), negrito: false) is null)
+        {
+            throw new FontesPdfIndisponiveisException();
+        }
+
         ResolvedorFontesPdf.Garantir();
 
         using var documento = new PdfDocument();
@@ -89,7 +95,7 @@ public sealed class ExportadorPdf
             return $"{indicador.NomePtBr}: indisponível ({observacao})";
         }
 
-        var valor = RenderizadorGraficos.FormatarNumero(indicador.Valor.Value, "0.##");
+        var valor = RenderizadorGraficos.FormatarNumero(indicador.Valor.Value);
         return $"{indicador.NomePtBr}: {valor} {indicador.Unidade} [{RenderizadorGraficos.RotuloOrigem(indicador.Origem)}]";
     }
 

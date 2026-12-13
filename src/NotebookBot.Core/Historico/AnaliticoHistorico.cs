@@ -25,20 +25,24 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
     private readonly IRelogio _relogio;
     private readonly Func<TimeZoneInfo> _fusoLocal;
     private readonly Func<SnapshotSistema?> _obterSnapshot;
-    private readonly OpcoesHistorico _opcoes;
+    private readonly ProvedorOpcoesHistorico _provedor;
+
+    /// <summary>Opções vigentes, lidas a cada relatório (a tarifa pode mudar pelo /tarifa).</summary>
+    private OpcoesHistorico Opcoes => _provedor.Atual;
 
     public AnaliticoHistorico(
         IRepositorioHistorico repositorio,
         IRelogio relogio,
         Func<TimeZoneInfo> fusoLocal,
         Func<SnapshotSistema?> obterSnapshot,
-        OpcoesHistorico? opcoes = null)
+        OpcoesHistorico? opcoes = null,
+        ProvedorOpcoesHistorico? provedorOpcoes = null)
     {
         _repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _fusoLocal = fusoLocal ?? throw new ArgumentNullException(nameof(fusoLocal));
         _obterSnapshot = obterSnapshot ?? throw new ArgumentNullException(nameof(obterSnapshot));
-        _opcoes = opcoes ?? OpcoesHistorico.Padrao;
+        _provedor = provedorOpcoes ?? new ProvedorOpcoesHistorico(opcoes ?? OpcoesHistorico.Padrao);
     }
 
     public async Task<RelatorioPeriodo> GerarRelatorioAsync(PeriodoRelatorio periodo, CancellationToken cancellationToken = default)
@@ -69,22 +73,38 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
 
         if (periodo == PeriodoRelatorio.Hoje)
         {
+            // Comparação justa: hoje até agora contra ontem até o mesmo horário local (não contra o dia inteiro de ontem).
             var hoje = CatalogoHistorico.DiaLocal(agora, fuso);
             var inicioOntem = Inicio(hoje.AddDays(-1), fuso);
-            var inicioHoje = Inicio(hoje, fuso);
-            var potenciaOntem = await _repositorio.ObterSerieAsync(MetricaHistorico.PotenciaWatts, inicioOntem, inicioHoje, cancellationToken).ConfigureAwait(false);
+            var fimOntemMesmoHorario = InstanteMesmoHorarioOntem(agora, hoje, fuso);
+            var potenciaOntem = await _repositorio.ObterSerieAsync(MetricaHistorico.PotenciaWatts, inicioOntem, fimOntemMesmoHorario, cancellationToken).ConfigureAwait(false);
             var energiaOntem = IntegrarKwh(potenciaOntem);
-            indicadores.Add(Indicador("consumo_kwh_ontem", "Consumo da bateria de ontem", energiaOntem.Kwh, "kWh", energiaOntem.Origem));
+            indicadores.Add(Indicador("consumo_kwh_ontem_mesmo_horario", "Consumo da bateria de ontem até este mesmo horário", energiaOntem.Kwh, "kWh", energiaOntem.Origem,
+                "Sem dado de ontem neste horário"));
             var variacao = energia.Kwh is not null && energiaOntem.Kwh is > 0
                 ? ((energia.Kwh.Value - energiaOntem.Kwh.Value) / energiaOntem.Kwh.Value) * 100d
                 : (double?)null;
-            indicadores.Add(Indicador("variacao_kwh_vs_ontem", "Variação do consumo em relação a ontem", variacao, "%", OrigemValor.Estimado,
-                "Sem consumo de ontem para comparar"));
+            indicadores.Add(Indicador("variacao_kwh_vs_ontem_mesmo_horario",
+                "Variação do consumo de hoje até agora em relação a ontem no mesmo horário", variacao, "%", OrigemValor.Estimado,
+                "Sem consumo de ontem no mesmo horário para comparar"));
         }
         else if (periodo == PeriodoRelatorio.Ultimos7Dias)
         {
-            var media = energia.Kwh is null ? (double?)null : energia.Kwh.Value / 7d;
-            indicadores.Add(Indicador("media_diaria_kwh_7dias", "Média diária de consumo (7 dias)", media, "kWh", OrigemValor.Estimado));
+            // Média diária dos 7 dias completos anteriores a hoje (o dia de hoje, parcial, fica de fora).
+            // Divide pelos dias que têm leitura de potência, para não subestimar quando há lacunas.
+            var hoje = CatalogoHistorico.DiaLocal(agora, fuso);
+            var serie7Dias = await _repositorio.ObterSerieAsync(
+                MetricaHistorico.PotenciaWatts, Inicio(hoje.AddDays(-7), fuso), Inicio(hoje, fuso), cancellationToken).ConfigureAwait(false);
+            var energia7Dias = IntegrarKwh(serie7Dias);
+            var diasComDado = serie7Dias.Pontos
+                .Where(p => p.Valor is not null)
+                .Select(p => CatalogoHistorico.DiaLocal(p.InstanteUtc, fuso))
+                .Distinct()
+                .Count();
+            var media = energia7Dias.Kwh is null || diasComDado == 0 ? (double?)null : energia7Dias.Kwh.Value / diasComDado;
+            indicadores.Add(Indicador("media_diaria_kwh_7dias",
+                "Média diária de consumo (7 dias completos anteriores, por dia com dado)", media, "kWh", OrigemValor.Estimado,
+                "Sem dado nos 7 dias completos anteriores"));
         }
 
         return new RelatorioPeriodo(
@@ -119,9 +139,9 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
         indicadores.Add(Indicador("consumo_kwh", "Consumo da bateria no período", energia.Kwh, "kWh", energia.Origem,
             sensorSemTaxa));
 
-        var custo = energia.Kwh is null ? (double?)null : energia.Kwh.Value * (double)_opcoes.TarifaKwhReais;
+        var custo = energia.Kwh is null ? (double?)null : energia.Kwh.Value * (double)Opcoes.TarifaKwhReais;
         indicadores.Add(Indicador("custo_reais", "Custo estimado", custo, "R$", OrigemValor.Estimado,
-            $"Tarifa de R$ {_opcoes.TarifaKwhReais:0.00}/kWh (Estimado)"));
+            $"Tarifa de R$ {Opcoes.TarifaKwhReais:0.00}/kWh (Estimado)"));
 
         indicadores.Add(new IndicadorHistorico("comparacao_perfis", "Comparação entre perfis", null, "", OrigemValor.Indisponivel,
             "O histórico ainda não grava o perfil ativo em cada amostra"));
@@ -185,9 +205,9 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
         indicadores.Add(Indicador("temperatura_media", "Temperatura média", temperatura.Media, "°C", temperatura.Origem, SemDadoNoPeriodo));
         indicadores.Add(Indicador("temperatura_maxima", "Temperatura máxima", temperatura.Max, "°C", temperatura.Origem, SemDadoNoPeriodo));
 
-        var intervaloHoras = _opcoes.IntervaloAmostragem.TotalHours;
+        var intervaloHoras = Opcoes.IntervaloAmostragem.TotalHours;
         var ciclos = series[MetricaHistorico.CpuPercentual].Pontos.Count;
-        var observacaoTempo = $"Estimado: {_opcoes.IntervaloAmostragem.TotalSeconds:0} s por amostra";
+        var observacaoTempo = $"Estimado: {Opcoes.IntervaloAmostragem.TotalSeconds:0} s por amostra";
         indicadores.Add(Indicador("tempo_ligado_horas", "Tempo ligado", ciclos == 0 ? null : ciclos * intervaloHoras, "h",
             OrigemValor.Estimado, "Sem registros de funcionamento no período"));
 
@@ -201,15 +221,18 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
         indicadores.Add(new IndicadorHistorico("tempo_por_aplicativo", "Tempo por aplicativo monitorado", null, "h", OrigemValor.Indisponivel,
             "Tempo por aplicativo depende dos eventos de aplicativo, ainda não gravados"));
 
-        var origemContagem = ciclos == 0 ? OrigemValor.Indisponivel : OrigemValor.Medido;
+        // Sem nenhuma amostra no período a contagem é Indisponivel. Com amostras: reinícios e desligamentos pedidos pelo
+        // próprio sistema são Medidos (0 é valor válido); desligamento inesperado ou travamento é inferido no retorno, então Estimado.
         var motivoContagem = "Sem registros de funcionamento no período";
+        var origemPedida = ciclos == 0 ? OrigemValor.Indisponivel : OrigemValor.Medido;
+        var origemInferida = ciclos == 0 ? OrigemValor.Indisponivel : OrigemValor.Estimado;
         indicadores.Add(Indicador("reinicializacoes", "Reinicializações", ciclos == 0 ? null : ContarAviso(eventos, TipoAviso.Reiniciando), "",
-            origemContagem, motivoContagem));
+            origemPedida, motivoContagem));
         indicadores.Add(Indicador("desligamentos", "Desligamentos", ciclos == 0 ? null : ContarAviso(eventos, TipoAviso.Desligando), "",
-            origemContagem, motivoContagem));
+            origemPedida, motivoContagem));
         indicadores.Add(Indicador("falhas", "Desligamentos inesperados ou travamentos",
             ciclos == 0 ? null : ContarAviso(eventos, TipoAviso.DesligamentoInesperadoOuTravamento), "",
-            origemContagem, motivoContagem));
+            origemInferida, motivoContagem));
     }
 
     private void AdicionarMediaEMaximo(List<IndicadorHistorico> indicadores, string chave, string nome, SerieHistorico serie, string unidade)
@@ -235,11 +258,17 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
                 continue;
             }
 
-            var proximo = i + 1 < pontos.Count ? pontos[i + 1].InstanteUtc : ponto.InstanteUtc + _opcoes.IntervaloAmostragem;
+            var proximo = i + 1 < pontos.Count ? pontos[i + 1].InstanteUtc : ponto.InstanteUtc + Opcoes.IntervaloAmostragem;
             var duracao = proximo - ponto.InstanteUtc;
-            if (duracao <= TimeSpan.Zero || duracao > _opcoes.IntervaloMaximoIntegracao)
+            if (duracao <= TimeSpan.Zero)
             {
                 continue;
+            }
+
+            // Lacuna maior que o máximo de integração (ou última amostra antes de uma lacuna): a amostra cobre só o próprio intervalo.
+            if (duracao > Opcoes.IntervaloMaximoIntegracao)
+            {
+                duracao = Opcoes.IntervaloAmostragem;
             }
 
             wh += ponto.Valor.Value * duracao.TotalHours;
@@ -262,7 +291,16 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
 
     private static int ContarAviso(IReadOnlyList<EventoHistorico> eventos, TipoAviso tipo)
         => eventos.Count(e => e.Categoria == CatalogoHistorico.CategoriaEventoAviso
-            && string.Equals(e.Chave, tipo.ToString(), StringComparison.Ordinal));
+            && CatalogoAvisos.TentarObterTipo(e.Chave, out var tipoEvento)
+            && tipoEvento == tipo);
+
+    /// <summary>Instante de ontem com o mesmo horário local de <paramref name="agora"/>.</summary>
+    private static DateTimeOffset InstanteMesmoHorarioOntem(DateTimeOffset agora, DateOnly hoje, TimeZoneInfo fuso)
+    {
+        var horaLocal = TimeZoneInfo.ConvertTime(agora, fuso).TimeOfDay;
+        var ontemNoMesmoHorario = hoje.AddDays(-1).ToDateTime(TimeOnly.MinValue).Add(horaLocal);
+        return CatalogoHistorico.InstanteLocalParaUtc(ontemNoMesmoHorario, fuso);
+    }
 
     private static (double? Min, double? Media, double? Max, OrigemValor Origem) Estatisticas(SerieHistorico serie)
     {

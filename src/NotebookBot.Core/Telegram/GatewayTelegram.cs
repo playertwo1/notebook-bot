@@ -254,17 +254,29 @@ public sealed class GatewayTelegram
                 comandoNormalizado,
                 cancellationToken).ConfigureAwait(false);
 
-            await EnviarRespostaMidiaAsync(atualizacao.ChatId, token, respostaMidia, cancellationToken)
+            var relatoEnvio = await EnviarRespostaMidiaAsync(atualizacao.ChatId, token, respostaMidia, cancellationToken)
                 .ConfigureAwait(false);
-
-            var textoResposta = respostaMidia.TextoPtBr.Length > 0
-                ? respostaMidia.TextoPtBr
-                : string.Join(" ", respostaMidia.Arquivos.Select(a => a.NomeArquivo));
 
             return new ResultadoProcessamentoAtualizacao(
                 Autorizada: true,
                 DescartadaPorExpiracao: false,
-                RespostaEnviadaPtBr: textoResposta,
+                RespostaEnviadaPtBr: relatoEnvio,
+                TentativaNaoAutorizada: null,
+                AgendamentosPreservados: avaliacaoD20.AgendamentosPreservados);
+        }
+
+        // /tarifa: passa pelas mesmas guardas (dono, privado, 60 s) e responde como texto simples.
+        if (RoteadorComandosTelegram.EhComandoTarifa(comandoNormalizado))
+        {
+            var textoTarifa = _roteador.ProcessarComandoTarifa(atualizacao.TextoMensagem);
+            var relatoTarifa = await EnviarRespostaMidiaAsync(
+                    atualizacao.ChatId, token, new RespostaMidiaTelegram(textoTarifa, []), cancellationToken)
+                .ConfigureAwait(false);
+
+            return new ResultadoProcessamentoAtualizacao(
+                Autorizada: true,
+                DescartadaPorExpiracao: false,
+                RespostaEnviadaPtBr: relatoTarifa,
                 TentativaNaoAutorizada: null,
                 AgendamentosPreservados: avaliacaoD20.AgendamentosPreservados);
         }
@@ -795,7 +807,25 @@ public sealed class GatewayTelegram
             .ConfigureAwait(false);
     }
 
-    private async Task EnviarRespostaMidiaAsync(
+    /// <summary>Limites do Telegram Bot API para envio de mídia.</summary>
+    private const long LimiteFotoBytes = 10L * 1024 * 1024;
+    private const long LimiteDocumentoBytes = 50L * 1024 * 1024;
+
+    public static long LimiteBytes(TipoMidiaTelegram tipo) => tipo == TipoMidiaTelegram.Foto ? LimiteFotoBytes : LimiteDocumentoBytes;
+
+    /// <summary>Foto acima de 10 MB ou documento acima de 50 MB não é enviado (limite do Telegram Bot API).</summary>
+    public static bool ArquivoDentroDoLimite(ArquivoMidiaTelegram arquivo)
+    {
+        ArgumentNullException.ThrowIfNull(arquivo);
+        return arquivo.Conteudo.LongLength <= LimiteBytes(arquivo.Tipo);
+    }
+
+    /// <summary>
+    /// Envia texto (em partes de até 4.000 caracteres), fotos e documentos. Cada envio tem seu próprio try: uma falha não
+    /// derruba os demais. Devolve o relato do que foi e do que não foi enviado, para a resposta registrada no log.
+    /// Sem token, não finge sucesso.
+    /// </summary>
+    private async Task<string> EnviarRespostaMidiaAsync(
         long chatId,
         string? token,
         RespostaMidiaTelegram resposta,
@@ -803,28 +833,73 @@ public sealed class GatewayTelegram
     {
         if (string.IsNullOrWhiteSpace(token))
         {
-            return;
+            return "Nada foi enviado: o token do bot não está configurado neste serviço.";
         }
 
-        if (!string.IsNullOrWhiteSpace(resposta.TextoPtBr))
+        var enviados = new List<string>();
+        var naoEnviados = new List<string>();
+
+        foreach (var parte in QuebraTextoTelegram.Dividir(resposta.TextoPtBr))
         {
-            await _transporte.EnviarMensagemAsync(token, chatId, resposta.TextoPtBr, cancellationToken)
-                .ConfigureAwait(false);
+            try
+            {
+                await _transporte.EnviarMensagemAsync(token, chatId, parte, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                naoEnviados.Add("texto");
+                EmitirLogSeguro($"Falha ao enviar texto do histórico ({ex.GetType().Name}).");
+            }
         }
 
         foreach (var arquivo in resposta.Arquivos)
         {
-            if (arquivo.Tipo == TipoMidiaTelegram.Foto)
+            var eFoto = arquivo.Tipo == TipoMidiaTelegram.Foto;
+            if (!ArquivoDentroDoLimite(arquivo))
             {
-                await _transporte.EnviarFotoAsync(token, chatId, arquivo.Conteudo, arquivo.LegendaPtBr, cancellationToken)
-                    .ConfigureAwait(false);
+                naoEnviados.Add($"{arquivo.NomeArquivo} (acima de {LimiteBytes(arquivo.Tipo) / (1024 * 1024)} MB para {(eFoto ? "foto" : "documento")})");
+                continue;
             }
-            else
+
+            try
             {
-                await _transporte.EnviarDocumentoAsync(token, chatId, arquivo.Conteudo, arquivo.NomeArquivo, arquivo.LegendaPtBr, cancellationToken)
-                    .ConfigureAwait(false);
+                if (eFoto)
+                {
+                    await _transporte.EnviarFotoAsync(token, chatId, arquivo.Conteudo, arquivo.LegendaPtBr, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _transporte.EnviarDocumentoAsync(token, chatId, arquivo.Conteudo, arquivo.NomeArquivo, arquivo.LegendaPtBr, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                enviados.Add(arquivo.NomeArquivo);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                naoEnviados.Add(arquivo.NomeArquivo);
+                EmitirLogSeguro($"Falha ao enviar {(eFoto ? "foto" : "documento")} do histórico ({ex.GetType().Name}).");
             }
         }
+
+        if (naoEnviados.Count == 0)
+        {
+            return enviados.Count == 0 ? "Resposta enviada." : $"Enviado: {string.Join(", ", enviados)}.";
+        }
+
+        // Falha parcial: o dono recebe o que foi e o que não foi enviado.
+        var relato = $"Envio parcial. Enviado: {(enviados.Count == 0 ? "nada" : string.Join(", ", enviados))}. " +
+                     $"Não enviado: {string.Join("; ", naoEnviados)}.";
+        try
+        {
+            await _transporte.EnviarMensagemAsync(token, chatId, relato, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            EmitirLogSeguro($"Falha ao avisar envio parcial do histórico ({ex.GetType().Name}).");
+        }
+
+        return relato;
     }
 
     private async Task ResponderCallbackEMensagemAsync(

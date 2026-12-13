@@ -45,6 +45,33 @@ public static class CatalogoAvisos
     /// <summary>Chave estável de identificação do aviso para cooldown e histórico (ex.: "D4-09|bateria").</summary>
     public static string ChaveHistorico(TipoAviso tipo, string chave) => $"D4-{(int)tipo:00}|{chave}";
 
+    /// <summary>
+    /// Parser único da chave gravada no histórico por <see cref="ChaveHistorico"/> ("D4-NN|...").
+    /// Devolve false para chaves ausentes, de outro formato ou com número fora dos 26 avisos.
+    /// </summary>
+    public static bool TentarObterTipo(string? chaveHistorico, out TipoAviso tipo)
+    {
+        tipo = default;
+        if (string.IsNullOrEmpty(chaveHistorico) || !chaveHistorico.StartsWith("D4-", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var fim = chaveHistorico.IndexOf('|', StringComparison.Ordinal);
+        if (fim != 5 || !int.TryParse(chaveHistorico.AsSpan(3, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var numero))
+        {
+            return false;
+        }
+
+        if (!Enum.IsDefined(typeof(TipoAviso), numero))
+        {
+            return false;
+        }
+
+        tipo = (TipoAviso)numero;
+        return true;
+    }
+
     public static string Origem(OrigemLeituraSensor origem) => origem switch
     {
         OrigemLeituraSensor.Medido => "Medido",

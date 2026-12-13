@@ -1,4 +1,6 @@
+using System.Data;
 using System.Globalization;
+using System.Threading;
 using Microsoft.Data.Sqlite;
 using NotebookBot.Core.Seguranca;
 
@@ -7,12 +9,18 @@ namespace NotebookBot.Core.Historico;
 /// <summary>
 /// Histórico local em SQLite (N7.1 itens 1–3, N7.2): amostras detalhadas, eventos, resumos diários e mensais.
 /// Consolidação por dia local encerrado, idempotente; expurgo de detalhes com mais de N dias somente de dias já consolidados.
-/// Resumos diários e mensais nunca são removidos (D9).
+/// Resumos diários e mensais nunca são removidos (D9). Dia já consolidado é imutável: amostra ou evento tardio é descartado e contado.
 /// </summary>
 public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
 {
     public const string NomeArquivoPadrao = "historico.db";
-    public const int VersaoEsquemaAtual = 1;
+    public const int VersaoEsquemaAtual = 2;
+
+    /// <summary>Tolerância para amostra com instante à frente do relógio (ex.: pequeno desvio de NTP).</summary>
+    public static readonly TimeSpan TolerenciaFuturoAmostra = TimeSpan.FromMinutes(5);
+
+    /// <summary>Amostra com instante mais antigo que isto em relação ao relógio é descartada.</summary>
+    public static readonly TimeSpan IdadeMaximaAmostra = TimeSpan.FromDays(2);
 
     private const string FormatoDia = "yyyy-MM-dd";
 
@@ -64,6 +72,10 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
             dia TEXT NOT NULL PRIMARY KEY,
             consolidado_em_utc_ms INTEGER NOT NULL
         );
+        """,
+        // v2: id do fuso usado na consolidação de cada dia (N7.1 item 3).
+        """
+        ALTER TABLE dias_consolidados ADD COLUMN fuso_id TEXT NULL;
         """
     ];
 
@@ -71,10 +83,19 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
     private readonly string _stringConexao;
     private readonly Func<TimeZoneInfo> _fusoLocal;
     private readonly OpcoesHistorico _opcoes;
+    private readonly IRelogio _relogio;
+    private readonly Action<string>? _registrarAviso;
     private readonly object _trava = new();
     private bool _esquemaPronto;
+    private long _descartadasDiaConsolidado;
+    private long _descartadasInstanteInvalido;
 
-    public RepositorioHistoricoSqlite(string diretorioDados, Func<TimeZoneInfo> fusoLocal, OpcoesHistorico? opcoes = null)
+    public RepositorioHistoricoSqlite(
+        string diretorioDados,
+        Func<TimeZoneInfo> fusoLocal,
+        OpcoesHistorico? opcoes = null,
+        IRelogio? relogio = null,
+        Action<string>? registrarAviso = null)
     {
         if (string.IsNullOrWhiteSpace(diretorioDados))
         {
@@ -88,6 +109,8 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
             throw new ArgumentOutOfRangeException(nameof(opcoes), "A retenção detalhada deve ser de pelo menos 1 dia.");
         }
 
+        _relogio = relogio ?? new RelogioSistema();
+        _registrarAviso = registrarAviso;
         _diretorioDados = diretorioDados;
         CaminhoBanco = Path.Combine(diretorioDados, NomeArquivoPadrao);
         // Pooling desligado: cada operação fecha o arquivo ao terminar, o que permite aplicar a ACL restrita ao .db.
@@ -100,6 +123,12 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
     }
 
     public string CaminhoBanco { get; }
+
+    /// <summary>Amostras e eventos descartados porque o dia local já estava consolidado (D9, imutável).</summary>
+    public long DescartadasDiaConsolidado => Interlocked.Read(ref _descartadasDiaConsolidado);
+
+    /// <summary>Amostras descartadas por instante fora da janela (mais de 5 min à frente ou mais de 2 dias atrás).</summary>
+    public long DescartadasInstanteInvalido => Interlocked.Read(ref _descartadasInstanteInvalido);
 
     /// <summary>
     /// Cria diretório, banco, migrações e ACL na primeira operação (preguiçoso): construir o repositório não toca o disco.
@@ -129,10 +158,17 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
         }
 
         var fuso = _fusoLocal();
-        var diasAfetados = new HashSet<DateOnly>();
+        var agora = _relogio.AgoraUtc;
+        var limiteFuturo = agora + TolerenciaFuturoAmostra;
+        var limitePassado = agora - IdadeMaximaAmostra;
+        var descartadasInstante = 0;
+        var descartadasConsolidado = 0;
 
         await using var conexao = await AbrirAsync(cancellationToken).ConfigureAwait(false);
-        using var tx = conexao.BeginTransaction();
+        // BEGIN IMMEDIATE: a checagem de dia consolidado e a gravação ficam serializadas com a consolidação.
+        using var tx = conexao.BeginTransaction(IsolationLevel.Serializable);
+
+        var consolidados = await LerDiasConsolidadosAsync(conexao, tx, cancellationToken).ConfigureAwait(false);
 
         await using (var insercao = Comando(conexao, tx, "INSERT INTO amostras (instante_utc_ms, metrica, valor, origem) VALUES ($instante, $metrica, $valor, $origem);"))
         {
@@ -148,29 +184,29 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
                     throw new ArgumentException($"Métrica de histórico desconhecida: {amostra.Metrica}.", nameof(amostras));
                 }
 
+                if (amostra.InstanteUtc > limiteFuturo || amostra.InstanteUtc < limitePassado)
+                {
+                    descartadasInstante++;
+                    continue;
+                }
+
+                if (consolidados.Contains(FormatarDia(CatalogoHistorico.DiaLocal(amostra.InstanteUtc, fuso))))
+                {
+                    descartadasConsolidado++;
+                    continue;
+                }
+
                 var (valor, origem) = Normalizar(amostra.Valor, amostra.Origem);
                 pInstante.Value = amostra.InstanteUtc.ToUnixTimeMilliseconds();
                 pMetrica.Value = (int)amostra.Metrica;
                 pValor.Value = (object?)valor ?? DBNull.Value;
                 pOrigem.Value = (int)origem;
                 await insercao.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-                diasAfetados.Add(CatalogoHistorico.DiaLocal(amostra.InstanteUtc, fuso));
-            }
-        }
-
-        // Amostra que chega tarde para um dia já consolidado reabre o dia: a próxima consolidação recalcula o resumo.
-        await using (var reabrir = Comando(conexao, tx, "DELETE FROM dias_consolidados WHERE dia = $dia;"))
-        {
-            var pDia = reabrir.Parameters.Add("$dia", SqliteType.Text);
-            foreach (var dia in diasAfetados)
-            {
-                pDia.Value = FormatarDia(dia);
-                await reabrir.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 
         tx.Commit();
+        RegistrarDescartes(descartadasInstante, descartadasConsolidado, "amostras");
     }
 
     public async Task RegistrarEventoAsync(EventoHistorico evento, CancellationToken cancellationToken = default)
@@ -181,14 +217,53 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
             throw new ArgumentException("Evento precisa de categoria e descrição.", nameof(evento));
         }
 
+        var fuso = _fusoLocal();
         await using var conexao = await AbrirAsync(cancellationToken).ConfigureAwait(false);
-        await using var insercao = Comando(conexao, null,
-            "INSERT INTO eventos (instante_utc_ms, categoria, descricao, chave) VALUES ($instante, $categoria, $descricao, $chave);");
-        insercao.Parameters.AddWithValue("$instante", evento.InstanteUtc.ToUnixTimeMilliseconds());
-        insercao.Parameters.AddWithValue("$categoria", evento.Categoria);
-        insercao.Parameters.AddWithValue("$descricao", evento.DescricaoPtBr);
-        insercao.Parameters.AddWithValue("$chave", (object?)evento.Chave ?? DBNull.Value);
-        await insercao.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        using var tx = conexao.BeginTransaction(IsolationLevel.Serializable);
+
+        var consolidados = await LerDiasConsolidadosAsync(conexao, tx, cancellationToken).ConfigureAwait(false);
+        if (consolidados.Contains(FormatarDia(CatalogoHistorico.DiaLocal(evento.InstanteUtc, fuso))))
+        {
+            tx.Rollback();
+            RegistrarDescartes(0, 1, "eventos");
+            return;
+        }
+
+        await using (var insercao = Comando(conexao, tx,
+                         "INSERT INTO eventos (instante_utc_ms, categoria, descricao, chave) VALUES ($instante, $categoria, $descricao, $chave);"))
+        {
+            insercao.Parameters.AddWithValue("$instante", evento.InstanteUtc.ToUnixTimeMilliseconds());
+            insercao.Parameters.AddWithValue("$categoria", evento.Categoria);
+            insercao.Parameters.AddWithValue("$descricao", evento.DescricaoPtBr);
+            insercao.Parameters.AddWithValue("$chave", (object?)evento.Chave ?? DBNull.Value);
+            await insercao.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        tx.Commit();
+    }
+
+    private void RegistrarDescartes(int porInstante, int porDiaConsolidado, string tipo)
+    {
+        if (porInstante > 0)
+        {
+            Interlocked.Add(ref _descartadasInstanteInvalido, porInstante);
+        }
+
+        if (porDiaConsolidado > 0)
+        {
+            Interlocked.Add(ref _descartadasDiaConsolidado, porDiaConsolidado);
+        }
+
+        // Log sem dados sensíveis: só contagens e o tipo do registro.
+        if (porInstante > 0)
+        {
+            _registrarAviso?.Invoke($"Histórico: {porInstante} {tipo} descartada(s) por horário fora da janela aceita.");
+        }
+
+        if (porDiaConsolidado > 0)
+        {
+            _registrarAviso?.Invoke($"Histórico: {porDiaConsolidado} {tipo} tardia(s) descartada(s) por dia já consolidado.");
+        }
     }
 
     public async Task<SerieHistorico> ObterSerieAsync(MetricaHistorico metrica, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
@@ -313,7 +388,8 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
         var hoje = CatalogoHistorico.DiaLocal(agoraUtc, fuso);
 
         await using var conexao = await AbrirAsync(cancellationToken).ConfigureAwait(false);
-        using var tx = conexao.BeginTransaction();
+        // BEGIN IMMEDIATE: a escrita de consolidação e expurgo pega o lock de escrita já no início (evita BUSY_SNAPSHOT em WAL).
+        using var tx = conexao.BeginTransaction(IsolationLevel.Serializable);
 
         var diasConsolidados = await ConsolidarDiasEncerradosAsync(conexao, tx, agoraUtc, hoje, fuso, cancellationToken).ConfigureAwait(false);
         var (amostrasRemovidas, eventosRemovidos) = await ExpurgarAsync(conexao, tx, agoraUtc, hoje, fuso, cancellationToken).ConfigureAwait(false);
@@ -423,9 +499,10 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
         }
 
         await using var marcar = Comando(conexao, tx,
-            "INSERT OR REPLACE INTO dias_consolidados (dia, consolidado_em_utc_ms) VALUES ($dia, $consolidadoEm);");
+            "INSERT OR REPLACE INTO dias_consolidados (dia, consolidado_em_utc_ms, fuso_id) VALUES ($dia, $consolidadoEm, $fuso);");
         marcar.Parameters.AddWithValue("$dia", FormatarDia(dia));
         marcar.Parameters.AddWithValue("$consolidadoEm", agoraUtc.ToUnixTimeMilliseconds());
+        marcar.Parameters.AddWithValue("$fuso", fuso.Id);
         await marcar.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 

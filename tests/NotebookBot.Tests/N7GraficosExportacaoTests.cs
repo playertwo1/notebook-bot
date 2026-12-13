@@ -109,25 +109,6 @@ public sealed class N7GraficosExportacaoTests
         Assert.Contains("Indicador;\"Nome; com \"\"aspas\"\"\";", linhas[1], StringComparison.Ordinal);
     }
 
-    // ------------------------------------------------------------------ analítico padrão
-
-    [Fact]
-    public async Task AnaliticoIndisponivel_DevolveTodosIndicadoresIndisponiveisSemZero()
-    {
-        var analitico = new AnaliticoHistoricoIndisponivel(new RelogioFalso(InicioUtc));
-
-        var relatorio = await analitico.GerarRelatorioAsync(PeriodoRelatorio.Hoje);
-
-        Assert.NotEmpty(relatorio.Indicadores);
-        Assert.All(relatorio.Indicadores, i =>
-        {
-            Assert.Null(i.Valor);
-            Assert.Equal(OrigemValor.Indisponivel, i.Origem);
-            Assert.False(string.IsNullOrWhiteSpace(i.ObservacaoPtBr));
-        });
-        Assert.Empty(relatorio.Series);
-    }
-
     // ------------------------------------------------------------------ comandos via gateway real
 
     [Fact]

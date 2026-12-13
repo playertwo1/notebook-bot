@@ -1,3 +1,4 @@
+using System.Globalization;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
@@ -30,6 +31,7 @@ public sealed class RoteadorComandosTelegram
     private readonly GerenciadorAplicativosEAgentes? _gerenciadorAplicativos;
     private readonly GerenciadorAgendamentosProtegidos? _gerenciadorAgendamentos;
     private readonly ComandosHistoricoTelegram? _comandosHistorico;
+    private readonly ProvedorOpcoesHistorico? _provedorOpcoesHistorico;
 
     public RoteadorComandosTelegram(
         IAgregadorTelemetria? agregadorTelemetria = null,
@@ -40,11 +42,13 @@ public sealed class RoteadorComandosTelegram
         GerenciadorAplicativosEAgentes? gerenciadorAplicativos = null,
         GerenciadorAgendamentosProtegidos? gerenciadorAgendamentos = null,
         IAnaliticoHistorico? analiticoHistorico = null,
-        IRelogio? relogio = null)
+        IRelogio? relogio = null,
+        ProvedorOpcoesHistorico? provedorOpcoesHistorico = null)
     {
         _comandosHistorico = analiticoHistorico is null
             ? null
-            : new ComandosHistoricoTelegram(analiticoHistorico, relogio ?? new RelogioSistema());
+            : new ComandosHistoricoTelegram(analiticoHistorico, relogio ?? new RelogioSistema(), () => TimeZoneInfo.Local);
+        _provedorOpcoesHistorico = provedorOpcoesHistorico;
         _agregadorTelemetria = agregadorTelemetria;
         _controleTela = controleTela;
         _gerenciadorModos = gerenciadorModos;
@@ -116,7 +120,8 @@ public sealed class RoteadorComandosTelegram
         "/autorizar",
         "/grafico",
         "/relatorio",
-        "/exportar"
+        "/exportar",
+        "/tarifa"
     };
 
     public event Action<string>? ControleConfirmadoExecutado;
@@ -135,6 +140,57 @@ public sealed class RoteadorComandosTelegram
         }
 
         return _comandosHistorico.ProcessarAsync(textoCompleto, comandoNormalizado, cancellationToken);
+    }
+
+    /// <summary>Comando /tarifa: consulta ou define a tarifa R$/kWh do histórico (N7 pendência P1), gravada em disco.</summary>
+    public static bool EhComandoTarifa(string? comandoNormalizado) => comandoNormalizado is "/tarifa";
+
+    public string ProcessarComandoTarifa(string? textoCompleto)
+    {
+        if (_provedorOpcoesHistorico is null)
+        {
+            return "Histórico local não configurado neste serviço. Nada foi alterado.";
+        }
+
+        var argumentos = (textoCompleto ?? string.Empty)
+            .Trim()
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Skip(1)
+            .ToArray();
+
+        var cultura = CultureInfo.GetCultureInfo("pt-BR");
+        var atual = _provedorOpcoesHistorico.Atual.TarifaKwhReais;
+        if (argumentos.Length == 0)
+        {
+            return $"Tarifa atual: R$ {atual.ToString("0.00", cultura)} por kWh (usada no custo estimado do histórico).";
+        }
+
+        if (argumentos.Length > 1 || !TentarInterpretarTarifa(argumentos[0], out var valor))
+        {
+            return "Uso: /tarifa [valor em reais por kWh, ex.: 0,85]";
+        }
+
+        if (valor < RepositorioConfiguracaoHistorico.TarifaMinimaReais || valor > RepositorioConfiguracaoHistorico.TarifaMaximaReais)
+        {
+            return "A tarifa deve estar entre 0,01 e 10,00 R$/kWh. Nada foi alterado.";
+        }
+
+        try
+        {
+            _provedorOpcoesHistorico.DefinirTarifa(valor);
+            return $"Tarifa definida: R$ {valor.ToString("0.00", cultura)} por kWh. Gravada e válida a partir de agora.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"Não foi possível gravar a tarifa agora; a tarifa anterior (R$ {atual.ToString("0.00", cultura)}/kWh) continua valendo.";
+        }
+    }
+
+    /// <summary>Aceita "0,85" ou "0.85"; sem separador de milhar, para não confundir "0.85" com 85.</summary>
+    private static bool TentarInterpretarTarifa(string texto, out decimal valor)
+    {
+        var normalizado = texto.Replace(',', '.');
+        return decimal.TryParse(normalizado, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out valor);
     }
 
     public async Task<string> ProcessarComandoAsync(
@@ -1345,6 +1401,7 @@ public sealed class RoteadorComandosTelegram
                 "/grafico <cpu|gpu|ram|temperatura|bateria|energia> [hoje|ontem|7d] — Gráfico PNG do histórico (lacunas = indisponível)",
                 "/relatorio [hoje|ontem|7d|mes] — Indicadores com origem, eventos e gráficos do período",
                 "/exportar <csv|pdf> [hoje|ontem|7d|mes] — Envia o relatório em CSV (UTF-8 com BOM, separador ;) ou PDF",
+                "/tarifa [valor] — Mostra ou define a tarifa R$/kWh do custo estimado (0,01 a 10,00)",
                 "/ajuda — Exibe este menu de comandos",
                 "/vincular <codigo> — Solicita vínculo com código temporário gerado no Windows"
             ]);
