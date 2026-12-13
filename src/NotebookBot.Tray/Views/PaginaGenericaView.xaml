@@ -1,0 +1,150 @@
+<UserControl x:Class="NotebookBot.Tray.Views.PaginaGenericaView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:NotebookBot.Tray.Views"
+             TextElement.FontFamily="Segoe UI Variable, Segoe UI"
+             TextElement.Foreground="{DynamicResource PincelTexto}">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/NotebookBot.Tray;component/Themes/Comum.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="28,24,28,24">
+            <TextBlock Style="{StaticResource EstiloTituloPagina}" Text="{Binding Titulo}" />
+            <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Subtitulo}" Margin="0,4,0,16" />
+
+            <ItemsControl ItemsSource="{Binding Faixas}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Tag="{Binding Tom}"
+                                Style="{StaticResource EstiloBordaTom}"
+                                Background="{DynamicResource PincelSuperficie}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="14,10"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Texto}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <Button Grid.Column="1"
+                                        Style="{StaticResource EstiloBotao}"
+                                        Content="{Binding Comando.Texto}"
+                                        Command="{Binding Comando.Comando}"
+                                        Visibility="{Binding Comando, Converter={StaticResource ConversorNaoNulo}}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ItemsControl ItemsSource="{Binding Acoes}" Margin="0,0,0,8">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Style="{StaticResource EstiloBotao}"
+                                Content="{Binding Texto}"
+                                Command="{Binding Comando}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ItemsControl ItemsSource="{Binding Cartoes}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource EstiloCartao}"
+                                Width="250"
+                                Margin="0,0,12,12"
+                                ToolTip="{Binding Dica}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Titulo}" />
+                                <TextBlock Style="{StaticResource EstiloValorGrande}" Text="{Binding Valor}" Margin="0,6,0,0" />
+                                <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Detalhe}" Margin="0,2,0,8" />
+                                <v:ControleGrafico Height="36"
+                                                   Valores="{Binding Serie}"
+                                                   Tag="{Binding Tom}"
+                                                   Style="{StaticResource EstiloGraficoTom}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ItemsControl ItemsSource="{Binding Graficos}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource EstiloCartao}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid>
+                                    <TextBlock Text="{Binding Titulo}" FontWeight="SemiBold" FontSize="14" />
+                                    <TextBlock Text="{Binding ValorAtual}" HorizontalAlignment="Right" Style="{StaticResource EstiloRotuloSecundario}" />
+                                </Grid>
+                                <v:ControleGrafico Height="170"
+                                                   Margin="0,12,0,0"
+                                                   Valores="{Binding Valores}"
+                                                   Tag="{Binding Tom}"
+                                                   Style="{StaticResource EstiloGraficoTom}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ItemsControl ItemsSource="{Binding Linhas}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{DynamicResource PincelCartao}"
+                                BorderBrush="{DynamicResource PincelBorda}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="14,10"
+                                Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Titulo}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Detalhe}" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1"
+                                           Tag="{Binding Tom}"
+                                           Style="{StaticResource EstiloTextoTom}"
+                                           Text="{Binding Estado}"
+                                           Margin="12,0"
+                                           VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource EstiloBotao}"
+                                            Content="{Binding Primario.Texto}"
+                                            Command="{Binding Primario.Comando}"
+                                            Visibility="{Binding Primario, Converter={StaticResource ConversorNaoNulo}}" />
+                                    <Button Style="{StaticResource EstiloBotao}"
+                                            Content="{Binding Secundario.Texto}"
+                                            Command="{Binding Secundario.Comando}"
+                                            Visibility="{Binding Secundario, Converter={StaticResource ConversorNaoNulo}}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,19 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+    <sys:String x:Key="MarcadorTemaNotebookBot">Claro</sys:String>
+    <SolidColorBrush x:Key="PincelFundoJanela" Color="#F2F6F5" />
+    <SolidColorBrush x:Key="PincelSuperficie" Color="#F8FBFA" />
+    <SolidColorBrush x:Key="PincelCartao" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="PincelBorda" Color="#D4E0DC" />
+    <SolidColorBrush x:Key="PincelTexto" Color="#14201D" />
+    <SolidColorBrush x:Key="PincelTextoSecundario" Color="#5B6C67" />
+    <SolidColorBrush x:Key="PincelDestaque" Color="#12A36F" />
+    <SolidColorBrush x:Key="PincelDestaqueTexto" Color="#0B7A52" />
+    <SolidColorBrush x:Key="PincelFundoDestaque" Color="#DCF4EA" />
+    <SolidColorBrush x:Key="PincelRoxo" Color="#6D5AE6" />
+    <SolidColorBrush x:Key="PincelAzul" Color="#2B74DA" />
+    <SolidColorBrush x:Key="PincelAmbar" Color="#C97A12" />
+    <SolidColorBrush x:Key="PincelAmbarTexto" Color="#8F5C0C" />
+    <SolidColorBrush x:Key="PincelVermelho" Color="#C93C3C" />
+</ResourceDictionary>

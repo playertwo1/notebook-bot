@@ -1,0 +1,504 @@
+using System.Collections;
+using System.IO;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
+using NotebookBot.Core;
+using NotebookBot.Core.Historico;
+using NotebookBot.Core.Painel;
+using NotebookBot.Tray.Painel;
+using NotebookBot.Tray.Painel.ViewModels;
+using NotebookBot.Tray.Temas;
+using Xunit;
+
+namespace NotebookBot.Tests;
+
+public sealed class N8InterfaceWpfTests
+{
+    private static readonly DateTimeOffset InicioUtc = new(2026, 12, 13, 14, 32, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task IndicadorNulo_MostraTracoComDicaIndisponivel()
+    {
+        var cliente = new ClienteFalso(_ => Task.FromResult(CriarPainel(cpu: null)));
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso());
+
+        await janela.AtualizarAsync();
+
+        var monitoramento = janela.Paginas.Single(p => p.Id == "monitoramento");
+        var cpu = monitoramento.Cartoes.Single(c => c.Titulo == "CPU");
+        Assert.Equal("—", cpu.Valor);
+        Assert.Equal("Indisponível", cpu.Dica);
+        Assert.Equal("—", Formatacao.Numero(null, "0", "%"));
+    }
+
+    [Fact]
+    public async Task AcaoDeEnergiaSemConfirmacao_NaoChamaOCliente()
+    {
+        var cliente = new ClienteFalso();
+        var confirmador = new ConfirmadorFalso(resposta: false);
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), confirmador);
+
+        var resultado = await contexto.ExecutarComConfirmacaoAsync(AcaoPainel.IniciarDesligamento, null, "Desligar", "Confirmar?");
+
+        Assert.Null(resultado);
+        Assert.Equal(1, confirmador.Perguntas);
+        Assert.Empty(cliente.Solicitacoes);
+    }
+
+    [Fact]
+    public async Task AcaoDeEnergiaComConfirmacao_EnviaConfirmadoLocalmenteVerdadeiro()
+    {
+        var cliente = new ClienteFalso();
+        var confirmador = new ConfirmadorFalso(resposta: true);
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), confirmador);
+
+        var resultado = await contexto.ExecutarComConfirmacaoAsync(AcaoPainel.IniciarReinicio, null, "Reiniciar", "Confirmar?");
+
+        Assert.NotNull(resultado);
+        var solicitacao = Assert.Single(cliente.Solicitacoes);
+        Assert.Equal(AcaoPainel.IniciarReinicio, solicitacao.Acao);
+        Assert.True(solicitacao.ConfirmadoLocalmente);
+        Assert.Equal(InicioUtc, solicitacao.SolicitadoEmUtc);
+    }
+
+    [Fact]
+    public async Task BotaoDeEnergiaDaPagina_SemConfirmacao_NaoEnviaComando()
+    {
+        var cliente = new ClienteFalso();
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso(), new ConfirmadorFalso(resposta: false));
+        await janela.AtualizarAsync();
+
+        var energia = janela.Paginas.Single(p => p.Id == "energia");
+        var suspender = energia.Acoes.Single(a => a.Texto == "Suspender");
+        suspender.Comando.Execute(null);
+
+        Assert.Empty(cliente.Solicitacoes);
+    }
+
+    [Fact]
+    public async Task ExcecaoDeIpc_LevaASemContato_SemLancar()
+    {
+        var cliente = new ClienteFalso(_ => throw new InvalidOperationException("IPC caído"));
+        var (janela, contexto) = CriarJanela(cliente, new TemporizadorFalso());
+
+        await janela.AtualizarAsync();
+        Assert.True(janela.SemContato);
+        Assert.Equal(EstadoIconeBandeja.SemContato, contexto.EstadoIcone);
+
+        var clienteAsync = new ClienteFalso(_ => Task.FromException<PainelServicoIpc>(new IOException("pipe fechado")));
+        var (janelaAsync, contextoAsync) = CriarJanela(clienteAsync, new TemporizadorFalso());
+        await janelaAsync.AtualizarAsync();
+        Assert.True(janelaAsync.SemContato);
+        Assert.Equal(EstadoIconeBandeja.SemContato, contextoAsync.EstadoIcone);
+    }
+
+    [Fact]
+    public async Task ChamadaSemResposta_ExpiraNoTempoLimite()
+    {
+        var cliente = new ClienteFalso(_ => new TaskCompletionSource<PainelServicoIpc>().Task);
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), new ConfirmadorFalso(false), TimeSpan.FromMilliseconds(50));
+
+        var painel = await contexto.ObterPainelAsync();
+
+        Assert.Null(painel);
+        Assert.Equal(EstadoIconeBandeja.SemContato, contexto.EstadoIcone);
+    }
+
+    [Fact]
+    public async Task ClientePadrao_SempreLancaPainelIndisponivel()
+    {
+        var cliente = new ClientePainelBandejaIndisponivel();
+        await Assert.ThrowsAsync<PainelIndisponivelException>(() => cliente.ObterPainelAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public void TemporizadorDeCincoSegundos_SoComJanelaVisivel()
+    {
+        var temporizador = new TemporizadorFalso();
+        var cliente = new ClienteFalso();
+        var (janela, _) = CriarJanela(cliente, temporizador);
+
+        janela.DefinirJanelaVisivel(false);
+        Assert.Empty(temporizador.Intervalos);
+
+        janela.DefinirJanelaVisivel(true);
+        Assert.Equal(new[] { TimeSpan.FromSeconds(5) }, temporizador.Intervalos);
+        Assert.Equal(1, cliente.ChamadasObter);
+
+        temporizador.Disparar();
+        Assert.Equal(2, cliente.ChamadasObter);
+
+        janela.DefinirJanelaVisivel(false);
+        Assert.Equal(1, temporizador.Paradas);
+    }
+
+    [Fact]
+    public void PainelInvalidado_ComJanelaOculta_NaoBuscaOPainel()
+    {
+        var cliente = new ClienteFalso();
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso());
+
+        cliente.Invalidar();
+        Assert.Equal(0, cliente.ChamadasObter);
+
+        janela.DefinirJanelaVisivel(true);
+        var antes = cliente.ChamadasObter;
+        cliente.Invalidar();
+        Assert.Equal(antes + 1, cliente.ChamadasObter);
+    }
+
+    [Fact]
+    public void TrocaDeTema_TresDicionariosTemAsMesmasChaves()
+    {
+        RodarEmSta(() =>
+        {
+            var listas = Enum.GetValues<TemaAplicativo>()
+                .Select(tema => LerTema(tema).Keys.Cast<object>().Select(k => k.ToString()!).OrderBy(k => k, StringComparer.Ordinal).ToArray())
+                .ToList();
+
+            Assert.Equal(3, listas.Count);
+            Assert.Equal(listas[0], listas[1]);
+            Assert.Equal(listas[0], listas[2]);
+            Assert.Contains("PincelDestaque", listas[0]);
+            Assert.Contains("PincelDestaqueTexto", listas[0]);
+            Assert.Contains("PincelFundoDestaque", listas[0]);
+        });
+    }
+
+    [Fact]
+    public void DestaqueDeAcento_SobrepoeAsTresChavesDeDestaque()
+    {
+        RodarEmSta(() =>
+        {
+            foreach (var tema in Enum.GetValues<TemaAplicativo>())
+            {
+                var destaque = GerenciadorTemas.CriarDicionarioDestaque(tema, AcentoDestaque.Roxo);
+                Assert.Contains("PincelDestaque", destaque.Keys.Cast<object>().Select(k => k.ToString()));
+                Assert.Contains("PincelDestaqueTexto", destaque.Keys.Cast<object>().Select(k => k.ToString()));
+                Assert.Contains("PincelFundoDestaque", destaque.Keys.Cast<object>().Select(k => k.ToString()));
+            }
+        });
+    }
+
+    [Fact]
+    public void PreferenciasDeTema_SaoGravadasEmPastaTemporaria()
+    {
+        var pasta = Path.Combine(Path.GetTempPath(), "nb-n8-" + Guid.NewGuid().ToString("N"));
+        var caminho = Path.Combine(pasta, "bandeja.json");
+        try
+        {
+            var gerenciador = new GerenciadorTemas(caminho);
+            Assert.Equal(PreferenciasTema.Padrao, gerenciador.Carregar());
+
+            gerenciador.Salvar(new PreferenciasTema(TemaAplicativo.Claro, AcentoDestaque.Roxo));
+
+            Assert.True(File.Exists(caminho));
+            Assert.Equal(new PreferenciasTema(TemaAplicativo.Claro, AcentoDestaque.Roxo), new GerenciadorTemas(caminho).Carregar());
+        }
+        finally
+        {
+            if (Directory.Exists(pasta))
+            {
+                Directory.Delete(pasta, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void CoresDeTexto_TemContrasteAANosTresTemas()
+    {
+        RodarEmSta(() =>
+        {
+            foreach (var tema in Enum.GetValues<TemaAplicativo>())
+            {
+                var basico = LerTema(tema);
+                var cartao = CorDo(basico, "PincelCartao");
+                Assert.True(Contraste(CorDo(basico, "PincelTexto"), cartao) >= 4.5, $"Texto em {tema}");
+                Assert.True(Contraste(CorDo(basico, "PincelTextoSecundario"), cartao) >= 4.5, $"Texto secundário em {tema}");
+                Assert.True(Contraste(CorDo(basico, "PincelAmbarTexto"), cartao) >= 4.5, $"Âmbar em {tema}");
+                Assert.True(Contraste(CorDo(basico, "PincelVermelho"), cartao) >= 4.5, $"Vermelho em {tema}");
+
+                foreach (var acento in GerenciadorTemas.AcentosDisponiveis)
+                {
+                    var destaque = GerenciadorTemas.CriarDicionarioDestaque(tema, acento);
+                    var texto = CorDo(destaque, "PincelDestaqueTexto");
+                    Assert.True(Contraste(texto, cartao) >= 4.5, $"Destaque {acento} em {tema}");
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void EstadoDoIcone_TemTituloECorParaCadaEstado()
+    {
+        var estados = Enum.GetValues<EstadoIconeBandeja>();
+        Assert.Equal(4, estados.Length);
+
+        foreach (var estado in estados)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(ApresentacaoIconeBandeja.Titulo(estado)));
+            using var icone = IconeBandejaDesenhador.Criar(estado);
+            Assert.NotNull(icone);
+        }
+
+        var cores = estados.Select(ApresentacaoIconeBandeja.CorHex).ToArray();
+        Assert.Equal(4, cores.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal("Sem contato / Erro", ApresentacaoIconeBandeja.Titulo(EstadoIconeBandeja.SemContato));
+    }
+
+    [Fact]
+    public async Task NenhumTextoVisivel_ContemLigar()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var fonte = new FontePainelDemonstracao(relogio);
+        var (janela, contexto) = CriarJanela(fonte, new TemporizadorFalso(), relogio: relogio, demonstracao: true);
+        await janela.AtualizarAsync();
+
+        var compacto = new PainelCompactoViewModel(contexto);
+        await compacto.AtualizarAsync();
+
+        var textos = new List<string>();
+        ColetarTextos(janela, textos, 0);
+        ColetarTextos(compacto, textos, 0);
+        ColetarTextos(janela.Paginas, textos, 0);
+
+        Assert.NotEmpty(textos);
+        Assert.DoesNotContain(textos, t => t.Contains("/ligar", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task DadosDeDemonstracao_IdentificamAFonteComoFicticia()
+    {
+        var fonte = new FontePainelDemonstracao(new RelogioFalso(InicioUtc));
+        var painel = await fonte.ObterPainelAsync(CancellationToken.None);
+
+        Assert.Equal("Notebook de demonstração", painel.NomeDispositivo);
+        Assert.Contains(painel.Indicadores, i => i.Valor is null && i.Origem == OrigemValor.Indisponivel);
+        Assert.All(painel.SeriesUltimaHora, s => Assert.Equal(60, s.Pontos.Count));
+    }
+
+    private static (JanelaPrincipalViewModel Janela, ContextoPainel Contexto) CriarJanela(
+        IClientePainelBandeja cliente,
+        ITemporizadorPainel temporizador,
+        IConfirmadorLocal? confirmador = null,
+        RelogioFalso? relogio = null,
+        bool demonstracao = false)
+    {
+        var rel = relogio ?? new RelogioFalso(InicioUtc);
+        var contexto = new ContextoPainel(cliente, rel, confirmador ?? new ConfirmadorFalso(false));
+        var caminho = Path.Combine(Path.GetTempPath(), "nb-n8-" + Guid.NewGuid().ToString("N"), "bandeja.json");
+        var temas = new GerenciadorTemas(caminho);
+        var janela = new JanelaPrincipalViewModel(contexto, temporizador, temas, null, null, demonstracao);
+        return (janela, contexto);
+    }
+
+    private static PainelServicoIpc CriarPainel(double? cpu = 24, ContagemEnergiaPainel? contagem = null)
+    {
+        var indicadores = new List<IndicadorPainel>
+        {
+            new(ContratoPainel.ChaveCpu, "CPU", cpu, "%", cpu is null ? OrigemValor.Indisponivel : OrigemValor.Medido, null),
+            new(ContratoPainel.ChaveBateria, "Bateria", 82, "%", OrigemValor.Medido, null),
+            new(ContratoPainel.ChavePotencia, "Potência", 11.4, "W", OrigemValor.Estimado, null),
+        };
+
+        return new PainelServicoIpc(
+            Versao: ContratoPainel.Versao,
+            GeradoEmUtc: InicioUtc,
+            NomeDispositivo: "Notebook de teste",
+            EstadoIcone: EstadoIconeBandeja.Conectado,
+            ResumoEstadoPtBr: "Online",
+            PerfilAtivoPtBr: "Equilibrado",
+            ModoAutonomoAtivo: false,
+            TelaApagada: false,
+            EstadoTampaPtBr: "Aberta",
+            Indicadores: indicadores,
+            SeriesUltimaHora: Array.Empty<SeriePainel>(),
+            Perfis: [new PerfilPainel("equilibrado", "Equilibrado", "Adapta consumo", true)],
+            Agendamentos: Array.Empty<AgendamentoPainel>(),
+            AvisosRecentes: Array.Empty<AvisoRecentePainel>(),
+            Aplicativos: Array.Empty<AplicativoPainel>(),
+            Agentes: Array.Empty<AgentePainel>(),
+            ContagemEmAndamento: contagem);
+    }
+
+    private static void RodarEmSta(Action acao)
+    {
+        Exception? erro = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                acao();
+            }
+            catch (Exception ex)
+            {
+                erro = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (erro is not null)
+        {
+            ExceptionDispatchInfo.Capture(erro).Throw();
+        }
+    }
+
+    private static ResourceDictionary LerTema(TemaAplicativo tema)
+    {
+        var atual = new DirectoryInfo(AppContext.BaseDirectory);
+        while (atual is not null && !Directory.Exists(Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Themes")))
+        {
+            atual = atual.Parent;
+        }
+
+        Assert.NotNull(atual);
+        var caminho = Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Themes", $"{tema}.xaml");
+        using var stream = File.OpenRead(caminho);
+        return (ResourceDictionary)XamlReader.Load(stream);
+    }
+
+    private static Color CorDo(ResourceDictionary dicionario, string chave) =>
+        ((SolidColorBrush)dicionario[chave]).Color;
+
+    private static double Contraste(Color a, Color b)
+    {
+        var la = Luminancia(a);
+        var lb = Luminancia(b);
+        var claro = Math.Max(la, lb);
+        var escuro = Math.Min(la, lb);
+        return (claro + 0.05) / (escuro + 0.05);
+    }
+
+    private static double Luminancia(Color cor)
+    {
+        static double Canal(byte valor)
+        {
+            var c = valor / 255.0;
+            return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Canal(cor.R) + 0.7152 * Canal(cor.G) + 0.0722 * Canal(cor.B);
+    }
+
+    private static void ColetarTextos(object? valor, List<string> textos, int profundidade)
+    {
+        if (valor is null || profundidade > 6)
+        {
+            return;
+        }
+
+        if (valor is string texto)
+        {
+            textos.Add(texto);
+            return;
+        }
+
+        if (valor is ICommand)
+        {
+            return;
+        }
+
+        if (valor is IEnumerable lista)
+        {
+            foreach (var item in lista)
+            {
+                ColetarTextos(item, textos, profundidade + 1);
+            }
+
+            return;
+        }
+
+        if (valor.GetType().Namespace?.StartsWith("NotebookBot.", StringComparison.Ordinal) != true)
+        {
+            return;
+        }
+
+        foreach (var propriedade in valor.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (propriedade.GetIndexParameters().Length > 0)
+            {
+                continue;
+            }
+
+            ColetarTextos(propriedade.GetValue(valor), textos, profundidade + 1);
+        }
+    }
+
+    private sealed class ClienteFalso : IClientePainelBandeja
+    {
+        private readonly Func<CancellationToken, Task<PainelServicoIpc>> _obter;
+
+        public ClienteFalso(Func<CancellationToken, Task<PainelServicoIpc>>? obter = null)
+        {
+            _obter = obter ?? (ct => Task.FromResult(CriarPainel()));
+        }
+
+        public int ChamadasObter { get; private set; }
+
+        public List<SolicitacaoAcaoPainelIpc> Solicitacoes { get; } = [];
+
+        public event Action? PainelInvalidado;
+
+        public void Invalidar() => PainelInvalidado?.Invoke();
+
+        public Task<PainelServicoIpc> ObterPainelAsync(CancellationToken cancellationToken)
+        {
+            ChamadasObter++;
+            return _obter(cancellationToken);
+        }
+
+        public Task<ResultadoAcaoPainelIpc> ExecutarAcaoAsync(SolicitacaoAcaoPainelIpc solicitacao, CancellationToken cancellationToken)
+        {
+            Solicitacoes.Add(solicitacao);
+            return Task.FromResult(new ResultadoAcaoPainelIpc(solicitacao.IdSolicitacao, true, "Ação de teste aceita."));
+        }
+    }
+
+    private sealed class ConfirmadorFalso : IConfirmadorLocal
+    {
+        private readonly bool _resposta;
+
+        public ConfirmadorFalso(bool resposta)
+        {
+            _resposta = resposta;
+        }
+
+        public int Perguntas { get; private set; }
+
+        public bool Confirmar(string titulo, string mensagem)
+        {
+            Perguntas++;
+            return _resposta;
+        }
+    }
+
+    private sealed class TemporizadorFalso : ITemporizadorPainel
+    {
+        private Action? _acao;
+
+        public List<TimeSpan> Intervalos { get; } = [];
+
+        public int Paradas { get; private set; }
+
+        public bool EmExecucao => _acao is not null;
+
+        public void Iniciar(TimeSpan intervalo, Action acao)
+        {
+            Intervalos.Add(intervalo);
+            _acao = acao;
+        }
+
+        public void Parar()
+        {
+            Paradas++;
+            _acao = null;
+        }
+
+        public void Disparar() => _acao?.Invoke();
+    }
+}

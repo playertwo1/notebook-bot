@@ -1,0 +1,85 @@
+<UserControl x:Class="NotebookBot.Tray.Views.PainelCompactoView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:NotebookBot.Tray.Views"
+             TextElement.FontFamily="Segoe UI Variable, Segoe UI"
+             TextElement.Foreground="{DynamicResource PincelTexto}">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/NotebookBot.Tray;component/Themes/Comum.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Border Background="{DynamicResource PincelCartao}"
+            BorderBrush="{DynamicResource PincelBorda}"
+            BorderThickness="1"
+            CornerRadius="14"
+            Padding="18">
+        <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Notebook Bot" FontSize="17" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center"
+                                 Tag="{Binding TomEstado}" Style="{StaticResource EstiloPontoTom}" />
+                        <TextBlock Text="{Binding EstadoLinha}" Style="{StaticResource EstiloRotuloSecundario}" />
+                    </StackPanel>
+                </StackPanel>
+                <Button Grid.Column="1" Style="{StaticResource EstiloBotao}" Content="Atualizar"
+                        Command="{Binding AtualizarCommand}" VerticalAlignment="Top" />
+            </Grid>
+
+            <ItemsControl ItemsSource="{Binding Barras}" Margin="0,16,0,8">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,0,0,12">
+                            <Grid>
+                                <TextBlock Text="{Binding Rotulo}" Style="{StaticResource EstiloRotuloSecundario}" />
+                                <TextBlock Text="{Binding Valor}" HorizontalAlignment="Right" FontWeight="SemiBold" />
+                            </Grid>
+                            <v:ControleBarraProgresso Height="6" Margin="0,6,0,0"
+                                                      Fracao="{Binding Fracao}"
+                                                      Tag="{Binding Tom}"
+                                                      Style="{StaticResource EstiloBarraTom}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Border Height="1" Background="{DynamicResource PincelBorda}" Margin="0,4,0,12" />
+
+            <TextBlock Text="AÇÕES RÁPIDAS" FontSize="11" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,0,0,8" />
+            <UniformGrid Columns="2" Margin="0,0,0,8">
+                <Button Style="{StaticResource EstiloBotao}" Content="Apagar tela" Margin="0,0,6,0"
+                        Command="{Binding ApagarTelaCommand}" />
+                <Button Style="{StaticResource EstiloBotao}" Content="{Binding TextoAgentes}" Margin="6,0,0,0"
+                        Command="{Binding AbrirAgentesCommand}" />
+            </UniformGrid>
+
+            <Grid Margin="0,4,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Perfil de energia" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource EstiloRotuloSecundario}" />
+                <ComboBox Grid.Column="1"
+                          ItemsSource="{Binding Perfis}"
+                          DisplayMemberPath="Nome"
+                          SelectedValuePath="Id"
+                          SelectedValue="{Binding PerfilSelecionadoId, Mode=TwoWay}" />
+            </Grid>
+
+            <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Abrir painel completo"
+                    Command="{Binding AbrirPainelCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,10" Padding="14,10" />
+
+            <TextBlock Text="{Binding AtualizadoTexto}" HorizontalAlignment="Center"
+                       Style="{StaticResource EstiloRotuloSecundario}" />
+        </StackPanel>
+    </Border>
+</UserControl>
