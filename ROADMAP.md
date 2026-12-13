@@ -1,0 +1,14 @@
+# Roadmap — Notebook Bot
+
+**Atualizado em:** 13/12/2026
+
+| Etapa | Escopo | Estado | Índice |
+|---|---|---|---|
+| **Windows (N0–N9)** | Fundação `.NET 10` C#, serviço Windows + bandeja WPF, Telegram privado, sensores, energia/tampa/perfis, apps/agentes, automações, histórico SQLite/relatórios, UI completa e instalador/QA (sem WoL/`/ligar` por D17) | N0 em andamento sem aceite (N1–N9 não iniciadas) | [WINDOWS.md](docs/roadmap/WINDOWS.md) |
+
+## Documentos de apoio
+
+- [README.md](README.md) — visão geral e estado honesto do repositório.
+- [docs/ARQUITETURA.md](docs/ARQUITETURA.md) — arquitetura-alvo, limites de segurança e rastreabilidade `D1–D26`.
+- [docs/questionario/2026-12-13-notebook-bot.md](docs/questionario/2026-12-13-notebook-bot.md) — decisões fechadas (`D1–D26`) e pendências em aberto.
+- [docs/referencias/telas/index.html](docs/referencias/telas/index.html) — galeria visual aprovada (**D26**, 40 telas ilustrativas).
