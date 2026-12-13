@@ -1,32 +1,64 @@
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
+using NotebookBot.Core;
+using NotebookBot.Core.Painel;
+using NotebookBot.Tray.Painel;
+using NotebookBot.Tray.Painel.ViewModels;
+using NotebookBot.Tray.Temas;
+using NotebookBot.Tray.Views;
 
 namespace NotebookBot.Tray;
 
 /// <summary>
-/// Ponto de entrada WPF do aplicativo de bandeja Notebook Bot (D13, D19, D23, N1.4).
+/// Ponto de entrada WPF do aplicativo de bandeja Notebook Bot (D13, D19, D23, N1.4). Com
+/// <c>--capturar-telas &lt;pasta&gt;</c> apenas gera as capturas de auditoria e encerra.
 /// </summary>
 public partial class App : Application
 {
     private ServiceProvider? _serviceProvider;
     private IconeBandeja? _iconeBandeja;
     private MainWindow? _janelaPrincipal;
+    private PainelCompactoWindow? _painelCompacto;
     private CancellationTokenSource? _ctsIpc;
     private Task? _tarefaLoopIpc;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        if (CapturaTelas.SolicitaCaptura(e.Args))
+        {
+            var pasta = CapturaTelas.ObterPasta(e.Args);
+            Dispatcher.BeginInvoke(new Action(() => _ = ExecutarCapturaAsync(pasta)));
+            return;
+        }
+
         SinalEncerramentoSessaoWindows.Instancia.IniciarAssinatura();
 
         _serviceProvider = ConfiguracaoBandejaNotebookBot.ConstruirProvedorServicos();
-        _iconeBandeja = new IconeBandeja(ExibirPainel, EncerrarAplicacao);
+
+        var temas = _serviceProvider.GetRequiredService<GerenciadorTemas>();
+        GerenciadorTemas.Aplicar(Resources.MergedDictionaries, temas.Carregar());
 
         var viewModel = _serviceProvider.GetRequiredService<PainelBandejaViewModel>();
         var gerenciadorIpc = _serviceProvider.GetRequiredService<GerenciadorConexaoIpcBandeja>();
-        gerenciadorIpc.EstadoAlterado += _ =>
+        var contexto = _serviceProvider.GetRequiredService<ContextoPainel>();
+
+        _iconeBandeja = new IconeBandeja(() => AbrirJanelaCompleta(null), EncerrarAplicacao, AlternarPainelCompacto);
+
+        contexto.EstadoIconeAlterado += estado =>
+            Dispatcher.BeginInvoke(() => _iconeBandeja?.AtualizarEstado(estado));
+
+        gerenciadorIpc.EstadoAlterado += estado =>
         {
-            Dispatcher.BeginInvoke(() => _iconeBandeja?.AtualizarEstadoConexao(viewModel.TextoEstadoConexao));
+            Dispatcher.BeginInvoke(() =>
+            {
+                _iconeBandeja?.AtualizarEstadoConexao(viewModel.TextoEstadoConexao);
+                if (estado != EstadoConexaoIpcBandeja.Conectado)
+                {
+                    _iconeBandeja?.AtualizarEstado(EstadoIconeBandeja.SemContato);
+                }
+            });
         };
 
         _ctsIpc = new CancellationTokenSource();
@@ -50,12 +82,35 @@ public partial class App : Application
             _ctsIpc.Dispose();
         }
 
+        _painelCompacto?.Close();
         _iconeBandeja?.Dispose();
         _serviceProvider?.Dispose();
         base.OnExit(e);
     }
 
-    private void ExibirPainel()
+    private async Task ExecutarCapturaAsync(string? pasta)
+    {
+        var codigo = 0;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(pasta))
+            {
+                throw new ArgumentException("Informe a pasta de destino: NotebookBot.Tray.exe --capturar-telas <pasta>.");
+            }
+
+            await CapturaTelas.ExecutarAsync(pasta, new RelogioSistema());
+        }
+        catch (Exception)
+        {
+            codigo = 1;
+        }
+        finally
+        {
+            Shutdown(codigo);
+        }
+    }
+
+    private void AbrirJanelaCompleta(string? paginaId)
     {
         if (_serviceProvider is null)
         {
@@ -65,6 +120,8 @@ public partial class App : Application
         _janelaPrincipal ??= _serviceProvider.GetRequiredService<MainWindow>();
         var viewModel = _serviceProvider.GetRequiredService<PainelBandejaViewModel>();
         viewModel.PainelVisivel = true;
+        _serviceProvider.GetRequiredService<JanelaPrincipalViewModel>().SelecionarPagina(paginaId);
+        _painelCompacto?.Hide();
 
         if (!_janelaPrincipal.IsVisible)
         {
@@ -77,6 +134,30 @@ public partial class App : Application
         }
 
         _janelaPrincipal.Activate();
+    }
+
+    private void AlternarPainelCompacto()
+    {
+        if (_serviceProvider is null)
+        {
+            return;
+        }
+
+        if (_painelCompacto is null)
+        {
+            var viewModel = _serviceProvider.GetRequiredService<PainelCompactoViewModel>();
+            _painelCompacto = new PainelCompactoWindow(viewModel);
+            viewModel.AbrirPainelSolicitado += paginaId => AbrirJanelaCompleta(paginaId);
+        }
+
+        if (_painelCompacto.IsVisible)
+        {
+            _painelCompacto.Hide();
+        }
+        else
+        {
+            _painelCompacto.MostrarNaBandeja();
+        }
     }
 
     private void EncerrarAplicacao()
