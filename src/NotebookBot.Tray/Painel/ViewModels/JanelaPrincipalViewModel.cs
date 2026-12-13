@@ -89,6 +89,19 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
 
     public bool JanelaVisivel => _visivel;
 
+    /// <summary>Texto do corpo quando nenhum painel foi recebido nesta sessão (prancha 28).</summary>
+    public string TextoSemPainel => "Ainda não recebemos dados do serviço. Verifique se o serviço Notebook Bot está em execução.";
+
+    /// <summary>Há um painel recebido nesta sessão. Pode estar desatualizado.</summary>
+    public bool PossuiPainelAnterior => _contexto.UltimoSucessoUtc is not null;
+
+    /// <summary>Sem contato e sem nenhum painel recebido: o corpo mostra a mensagem centralizada.</summary>
+    public bool SemPainelNenhum => _semContato && !PossuiPainelAnterior;
+
+    /// <summary>Sem contato com um painel anterior: faixa de aviso, páginas esmaecidas com o último estado.</summary>
+    public bool MostrarBannerSemContato => _semContato && PossuiPainelAnterior;
+
+    /// <summary>Texto da faixa de aviso, com o horário do último estado recebido.</summary>
     public string TextoSemContato
     {
         get
@@ -96,11 +109,11 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             var ultimo = _contexto.UltimoSucessoUtc;
             if (ultimo is null)
             {
-                return "Nenhum sinal recebido nesta sessão.";
+                return TextoSemPainel;
             }
 
             var decorrido = _contexto.Relogio.AgoraUtc - ultimo.Value;
-            return $"Último sinal há {Formatacao.Tempo(decorrido)}.";
+            return $"Último estado recebido às {Formatacao.Hora(ultimo.Value)} (há {Formatacao.Tempo(decorrido)}). Perda de contato não comprova desligamento.";
         }
     }
 
@@ -185,7 +198,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             {
                 SemContato = true;
                 EstadoResumo = "Sem contato";
-                Notificar(nameof(TextoSemContato));
+                NotificarEstadoContato();
                 return;
             }
 
@@ -198,7 +211,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             EstadoResumo = painel.ResumoEstadoPtBr;
             ResumoDispositivo = $"{painel.NomeDispositivo} · {painel.PerfilAtivoPtBr}";
             AtualizadoTexto = $"{Formatacao.DataHora(_contexto.Relogio.AgoraUtc)} · {(_visivel ? "ao vivo" : "manual")}";
-            Notificar(nameof(TextoSemContato));
+            NotificarEstadoContato();
         }
         finally
         {
@@ -228,4 +241,12 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
     });
 
     private void AoMensagemAlterada(string mensagem) => _contexto.DespacharUi(() => MensagemAcao = mensagem);
+
+    private void NotificarEstadoContato()
+    {
+        Notificar(nameof(TextoSemContato));
+        Notificar(nameof(PossuiPainelAnterior));
+        Notificar(nameof(SemPainelNenhum));
+        Notificar(nameof(MostrarBannerSemContato));
+    }
 }

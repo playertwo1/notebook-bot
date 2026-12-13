@@ -105,28 +105,46 @@ public sealed class FontePainelDemonstracao : IClientePainelBandeja
     {
         return
         [
-            Serie(MetricaHistorico.CpuPercentual, "CPU", "%", agora, i => 30 + 18 * Math.Sin(i * 0.31), 30),
-            Serie(MetricaHistorico.RamPercentual, "RAM", "%", agora, i => 44 + 4 * Math.Sin(i * 0.17), -1),
-            Serie(MetricaHistorico.GpuPercentual, "GPU", "%", agora, i => 10 + 8 * Math.Sin(i * 0.5), -1),
-            Serie(MetricaHistorico.TemperaturaMaximaCelsius, "Temperatura máxima", "°C", agora, i => 56 + 6 * Math.Sin(i * 0.23), -1),
-            Serie(MetricaHistorico.PotenciaWatts, "Potência", "W", agora, i => 12 + 3 * Math.Sin(i * 0.4), -1),
-            Serie(MetricaHistorico.BateriaPercentual, "Bateria", "%", agora, i => 90 - i * 0.12, -1),
+            Serie(MetricaHistorico.CpuPercentual, "CPU", "%", agora, new Forma(Base: 28, Ondulacao: 6, Fase: 0.21, Ruido: 9, Minimo: 3, Maximo: 96, Semente: 11), 30),
+            Serie(MetricaHistorico.RamPercentual, "RAM", "%", agora, new Forma(Base: 45, Ondulacao: 2, Fase: 0.09, Ruido: 1.4, Minimo: 30, Maximo: 70, Semente: 23), -1),
+            Serie(MetricaHistorico.GpuPercentual, "GPU", "%", agora, new Forma(Base: 9, Ondulacao: 3, Fase: 0.35, Ruido: 4, Minimo: 0, Maximo: 60, Semente: 37), -1),
+            Serie(MetricaHistorico.TemperaturaMaximaCelsius, "Temperatura máxima", "°C", agora, new Forma(Base: 55, Ondulacao: 4, Fase: 0.16, Ruido: 2.5, Minimo: 40, Maximo: 80, Semente: 41), -1),
+            Serie(MetricaHistorico.PotenciaWatts, "Potência", "W", agora, new Forma(Base: 11, Ondulacao: 2.5, Fase: 0.27, Ruido: 2.2, Minimo: 4, Maximo: 28, Semente: 53), -1),
+            Serie(MetricaHistorico.BateriaPercentual, "Bateria", "%", agora, new Forma(Base: 90, Deriva: -0.12, Ruido: 0.15, Minimo: 0, Maximo: 100, Semente: 67), -1),
         ];
     }
+
+    /// <summary>
+    /// Forma de uma série fictícia: nível base, deriva, ondulação lenta e ruído suavizado (semente fixa, então a
+    /// captura é repetível). Não é senoide pura.
+    /// </summary>
+    private sealed record Forma(
+        double Base,
+        double Ondulacao = 0,
+        double Fase = 0,
+        double Deriva = 0,
+        double Ruido = 0,
+        double Minimo = double.MinValue,
+        double Maximo = double.MaxValue,
+        int Semente = 1);
 
     private static SeriePainel Serie(
         MetricaHistorico metrica,
         string nome,
         string unidade,
         DateTimeOffset agora,
-        Func<int, double> valor,
+        Forma forma,
         int indiceLacuna)
     {
         const int pontos = 60;
+        var aleatorio = new Random(forma.Semente);
+        var ruido = 0.0;
         var lista = new List<PontoSeriePainel>(pontos);
         for (var i = 0; i < pontos; i++)
         {
-            double? v = i == indiceLacuna ? null : valor(i);
+            ruido = 0.6 * ruido + 0.4 * (aleatorio.NextDouble() * 2 - 1);
+            var valor = forma.Base + forma.Deriva * i + Math.Sin(i * forma.Fase) * forma.Ondulacao + ruido * forma.Ruido;
+            double? v = i == indiceLacuna ? null : Math.Clamp(valor, forma.Minimo, forma.Maximo);
             lista.Add(new PontoSeriePainel(agora.AddMinutes(i - pontos), v));
         }
 

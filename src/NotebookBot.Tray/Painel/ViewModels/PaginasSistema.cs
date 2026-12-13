@@ -24,7 +24,8 @@ public sealed class PaginaVisaoGeralViewModel : PaginaBase
             "CPU",
             $"{FormatarIndicador(temperatura)} · {Formatacao.Numero(frequencia?.Valor, "0.0", " GHz")}",
             Formatacao.TomPercentual(cpu?.Valor, 80, 95),
-            Serie(painel, MetricaHistorico.CpuPercentual)));
+            Serie(painel, MetricaHistorico.CpuPercentual),
+            Iconografia.Cpu));
 
         var ram = Indicador(painel, ContratoPainel.ChaveRam);
         var usada = Indicador(painel, ContratoPainel.ChaveRamUsadaGb);
@@ -34,7 +35,8 @@ public sealed class PaginaVisaoGeralViewModel : PaginaBase
             "RAM",
             $"{Formatacao.Numero(usada?.Valor, "0.0")} / {Formatacao.Numero(total?.Valor, "0.0", " GB")}",
             Formatacao.TomPercentual(ram?.Valor, 85, 95),
-            Serie(painel, MetricaHistorico.RamPercentual)));
+            Serie(painel, MetricaHistorico.RamPercentual),
+            Iconografia.Ram));
 
         var gpu = Indicador(painel, ContratoPainel.ChaveGpu);
         var temperaturaGpu = Indicador(painel, ContratoPainel.ChaveGpuTemperatura);
@@ -43,24 +45,25 @@ public sealed class PaginaVisaoGeralViewModel : PaginaBase
             "GPU",
             $"{FormatarIndicador(temperaturaGpu)} · integrada",
             Tons.Neutro,
-            Serie(painel, MetricaHistorico.GpuPercentual)));
+            Serie(painel, MetricaHistorico.GpuPercentual),
+            Iconografia.Gpu));
 
         var bateria = Indicador(painel, ContratoPainel.ChaveBateria);
-        var minutosAutonomia = Indicador(painel, ContratoPainel.ChaveAutonomia)?.Valor;
+        var autonomia = Indicador(painel, ContratoPainel.ChaveAutonomia);
         Cartoes.Add(Cartao(
             bateria,
             "Bateria",
-            minutosAutonomia is null ? "Autonomia indisponível" : $"{Formatacao.Minutos(minutosAutonomia)} de autonomia",
+            autonomia?.Valor is null
+                ? "Autonomia indisponível"
+                : $"{Formatacao.Minutos(autonomia.Valor)} de autonomia · {Formatacao.Origem(autonomia.Origem)}",
             Formatacao.TomBateria(bateria?.Valor),
-            Serie(painel, MetricaHistorico.BateriaPercentual)));
+            Serie(painel, MetricaHistorico.BateriaPercentual),
+            Iconografia.Bateria));
 
         var consumo = painel.SeriesUltimaHora.FirstOrDefault(s => s.Metrica == MetricaHistorico.PotenciaWatts);
         if (consumo is not null)
         {
-            Graficos.Add(GraficoDe(consumo, Tons.Destaque) with
-            {
-                Titulo = $"Consumo de energia · {Formatacao.Numero(Indicador(painel, ContratoPainel.ChavePotencia)?.Valor, "0.0", " W")} agora"
-            });
+            Graficos.Add(GraficoDe(consumo, Tons.Destaque) with { Titulo = "Consumo de energia · última hora" });
         }
 
         foreach (var agente in painel.Agentes)
@@ -92,7 +95,7 @@ public sealed class PaginaMonitoramentoViewModel : PaginaBase
             Cartoes.Add(new CartaoPagina(
                 indicador.NomePtBr,
                 FormatarIndicador(indicador),
-                Formatacao.Origem(indicador.Origem),
+                indicador.DetalhePtBr ?? string.Empty,
                 Formatacao.Dica(indicador),
                 Tons.Neutro,
                 Array.Empty<double?>()));
@@ -118,9 +121,9 @@ public sealed class PaginaEnergiaViewModel : PaginaBase
         Limpar();
 
         Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChavePotencia), "Potência agora", $"Perfil {painel.PerfilAtivoPtBr}", Tons.Neutro));
-        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveConsumoHojeKwh), "Consumo hoje", "Medição do serviço", Tons.Neutro));
-        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveCustoHoje), "Custo estimado hoje", "Tarifa configurada", Tons.Neutro));
-        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveBateriaSaude), "Saúde da bateria", "Capacidade estimada", Tons.Neutro));
+        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveConsumoHojeKwh), "Consumo hoje", "Acumulado de hoje", Tons.Neutro));
+        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveCustoHoje), "Custo estimado hoje", "Tarifa × consumo de hoje", Tons.Neutro));
+        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveBateriaSaude), "Saúde da bateria", "Capacidade atual frente à original", Tons.Neutro));
         Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveBateriaCiclos), "Ciclos de carga", "Desde a instalação", Tons.Neutro));
         Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveAutonomia), "Autonomia", "No perfil atual", Tons.Neutro));
 

@@ -59,26 +59,61 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <ItemsControl ItemsSource="{Binding Cartoes}">
+            <!-- Cartões em três colunas iguais que ocupam a largura toda (a margem negativa compensa a margem interna). -->
+            <ItemsControl ItemsSource="{Binding Cartoes}" Margin="-6,0,-6,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <WrapPanel Orientation="Horizontal" />
+                        <UniformGrid Columns="3" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Style="{StaticResource EstiloCartao}"
-                                Width="250"
-                                Margin="0,0,12,12"
-                                ToolTip="{Binding Dica}">
+                        <Border Style="{StaticResource EstiloCartao}" Margin="6,0,6,12">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Titulo}" />
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Icone}"
+                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                   FontSize="14"
+                                                   Foreground="{DynamicResource PincelTextoSecundario}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0"
+                                                   Visibility="{Binding Icone, Converter={StaticResource ConversorNaoNulo}}" />
+                                        <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Titulo}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Background="{DynamicResource PincelSuperficie}"
+                                            BorderBrush="{DynamicResource PincelBorda}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="6,2"
+                                            Visibility="{Binding Dica, Converter={StaticResource ConversorNaoNulo}}">
+                                        <!-- Rótulo de origem: Medido, Estimado ou Indisponível (vem de IndicadorPainel.Origem). -->
+                                        <TextBlock Text="{Binding Dica}" FontSize="11">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource EstiloRotuloSecundario}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Dica}" Value="Medido">
+                                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Dica}" Value="Estimado">
+                                                            <Setter Property="Foreground" Value="{DynamicResource PincelAmbarTexto}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </Grid>
                                 <TextBlock Style="{StaticResource EstiloValorGrande}" Text="{Binding Valor}" Margin="0,6,0,0" />
                                 <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Detalhe}" Margin="0,2,0,8" />
-                                <v:ControleGrafico Height="36"
+                                <v:ControleGrafico Height="44"
                                                    Valores="{Binding Serie}"
+                                                   Unidade="%"
                                                    Tag="{Binding Tom}"
-                                                   Style="{StaticResource EstiloGraficoTom}" />
+                                                   Style="{StaticResource EstiloGraficoTom}"
+                                                   Visibility="{Binding Serie, Converter={StaticResource ConversorTemItens}}" />
                             </StackPanel>
                         </Border>
                     </DataTemplate>
@@ -91,12 +126,21 @@
                         <Border Style="{StaticResource EstiloCartao}" Margin="0,0,0,12">
                             <StackPanel>
                                 <Grid>
-                                    <TextBlock Text="{Binding Titulo}" FontWeight="SemiBold" FontSize="14" />
-                                    <TextBlock Text="{Binding ValorAtual}" HorizontalAlignment="Right" Style="{StaticResource EstiloRotuloSecundario}" />
+                                    <TextBlock Text="{Binding Titulo}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" />
+                                    <!-- Legenda no canto: o último valor, na cor da série. -->
+                                    <TextBlock Text="{Binding ValorAtual}"
+                                               HorizontalAlignment="Right"
+                                               FontWeight="SemiBold"
+                                               FontSize="13"
+                                               Tag="{Binding Tom}"
+                                               Style="{StaticResource EstiloTextoTom}" />
                                 </Grid>
-                                <v:ControleGrafico Height="170"
+                                <v:ControleGrafico Height="210"
                                                    Margin="0,12,0,0"
                                                    Valores="{Binding Valores}"
+                                                   Instantes="{Binding Instantes}"
+                                                   Unidade="{Binding Unidade}"
+                                                   MostrarEixos="True"
                                                    Tag="{Binding Tom}"
                                                    Style="{StaticResource EstiloGraficoTom}" />
                             </StackPanel>

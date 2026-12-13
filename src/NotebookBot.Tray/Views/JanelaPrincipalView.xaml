@@ -52,10 +52,22 @@
 
                 <ListBox ItemsSource="{Binding Paginas}"
                          SelectedItem="{Binding PaginaSelecionada, Mode=TwoWay}"
-                         DisplayMemberPath="Titulo"
                          BorderThickness="0"
                          Background="Transparent"
-                         ItemContainerStyle="{StaticResource EstiloItemMenu}" />
+                         ItemContainerStyle="{StaticResource EstiloItemMenu}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding Icone}"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="15"
+                                           Width="28"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Titulo}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
             </DockPanel>
         </Border>
 
@@ -76,7 +88,7 @@
                     CornerRadius="10"
                     Padding="14,10"
                     Margin="24,20,24,0"
-                    Visibility="{Binding SemContato, Converter={StaticResource ConversorVisibilidade}}">
+                    Visibility="{Binding MostrarBannerSemContato, Converter={StaticResource ConversorVisibilidade}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -85,8 +97,6 @@
                     <StackPanel>
                         <TextBlock Text="Notebook sem contato" FontWeight="SemiBold" />
                         <TextBlock Text="{Binding TextoSemContato}" Style="{StaticResource EstiloRotuloSecundario}" />
-                        <TextBlock Text="Exibindo o último estado conhecido. Perda de contato não comprova desligamento."
-                                   Style="{StaticResource EstiloRotuloSecundario}" />
                     </StackPanel>
                     <Button Grid.Column="1"
                             Style="{StaticResource EstiloBotaoPrimario}"
@@ -135,9 +145,44 @@
                                 Command="{Binding AtualizarCommand}" />
                     </StackPanel>
                 </Grid>
-                <ContentControl Grid.Row="1"
-                                Content="{Binding PaginaSelecionada}"
-                                Margin="0,8,0,0" />
+                <Grid Grid.Row="1" Margin="0,8,0,0">
+                    <!-- Com painel anterior e sem contato, a página fica esmaecida com o último estado. -->
+                    <ContentControl Content="{Binding PaginaSelecionada}">
+                        <ContentControl.Style>
+                            <Style TargetType="ContentControl">
+                                <Setter Property="Opacity" Value="1" />
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SemContato}" Value="True">
+                                        <Setter Property="Opacity" Value="0.4" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding SemPainelNenhum}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ContentControl.Style>
+                    </ContentControl>
+
+                    <!-- Sem nenhum painel recebido (prancha 28): mensagem centralizada e Tentar novamente. -->
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                MaxWidth="460"
+                                Visibility="{Binding SemPainelNenhum, Converter={StaticResource ConversorVisibilidade}}">
+                        <TextBlock Text="Notebook sem contato"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="{Binding TextoSemPainel}"
+                                   Style="{StaticResource EstiloRotuloSecundario}"
+                                   TextAlignment="Center"
+                                   Margin="0,8,0,16" />
+                        <Button Style="{StaticResource EstiloBotaoPrimario}"
+                                Content="Tentar novamente"
+                                Command="{Binding TentarNovamenteCommand}"
+                                HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
             </Grid>
         </Grid>
     </Grid>

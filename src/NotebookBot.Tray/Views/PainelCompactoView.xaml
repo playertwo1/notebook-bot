@@ -41,7 +41,11 @@
                         <StackPanel Margin="0,0,0,12">
                             <Grid>
                                 <TextBlock Text="{Binding Rotulo}" Style="{StaticResource EstiloRotuloSecundario}" />
-                                <TextBlock Text="{Binding Valor}" HorizontalAlignment="Right" FontWeight="SemiBold" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding Valor}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding Origem}" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
+                                               Style="{StaticResource EstiloRotuloSecundario}" />
+                                </StackPanel>
                             </Grid>
                             <v:ControleBarraProgresso Height="6" Margin="0,6,0,0"
                                                       Fracao="{Binding Fracao}"

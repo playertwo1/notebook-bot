@@ -5,9 +5,17 @@ using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Tray.Painel.ViewModels;
 
-public sealed record CartaoPagina(string Titulo, string Valor, string Detalhe, string Dica, string Tom, IReadOnlyList<double?> Serie);
+/// <summary>Cartão com valor, rótulo de origem (Dica: Medido, Estimado ou Indisponível), minigráfico e ícone.</summary>
+public sealed record CartaoPagina(string Titulo, string Valor, string Detalhe, string Dica, string Tom, IReadOnlyList<double?> Serie, string Icone = "");
 
-public sealed record GraficoPagina(string Titulo, string Unidade, string ValorAtual, IReadOnlyList<double?> Valores, string Tom);
+/// <summary>Gráfico da última hora. <c>Instantes</c> alinha cada valor ao horário (eixo X); nulo é lacuna.</summary>
+public sealed record GraficoPagina(
+    string Titulo,
+    string Unidade,
+    string ValorAtual,
+    IReadOnlyList<double?> Valores,
+    string Tom,
+    IReadOnlyList<DateTimeOffset>? Instantes = null);
 
 public sealed record ComandoPagina(string Texto, ICommand Comando, bool Perigo);
 
@@ -36,6 +44,9 @@ public abstract class PaginaBase : ObservableObject
     public string Titulo { get; }
 
     public string Subtitulo { get; }
+
+    /// <summary>Glifo da barra lateral (fonte do sistema).</summary>
+    public string Icone => Iconografia.Pagina(Id);
 
     public ObservableCollection<ComandoPagina> Acoes { get; } = [];
 
@@ -91,11 +102,20 @@ public abstract class PaginaBase : ObservableObject
         string titulo,
         string detalhe,
         string tom,
-        IReadOnlyList<double?>? serie = null) =>
-        new(titulo, FormatarIndicador(indicador), detalhe, Formatacao.Dica(indicador), tom, serie ?? Array.Empty<double?>());
+        IReadOnlyList<double?>? serie = null,
+        string icone = "") =>
+        new(titulo, FormatarIndicador(indicador), detalhe, Formatacao.Dica(indicador), tom, serie ?? Array.Empty<double?>(), icone);
 
     protected static FaixaPagina FaixaContagem(ContagemEnergiaPainel contagem, ComandoPagina cancelar) =>
         new($"{contagem.AcaoPtBr} em andamento · executa às {Formatacao.Hora(contagem.ExecutaEmUtc)}", Tons.Ambar, cancelar);
+
+    /// <summary>Valor de uma série com unidade (pt-BR). Sem leitura, o texto diz isso em vez de zero.</summary>
+    protected static string FormatarValorSerie(double? valor, string unidade) => unidade switch
+    {
+        "%" => Formatacao.Numero(valor, "0", "%"),
+        "" => Formatacao.Numero(valor, "0.0"),
+        _ => Formatacao.Numero(valor, "0.0", " " + unidade)
+    };
 
     protected static GraficoPagina GraficoDe(SeriePainel serie, string tom = Tons.Destaque)
     {
@@ -103,9 +123,10 @@ public abstract class PaginaBase : ObservableObject
         return new GraficoPagina(
             serie.NomePtBr,
             serie.Unidade,
-            Formatacao.Numero(ultimo, "0.0", string.IsNullOrEmpty(serie.Unidade) ? string.Empty : " " + serie.Unidade),
+            ultimo is null ? "sem leitura recente" : "agora " + FormatarValorSerie(ultimo, serie.Unidade),
             serie.Pontos.Select(p => p.Valor).ToArray(),
-            tom);
+            tom,
+            serie.Pontos.Select(p => p.InstanteUtc).ToArray());
     }
 
     protected ComandoPagina ComandoAcao(string texto, AcaoPainel acao, string? argumento = null, bool perigo = false) =>

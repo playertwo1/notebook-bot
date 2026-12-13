@@ -2,7 +2,10 @@ using System.Collections;
 using System.IO;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
@@ -281,6 +284,139 @@ public sealed class N8InterfaceWpfTests
         Assert.All(painel.SeriesUltimaHora, s => Assert.Equal(60, s.Pontos.Count));
     }
 
+    [Theory]
+    [InlineData(OrigemValor.Medido, "Medido")]
+    [InlineData(OrigemValor.Estimado, "Estimado")]
+    [InlineData(OrigemValor.Indisponivel, "Indisponível")]
+    public void RotuloDeOrigem_AcompanhaOOrigemValorDoIndicador(OrigemValor origem, string esperado)
+    {
+        var indicador = new IndicadorPainel("chave", "Indicador", 1.5, "kWh", origem, null);
+
+        Assert.Equal(esperado, Formatacao.Origem(origem));
+        Assert.Equal(esperado, Formatacao.Dica(indicador));
+    }
+
+    [Fact]
+    public async Task CartoesDeConsumoECusto_NaoAfirmamMedicaoQuandoAOrigemEhEstimado()
+    {
+        var consumo = new IndicadorPainel(ContratoPainel.ChaveConsumoHojeKwh, "Consumo de hoje", 1.42, "kWh", OrigemValor.Estimado, null);
+        var custo = new IndicadorPainel(ContratoPainel.ChaveCustoHoje, "Custo estimado de hoje", 1.18, "R$", OrigemValor.Estimado, null);
+        var cliente = new ClienteFalso(_ => Task.FromResult(CriarPainel(adicionais: [consumo, custo])));
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso());
+
+        await janela.AtualizarAsync();
+
+        var historico = janela.Paginas.Single(p => p.Id == "historico");
+        Assert.Equal("Estimado", historico.Cartoes.Single(c => c.Titulo == "Consumo de hoje").Dica);
+        Assert.Equal("Estimado", historico.Cartoes.Single(c => c.Titulo == "Custo estimado").Dica);
+        Assert.Equal("Estimado", janela.Paginas.Single(p => p.Id == "energia").Cartoes.Single(c => c.Titulo == "Consumo hoje").Dica);
+
+        foreach (var pagina in janela.Paginas)
+        {
+            foreach (var cartao in pagina.Cartoes.Where(c => c.Dica != "Medido"))
+            {
+                var texto = $"{cartao.Titulo} {cartao.Detalhe}";
+                Assert.DoesNotContain("Medição", texto);
+                Assert.DoesNotContain("Medido", texto);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SemContato_SemNenhumPainel_MostraMensagemDeSemPainel()
+    {
+        var cliente = new ClienteFalso(_ => throw new InvalidOperationException("IPC caído"));
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso());
+
+        await janela.AtualizarAsync();
+
+        Assert.True(janela.SemContato);
+        Assert.False(janela.PossuiPainelAnterior);
+        Assert.True(janela.SemPainelNenhum);
+        Assert.False(janela.MostrarBannerSemContato);
+        Assert.Equal("Ainda não recebemos dados do serviço. Verifique se o serviço Notebook Bot está em execução.", janela.TextoSemPainel);
+        Assert.Equal(janela.TextoSemPainel, janela.TextoSemContato);
+        Assert.DoesNotContain("último estado", janela.TextoSemContato, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SemContato_ComPainelAnterior_MostraUltimoEstadoEHorario()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var falhar = false;
+        var cliente = new ClienteFalso(_ => falhar
+            ? throw new InvalidOperationException("IPC caído")
+            : Task.FromResult(CriarPainel()));
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso(), relogio: relogio);
+
+        await janela.AtualizarAsync();
+        Assert.False(janela.SemContato);
+
+        falhar = true;
+        relogio.DefinirUtc(InicioUtc.AddMinutes(3));
+        await janela.AtualizarAsync();
+
+        Assert.True(janela.SemContato);
+        Assert.True(janela.PossuiPainelAnterior);
+        Assert.False(janela.SemPainelNenhum);
+        Assert.True(janela.MostrarBannerSemContato);
+        Assert.StartsWith($"Último estado recebido às {Formatacao.Hora(InicioUtc)}", janela.TextoSemContato);
+        Assert.DoesNotContain("Ainda não recebemos", janela.TextoSemContato);
+        Assert.NotEmpty(janela.Paginas.Single(p => p.Id == "visao-geral").Cartoes);
+    }
+
+    [Fact]
+    public async Task GraficoDeConsumo_LegendaMostraOUltimoValorEAsLacunas()
+    {
+        var pontos = new[]
+        {
+            new PontoSeriePainel(InicioUtc.AddMinutes(-2), 10.0),
+            new PontoSeriePainel(InicioUtc.AddMinutes(-1), null),
+            new PontoSeriePainel(InicioUtc, 11.4),
+        };
+        var serie = new SeriePainel(MetricaHistorico.PotenciaWatts, "Potência", "W", pontos);
+        var cliente = new ClienteFalso(_ => Task.FromResult(CriarPainel(series: [serie])));
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso());
+        await janela.AtualizarAsync();
+
+        var grafico = janela.Paginas.Single(p => p.Id == "visao-geral").Graficos.Single();
+        Assert.Equal("agora 11,4 W", grafico.ValorAtual);
+        Assert.Equal(pontos.Select(p => p.Valor).ToArray(), grafico.Valores.ToArray());
+        Assert.Equal(pontos.Select(p => p.InstanteUtc).ToArray(), grafico.Instantes!.ToArray());
+        Assert.Null(grafico.Valores[1]);
+    }
+
+    [Fact]
+    public void ControlesPadrao_TemEstiloNoTemaNosTresTemas()
+    {
+        RodarEmSta(() =>
+        {
+            // Comum.xaml usa conversores do NotebookBot.Tray, que o XamlReader não resolve daqui: confere-se o texto.
+            var comumTexto = File.ReadAllText(CaminhoRecurso("Comum.xaml"));
+            foreach (var tipo in new[]
+            {
+                "Button", "ComboBox", "ComboBoxItem", "ScrollBar", "TextBox", "PasswordBox", "CheckBox", "RadioButton", "ToolTip",
+            })
+            {
+                Assert.Contains($"<Style TargetType=\"{tipo}\"", comumTexto);
+            }
+
+            var tokens = Regex.Matches(comumTexto, "DynamicResource (Pincel\\w+)")
+                .Select(m => m.Groups[1].Value)
+                .Distinct()
+                .ToArray();
+            Assert.NotEmpty(tokens);
+            foreach (var tema in Enum.GetValues<TemaAplicativo>())
+            {
+                var dicionario = LerTema(tema);
+                foreach (var token in tokens)
+                {
+                    Assert.True(dicionario.Contains(token), $"Token {token} ausente no tema {tema}");
+                }
+            }
+        });
+    }
+
     private static (JanelaPrincipalViewModel Janela, ContextoPainel Contexto) CriarJanela(
         IClientePainelBandeja cliente,
         ITemporizadorPainel temporizador,
@@ -296,7 +432,11 @@ public sealed class N8InterfaceWpfTests
         return (janela, contexto);
     }
 
-    private static PainelServicoIpc CriarPainel(double? cpu = 24, ContagemEnergiaPainel? contagem = null)
+    private static PainelServicoIpc CriarPainel(
+        double? cpu = 24,
+        ContagemEnergiaPainel? contagem = null,
+        IEnumerable<IndicadorPainel>? adicionais = null,
+        IReadOnlyList<SeriePainel>? series = null)
     {
         var indicadores = new List<IndicadorPainel>
         {
@@ -304,6 +444,10 @@ public sealed class N8InterfaceWpfTests
             new(ContratoPainel.ChaveBateria, "Bateria", 82, "%", OrigemValor.Medido, null),
             new(ContratoPainel.ChavePotencia, "Potência", 11.4, "W", OrigemValor.Estimado, null),
         };
+        if (adicionais is not null)
+        {
+            indicadores.AddRange(adicionais);
+        }
 
         return new PainelServicoIpc(
             Versao: ContratoPainel.Versao,
@@ -316,7 +460,7 @@ public sealed class N8InterfaceWpfTests
             TelaApagada: false,
             EstadoTampaPtBr: "Aberta",
             Indicadores: indicadores,
-            SeriesUltimaHora: Array.Empty<SeriePainel>(),
+            SeriesUltimaHora: series ?? Array.Empty<SeriePainel>(),
             Perfis: [new PerfilPainel("equilibrado", "Equilibrado", "Adapta consumo", true)],
             Agendamentos: Array.Empty<AgendamentoPainel>(),
             AvisosRecentes: Array.Empty<AvisoRecentePainel>(),
@@ -348,7 +492,15 @@ public sealed class N8InterfaceWpfTests
         }
     }
 
-    private static ResourceDictionary LerTema(TemaAplicativo tema)
+    private static ResourceDictionary LerTema(TemaAplicativo tema) => LerDicionario($"{tema}.xaml");
+
+    private static ResourceDictionary LerDicionario(string nomeArquivo)
+    {
+        using var stream = File.OpenRead(CaminhoRecurso(nomeArquivo));
+        return (ResourceDictionary)XamlReader.Load(stream);
+    }
+
+    private static string CaminhoRecurso(string nomeArquivo)
     {
         var atual = new DirectoryInfo(AppContext.BaseDirectory);
         while (atual is not null && !Directory.Exists(Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Themes")))
@@ -357,9 +509,7 @@ public sealed class N8InterfaceWpfTests
         }
 
         Assert.NotNull(atual);
-        var caminho = Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Themes", $"{tema}.xaml");
-        using var stream = File.OpenRead(caminho);
-        return (ResourceDictionary)XamlReader.Load(stream);
+        return Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Themes", nomeArquivo);
     }
 
     private static Color CorDo(ResourceDictionary dicionario, string chave) =>

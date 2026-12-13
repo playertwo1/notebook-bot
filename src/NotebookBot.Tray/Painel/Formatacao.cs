@@ -127,3 +127,29 @@ public static class ApresentacaoIconeBandeja
         _ => "#F26B6B"
     };
 }
+
+/// <summary>
+/// Ícones do sistema (Segoe MDL2 Assets / Segoe Fluent Icons, fonte do Windows). Códigos conferidos na fonte.
+/// </summary>
+public static class Iconografia
+{
+    public const string Cpu = "";
+    public const string Ram = "";
+    public const string Gpu = "";
+    public const string Bateria = "";
+
+    public static string Pagina(string id) => id switch
+    {
+        "visao-geral" => "",
+        "monitoramento" => "",
+        "energia" => "",
+        "aplicativos" => "",
+        "perfis" => "",
+        "automacoes" => "",
+        "alertas" => "",
+        "historico" => "",
+        "tela-tampa" => "",
+        "configuracoes" => "",
+        _ => string.Empty
+    };
+}
