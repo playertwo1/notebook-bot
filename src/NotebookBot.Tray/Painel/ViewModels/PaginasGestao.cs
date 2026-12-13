@@ -125,8 +125,8 @@ public sealed class PaginaHistoricoViewModel : PaginaBase
     {
         Limpar();
 
-        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveConsumoHojeKwh), "Consumo de hoje", "Medição do serviço", Tons.Neutro));
-        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveCustoHoje), "Custo estimado", "Tarifa configurada", Tons.Neutro));
+        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveConsumoHojeKwh), "Consumo de hoje", "Acumulado de hoje", Tons.Neutro));
+        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveCustoHoje), "Custo estimado", "Tarifa × consumo de hoje", Tons.Neutro));
         Cartoes.Add(new CartaoPagina(
             "Avisos recentes",
             painel.AvisosRecentes.Count.ToString(Formatacao.Cultura),

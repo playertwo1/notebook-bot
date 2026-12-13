@@ -4,7 +4,8 @@ using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Tray.Painel.ViewModels;
 
-public sealed record BarraPainel(string Rotulo, string Valor, double Fracao, string Tom);
+/// <summary>Barra do painel compacto. <c>Origem</c> é o rótulo Medido, Estimado ou Indisponível do indicador.</summary>
+public sealed record BarraPainel(string Rotulo, string Valor, double Fracao, string Tom, string Origem = "");
 
 public sealed record OpcaoPerfil(string Id, string Nome);
 
@@ -180,14 +181,22 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         var total = Indicador(painel, ContratoPainel.ChaveRamTotalGb);
         var gpu = Indicador(painel, ContratoPainel.ChaveGpu);
 
-        Barras.Add(Barra("Bateria (tomada)", bateria?.Valor, Formatacao.TomBateria(bateria?.Valor), "%"));
-        Barras.Add(Barra($"CPU · {Formatacao.Numero(temperatura?.Valor, "0", "°C")}", cpu?.Valor, Tons.Azul, "%"));
-        Barras.Add(Barra($"RAM · {Formatacao.Numero(usada?.Valor, "0.0")} / {Formatacao.Numero(total?.Valor, "0", " GB")}", ram?.Valor, Tons.Roxo, "%"));
-        Barras.Add(Barra("GPU integrada", gpu?.Valor, Tons.Destaque, "%"));
+        Barras.Add(Barra("Bateria (tomada)", bateria, Formatacao.TomBateria(bateria?.Valor)));
+        Barras.Add(Barra($"CPU · {Formatacao.Numero(temperatura?.Valor, "0", "°C")}", cpu, Tons.Azul));
+        Barras.Add(Barra($"RAM · {Formatacao.Numero(usada?.Valor, "0.0")} / {Formatacao.Numero(total?.Valor, "0", " GB")}", ram, Tons.Roxo));
+        Barras.Add(Barra("GPU integrada", gpu, Tons.Destaque));
     }
 
-    private static BarraPainel Barra(string rotulo, double? valor, string tom, string sufixo) =>
-        new(rotulo, Formatacao.Numero(valor, "0", sufixo), valor is null ? 0 : Math.Clamp(valor.Value / 100.0, 0, 1), tom);
+    private static BarraPainel Barra(string rotulo, IndicadorPainel? indicador, string tom)
+    {
+        var valor = indicador?.Valor;
+        return new BarraPainel(
+            rotulo,
+            Formatacao.Numero(valor, "0", "%"),
+            valor is null ? 0 : Math.Clamp(valor.Value / 100.0, 0, 1),
+            tom,
+            Formatacao.Dica(indicador));
+    }
 
     private void PreencherPerfis(PainelServicoIpc painel)
     {

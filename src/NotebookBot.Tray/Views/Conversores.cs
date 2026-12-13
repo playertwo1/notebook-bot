@@ -14,6 +14,18 @@ public sealed class ConversorNaoNuloVisibilidade : IValueConverter
         throw new NotSupportedException();
 }
 
+/// <summary>Visível quando a coleção tem pelo menos um item (minigráfico só aparece com dados).</summary>
+public sealed class ConversorTemItens : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is System.Collections.IEnumerable lista && lista.GetEnumerator().MoveNext()
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 /// <summary>Visível quando o valor booleano é falso (inverso do BooleanToVisibility).</summary>
 public sealed class ConversorVisibilidadeInversa : IValueConverter
 {
