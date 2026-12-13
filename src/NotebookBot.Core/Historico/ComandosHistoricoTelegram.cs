@@ -29,21 +29,39 @@ public sealed class ComandosHistoricoTelegram
         ["energia"] = (MetricaHistorico.PotenciaWatts, "Potência", "W"),
     };
 
+    /// <summary>Máximo de pontos por série em gráfico ou PDF (média por balde; lacunas continuam lacunas).</summary>
+    public const int MaximoPontosSerie = 1500;
+
+    /// <summary>Tempo máximo para gerar a resposta de um comando (consulta, gráficos e arquivo).</summary>
+    public static readonly TimeSpan LimiteGeracaoPadrao = TimeSpan.FromSeconds(30);
+
+    public const string MensagemTempoEsgotado =
+        "A geração do histórico passou de 30 s e foi cancelada. Nada foi enviado; tente um período menor (hoje ou ontem).";
+
     private readonly IAnaliticoHistorico _analitico;
     private readonly IRelogio _relogio;
-    private readonly TimeZoneInfo _fusoLocal;
+    private readonly Func<TimeZoneInfo> _fusoLocal;
+    private readonly TimeSpan _limiteGeracao;
     private readonly RenderizadorGraficos _renderizador;
     private readonly ExportadorCsv _exportadorCsv;
     private readonly ExportadorPdf _exportadorPdf;
 
+    /// <param name="fusoLocal">Lido a cada uso, para que uma troca de fuso valha sem reiniciar o serviço.</param>
     public ComandosHistoricoTelegram(
         IAnaliticoHistorico analitico,
         IRelogio relogio,
-        TimeZoneInfo? fusoLocal = null)
+        Func<TimeZoneInfo>? fusoLocal = null,
+        TimeSpan? limiteGeracao = null)
     {
         _analitico = analitico ?? throw new ArgumentNullException(nameof(analitico));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
-        _fusoLocal = fusoLocal ?? TimeZoneInfo.Local;
+        _fusoLocal = fusoLocal ?? (() => TimeZoneInfo.Local);
+        _limiteGeracao = limiteGeracao ?? LimiteGeracaoPadrao;
+        if (_limiteGeracao <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limiteGeracao), "O limite de geração deve ser positivo.");
+        }
+
         _renderizador = new RenderizadorGraficos();
         _exportadorCsv = new ExportadorCsv();
         _exportadorPdf = new ExportadorPdf();
@@ -64,22 +82,86 @@ public sealed class ComandosHistoricoTelegram
             .Select(a => a.ToLowerInvariant())
             .ToArray();
 
+        using var limite = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limite.CancelAfter(_limiteGeracao);
         try
         {
             return comandoNormalizado switch
             {
-                "/grafico" => await ProcessarGraficoAsync(argumentos, cancellationToken).ConfigureAwait(false),
-                "/relatorio" => await ProcessarRelatorioAsync(argumentos, cancellationToken).ConfigureAwait(false),
-                "/exportar" => await ProcessarExportarAsync(argumentos, cancellationToken).ConfigureAwait(false),
+                "/grafico" => await ProcessarGraficoAsync(argumentos, limite.Token).ConfigureAwait(false),
+                "/relatorio" => await ProcessarRelatorioAsync(argumentos, limite.Token).ConfigureAwait(false),
+                "/exportar" => await ProcessarExportarAsync(argumentos, limite.Token).ConfigureAwait(false),
                 _ => new RespostaMidiaTelegram("Comando de histórico não reconhecido.", [])
             };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && limite.IsCancellationRequested)
+        {
+            // Estourou o limite de 30 s: resposta clara, sem arquivo parcial.
+            return new RespostaMidiaTelegram(MensagemTempoEsgotado, []);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (FontesPdfIndisponiveisException ex)
+        {
+            return new RespostaMidiaTelegram(ex.Message, []);
+        }
+        catch (Exception)
         {
             // Mensagem genérica: detalhes internos não vão ao chat do proprietário.
             return new RespostaMidiaTelegram(FalhaConsulta, []);
         }
     }
+
+    /// <summary>
+    /// Reduz a série a no máximo <paramref name="maximoPontos"/> pontos: média por balde contíguo de pontos válidos.
+    /// Balde sem nenhum ponto válido vira uma lacuna Indisponivel (nunca zero).
+    /// </summary>
+    public static SerieHistorico ReduzirSerie(SerieHistorico serie, int maximoPontos = MaximoPontosSerie)
+    {
+        ArgumentNullException.ThrowIfNull(serie);
+        if (maximoPontos <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maximoPontos), "O máximo de pontos deve ser positivo.");
+        }
+
+        var pontos = serie.Pontos;
+        if (pontos.Count <= maximoPontos)
+        {
+            return serie;
+        }
+
+        var reduzidos = new List<PontoSerie>(maximoPontos);
+        for (var balde = 0; balde < maximoPontos; balde++)
+        {
+            var inicio = (int)((long)balde * pontos.Count / maximoPontos);
+            var fim = (int)((long)(balde + 1) * pontos.Count / maximoPontos);
+            var validos = new List<PontoSerie>();
+            for (var i = inicio; i < fim; i++)
+            {
+                if (pontos[i].Valor is not null && pontos[i].Origem != OrigemValor.Indisponivel)
+                {
+                    validos.Add(pontos[i]);
+                }
+            }
+
+            if (validos.Count == 0)
+            {
+                reduzidos.Add(new PontoSerie(pontos[inicio].InstanteUtc, null, OrigemValor.Indisponivel));
+                continue;
+            }
+
+            var media = validos.Average(p => p.Valor!.Value);
+            var origem = validos.Select(p => p.Origem).Aggregate(CatalogoHistorico.Pior);
+            reduzidos.Add(new PontoSerie(pontos[inicio].InstanteUtc, media, origem));
+        }
+
+        return serie with { Pontos = reduzidos };
+    }
+
+    private static RelatorioPeriodo ReduzirSeries(RelatorioPeriodo relatorio)
+        => relatorio with { Series = relatorio.Series.Select(s => ReduzirSerie(s)).ToArray() };
 
     private async Task<RespostaMidiaTelegram> ProcessarGraficoAsync(string[] argumentos, CancellationToken ct)
     {
@@ -94,7 +176,7 @@ public sealed class ComandosHistoricoTelegram
         }
 
         var relatorio = await _analitico.GerarRelatorioAsync(periodo, ct).ConfigureAwait(false);
-        var serie = ObterSerie(relatorio, metrica);
+        var serie = ReduzirSerie(ObterSerie(relatorio, metrica));
         var titulo = $"{metrica.Nome} - {relatorio.TituloPtBr}";
 
         if (!TemDados(serie))
@@ -104,7 +186,7 @@ public sealed class ComandosHistoricoTelegram
                 []);
         }
 
-        var png = _renderizador.RenderizarPng(serie, _fusoLocal);
+        var png = _renderizador.RenderizarPng(serie, _fusoLocal());
         var arquivo = new ArquivoMidiaTelegram(
             TipoMidiaTelegram.Foto,
             png,
@@ -132,9 +214,9 @@ public sealed class ComandosHistoricoTelegram
         }
 
         var arquivos = new List<ArquivoMidiaTelegram>();
-        foreach (var serie in relatorio.Series.Where(TemDados))
+        foreach (var serie in ReduzirSeries(relatorio).Series.Where(TemDados))
         {
-            var png = _renderizador.RenderizarPng(serie, _fusoLocal);
+            var png = _renderizador.RenderizarPng(serie, _fusoLocal());
             arquivos.Add(new ArquivoMidiaTelegram(
                 TipoMidiaTelegram.Foto,
                 png,
@@ -163,18 +245,18 @@ public sealed class ComandosHistoricoTelegram
         }
 
         var relatorio = await _analitico.GerarRelatorioAsync(periodo, ct).ConfigureAwait(false);
-        var carimbo = TimeZoneInfo.ConvertTimeFromUtc(_relogio.AgoraUtc.UtcDateTime, _fusoLocal).ToString("yyyyMMdd-HHmm", System.Globalization.CultureInfo.InvariantCulture);
+        var carimbo = TimeZoneInfo.ConvertTimeFromUtc(_relogio.AgoraUtc.UtcDateTime, _fusoLocal()).ToString("yyyyMMdd-HHmm", System.Globalization.CultureInfo.InvariantCulture);
         var nomeBase = $"notebook-bot-{TokenPeriodo(periodo)}-{carimbo}";
 
         var arquivo = argumentos[0] == "csv"
             ? new ArquivoMidiaTelegram(
                 TipoMidiaTelegram.Documento,
-                _exportadorCsv.Exportar(relatorio, _fusoLocal),
+                _exportadorCsv.Exportar(relatorio, _fusoLocal()),
                 nomeBase + ".csv",
                 $"CSV de {relatorio.TituloPtBr}: UTF-8 com BOM, separador ';', origem em cada linha.")
             : new ArquivoMidiaTelegram(
                 TipoMidiaTelegram.Documento,
-                _exportadorPdf.Exportar(relatorio, _fusoLocal, _renderizador),
+                _exportadorPdf.Exportar(ReduzirSeries(relatorio), _fusoLocal(), _renderizador),
                 nomeBase + ".pdf",
                 $"PDF de {relatorio.TituloPtBr} com indicadores, gráficos e eventos.");
 
@@ -222,7 +304,7 @@ public sealed class ComandosHistoricoTelegram
 
     private string FormatarLocal(DateTimeOffset instanteUtc)
     {
-        var local = TimeZoneInfo.ConvertTimeFromUtc(instanteUtc.UtcDateTime, _fusoLocal);
+        var local = TimeZoneInfo.ConvertTimeFromUtc(instanteUtc.UtcDateTime, _fusoLocal());
         return local.ToString("dd/MM HH:mm", System.Globalization.CultureInfo.GetCultureInfo("pt-BR"));
     }
 }

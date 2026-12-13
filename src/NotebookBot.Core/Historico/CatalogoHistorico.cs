@@ -48,9 +48,22 @@ public static class CatalogoHistorico
 
     /// <summary>Início (meia-noite local) do dia informado, em UTC.</summary>
     public static DateTimeOffset InicioDoDiaUtc(DateOnly dia, TimeZoneInfo fusoLocal)
+        => InstanteLocalParaUtc(dia.ToDateTime(TimeOnly.MinValue), fusoLocal);
+
+    /// <summary>
+    /// Converte um horário local (sem offset) para UTC. Se o horário não existe (ex.: início de horário de verão à
+    /// meia-noite), usa o primeiro instante válido depois dele, sem lançar exceção.
+    /// </summary>
+    public static DateTimeOffset InstanteLocalParaUtc(DateTime localNaoUtc, TimeZoneInfo fusoLocal)
     {
-        var localMeiaNoite = new DateTime(dia.Year, dia.Month, dia.Day, 0, 0, 0, DateTimeKind.Unspecified);
-        return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localMeiaNoite, fusoLocal), TimeSpan.Zero);
+        var local = DateTime.SpecifyKind(localNaoUtc, DateTimeKind.Unspecified);
+        // Limite de 1 dia em passos de 1 min: cobre qualquer lacuna real de fuso.
+        for (var i = 0; i < 24 * 60 && fusoLocal.IsInvalidTime(local); i++)
+        {
+            local = local.AddMinutes(1);
+        }
+
+        return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, fusoLocal), TimeSpan.Zero);
     }
 
     private static int Gravidade(OrigemValor origem) => origem switch

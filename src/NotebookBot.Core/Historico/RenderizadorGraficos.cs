@@ -91,6 +91,21 @@ public sealed class RenderizadorGraficos
         _ => "Indisponível"
     };
 
-    internal static string FormatarNumero(double valor, string formato = "0.###")
-        => valor.ToString(formato, CultureInfo.GetCultureInfo("pt-BR"));
+    /// <summary>
+    /// Número em pt-BR com até 4 casas. Valor diferente de zero nunca aparece como "0": abaixo de 0,0001 vira "&lt; 0,0001".
+    /// </summary>
+    internal static string FormatarNumero(double valor, string formato = "0.####")
+    {
+        if (valor > 0 && valor < 0.0001)
+        {
+            return "< 0,0001";
+        }
+
+        if (valor < 0 && valor > -0.0001)
+        {
+            return "> -0,0001";
+        }
+
+        return valor.ToString(formato, CultureInfo.GetCultureInfo("pt-BR"));
+    }
 }

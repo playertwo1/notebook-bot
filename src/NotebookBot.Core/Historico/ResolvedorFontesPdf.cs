@@ -3,20 +3,54 @@ using PdfSharp.Fonts;
 namespace NotebookBot.Core.Historico;
 
 /// <summary>
-/// Resolvedor de fontes do PDFsharp para o PDF do relatório (N7.6): usa Arial da pasta de fontes do Windows,
-/// sem pacote adicional e sem rede. Falha de fonte gera exceção tratada pelo comando, sem vazar detalhes ao chat.
+/// Resolvedor de fontes do PDFsharp para o PDF do relatório (N7.6). Usa Arial da pasta de fontes do Windows; se faltar,
+/// cai para Segoe UI e depois para qualquer .ttf disponível nessa pasta. Sem pacote adicional e sem rede.
+/// Sem nenhuma fonte, lança <see cref="FontesPdfIndisponiveisException"/> com mensagem clara.
 /// </summary>
-internal sealed class ResolvedorFontesPdf : IFontResolver
+public sealed class ResolvedorFontesPdf : IFontResolver
 {
     private const string FaceRegular = "arial-regular";
     private const string FaceNegrito = "arial-bold";
 
+    private static readonly string[] CandidatasRegular = ["arial.ttf", "segoeui.ttf"];
+    private static readonly string[] CandidatasNegrito = ["arialbd.ttf", "segoeuib.ttf", "segoeui.ttf"];
+    private static readonly object TravaGlobal = new();
+
+    /// <summary>Registra o resolvedor global uma única vez, mesmo com exportações simultâneas.</summary>
     public static void Garantir()
     {
-        if (GlobalFontSettings.FontResolver is null)
+        lock (TravaGlobal)
         {
-            GlobalFontSettings.FontResolver = new ResolvedorFontesPdf();
+            if (GlobalFontSettings.FontResolver is null)
+            {
+                GlobalFontSettings.FontResolver = new ResolvedorFontesPdf();
+            }
         }
+    }
+
+    /// <summary>
+    /// Escolhe o arquivo de fonte em <paramref name="pastaFontes"/>: Arial (ou Segoe UI como fallback) e, por último,
+    /// o primeiro .ttf da pasta em ordem alfabética. Devolve null quando a pasta não tem nenhuma fonte.
+    /// </summary>
+    public static string? EscolherArquivo(string pastaFontes, bool negrito)
+    {
+        if (string.IsNullOrWhiteSpace(pastaFontes) || !Directory.Exists(pastaFontes))
+        {
+            return null;
+        }
+
+        foreach (var nome in negrito ? CandidatasNegrito : CandidatasRegular)
+        {
+            var caminho = Path.Combine(pastaFontes, nome);
+            if (File.Exists(caminho))
+            {
+                return caminho;
+            }
+        }
+
+        return Directory.EnumerateFiles(pastaFontes, "*.ttf", SearchOption.TopDirectoryOnly)
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
     }
 
     public FontResolverInfo? ResolveTypeface(string familyName, bool isBold, bool isItalic)
@@ -26,8 +60,24 @@ internal sealed class ResolvedorFontesPdf : IFontResolver
 
     public byte[]? GetFont(string faceName)
     {
-        var nomeArquivo = faceName == FaceNegrito ? "arialbd.ttf" : "arial.ttf";
-        var caminho = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), nomeArquivo);
-        return File.Exists(caminho) ? File.ReadAllBytes(caminho) : null;
+        var pasta = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        var caminho = EscolherArquivo(pasta, faceName == FaceNegrito);
+        if (caminho is null)
+        {
+            throw new FontesPdfIndisponiveisException();
+        }
+
+        return File.ReadAllBytes(caminho);
+    }
+}
+
+/// <summary>Nenhuma fonte TrueType disponível na pasta de fontes: o PDF não pode ser gerado.</summary>
+public sealed class FontesPdfIndisponiveisException : InvalidOperationException
+{
+    public const string MensagemPtBr = "Não foi possível gerar o PDF: nenhuma fonte TrueType foi encontrada na pasta de fontes do Windows. Use /exportar csv.";
+
+    public FontesPdfIndisponiveisException()
+        : base(MensagemPtBr)
+    {
     }
 }

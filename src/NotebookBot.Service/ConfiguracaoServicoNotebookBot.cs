@@ -200,16 +200,27 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IAgregadorTelemetria>(),
                 sp.GetRequiredService<IDetectorAtividade>()));
         // N7: histórico local em SQLite, analítico e amostrador de 60 s com manutenção diária (N7.1, N7.2, N7.3, N7.5).
-        services.AddSingleton(OpcoesHistorico.Padrao);
+        // Configuração do histórico (tarifa, retenção e intervalo) vem de config-historico.json; sem arquivo, usa os padrões.
+        services.AddSingleton(sp => new ProvedorOpcoesHistorico(RepositorioConfiguracaoHistorico.Carregar(diretorioDados), diretorioDados));
+        services.AddSingleton(sp => sp.GetRequiredService<ProvedorOpcoesHistorico>().Atual);
         services.AddSingleton<IRepositorioHistorico>(sp =>
-            new RepositorioHistoricoSqlite(diretorioDados, () => TimeZoneInfo.Local, sp.GetRequiredService<OpcoesHistorico>()));
+        {
+            var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("NotebookBot.Service.Historico");
+            return new RepositorioHistoricoSqlite(
+                diretorioDados,
+                () => TimeZoneInfo.Local,
+                sp.GetRequiredService<OpcoesHistorico>(),
+                sp.GetRequiredService<IRelogio>(),
+                mensagem => logger?.LogWarning("{Mensagem}", mensagem));
+        });
         services.AddSingleton<IAnaliticoHistorico>(sp =>
             new AnaliticoHistorico(
                 sp.GetRequiredService<IRepositorioHistorico>(),
                 sp.GetRequiredService<IRelogio>(),
                 () => TimeZoneInfo.Local,
                 () => sp.GetRequiredService<IAgregadorTelemetria>().UltimoSnapshot,
-                sp.GetRequiredService<OpcoesHistorico>()));
+                sp.GetRequiredService<OpcoesHistorico>(),
+                sp.GetRequiredService<ProvedorOpcoesHistorico>()));
         // N7.4: central de avisos, motor de telemetria, ciclo de vida e relatórios. Usa o histórico SQLite e o analítico
         // registrados acima.
         services.AddSingleton(sp => new RepositorioEstadoAvisos(diretorioDados, sp.GetRequiredService<IRelogio>(), RegistradorLogAvisos(sp)));

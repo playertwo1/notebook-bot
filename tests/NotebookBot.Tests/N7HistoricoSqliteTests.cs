@@ -32,16 +32,17 @@ public sealed class N7HistoricoSqliteTests
         using var ctx = new Ctx();
         await ctx.Repo.RegistrarAmostrasAsync([Amostra(AgoraUtc, Cpu, 33)]);
 
-        Assert.Equal(1, LerVersaoEsquema(ctx.Diretorio));
+        Assert.Equal(RepositorioHistoricoSqlite.VersaoEsquemaAtual, LerVersaoEsquema(ctx.Diretorio));
         Assert.Equal(
             new[] { "amostras", "dias_consolidados", "eventos", "resumos_diarios", "resumos_mensais" },
             LerTabelas(ctx.Diretorio));
+        Assert.Contains("fuso_id", LerColunas(ctx.Diretorio, "dias_consolidados"));
         Assert.True(new FileInfo(ctx.Repo.CaminhoBanco).GetAccessControl().AreAccessRulesProtected);
-        var reaberto = new RepositorioHistoricoSqlite(ctx.Diretorio, () => FusoLocal);
+        var reaberto = new RepositorioHistoricoSqlite(ctx.Diretorio, () => FusoLocal, relogio: ctx.Relogio);
 
         var serie = await reaberto.ObterSerieAsync(Cpu, AgoraUtc.AddHours(-1), AgoraUtc.AddHours(1));
         Assert.Equal(33, Assert.Single(serie.Pontos).Valor);
-        Assert.Equal(1, LerVersaoEsquema(ctx.Diretorio));
+        Assert.Equal(RepositorioHistoricoSqlite.VersaoEsquemaAtual, LerVersaoEsquema(ctx.Diretorio));
     }
 
     [Fact]
@@ -76,9 +77,12 @@ public sealed class N7HistoricoSqliteTests
         using var ctx = new Ctx();
         var antigo = AgoraUtc.AddDays(-90).AddMinutes(-1);
         var recente = AgoraUtc.AddDays(-89);
+        // Amostra mais de 2 dias antiga é descartada: grava com o relógio no instante das amostras e volta depois.
+        ctx.Relogio.DefinirUtc(recente);
         await ctx.Repo.RegistrarAmostrasAsync([Amostra(antigo, Cpu, 10), Amostra(recente, Cpu, 20)]);
-        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(antigo, CatalogoHistorico.CategoriaEventoAviso, "antigo", "Reiniciando"));
-        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(recente, CatalogoHistorico.CategoriaEventoAviso, "recente", "Reiniciando"));
+        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(antigo, CatalogoHistorico.CategoriaEventoAviso, "antigo", CatalogoAvisos.ChaveHistorico(TipoAviso.Reiniciando, "t")));
+        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(recente, CatalogoHistorico.CategoriaEventoAviso, "recente", CatalogoAvisos.ChaveHistorico(TipoAviso.Reiniciando, "t")));
+        ctx.Relogio.DefinirUtc(AgoraUtc);
 
         var resultado = await ctx.Repo.ConsolidarEExpurgarAsync(AgoraUtc);
 
@@ -114,12 +118,14 @@ public sealed class N7HistoricoSqliteTests
     {
         using var ctx = new Ctx();
         var t0 = AgoraUtc.AddDays(-100);
+        ctx.Relogio.DefinirUtc(t0.AddHours(2));
         await ctx.Repo.RegistrarAmostrasAsync(
         [
             Amostra(t0, Cpu, 10),
             Amostra(t0.AddHours(1), Cpu, 20),
             Amostra(t0.AddHours(2), Cpu, 30)
         ]);
+        ctx.Relogio.DefinirUtc(AgoraUtc);
 
         var resultado = await ctx.Repo.ConsolidarEExpurgarAsync(AgoraUtc);
         Assert.Equal(3, resultado.AmostrasRemovidas);
@@ -148,7 +154,9 @@ public sealed class N7HistoricoSqliteTests
     public async Task Consolidacao_EIdempotente_SegundaExecucaoNaoAlteraNada()
     {
         using var ctx = new Ctx();
+        ctx.Relogio.DefinirUtc(AgoraUtc.AddDays(-2));
         await ctx.Repo.RegistrarAmostrasAsync([Amostra(AgoraUtc.AddDays(-3), Cpu, 40), Amostra(AgoraUtc.AddDays(-2), Gpu, 60)]);
+        ctx.Relogio.DefinirUtc(AgoraUtc);
         await ctx.Repo.ConsolidarEExpurgarAsync(AgoraUtc);
 
         var inicio = new DateOnly(2026, 12, 1);
@@ -170,6 +178,7 @@ public sealed class N7HistoricoSqliteTests
     {
         using var ctx = new Ctx();
         var dia = Local(2026, 12, 10, 10);
+        ctx.Relogio.DefinirUtc(dia.AddMinutes(1));
         await ctx.Repo.RegistrarAmostrasAsync(
         [
             Amostra(dia, Cpu, 10, OrigemValor.Medido),
@@ -178,6 +187,7 @@ public sealed class N7HistoricoSqliteTests
             Amostra(dia, MetricaHistorico.RamPercentual, null, OrigemValor.Medido),
             Amostra(dia.AddMinutes(1), MetricaHistorico.RamPercentual, null, OrigemValor.Medido)
         ]);
+        ctx.Relogio.DefinirUtc(AgoraUtc);
 
         var serieCpu = await ctx.Repo.ObterSerieAsync(Cpu, dia.AddDays(-1), dia.AddDays(1));
         Assert.Equal(new[] { OrigemValor.Medido, OrigemValor.Estimado }, serieCpu.Pontos.Select(p => p.Origem).ToArray());
@@ -319,15 +329,16 @@ public sealed class N7HistoricoSqliteTests
     {
         using var ctx = new Ctx();
         await ctx.Repo.RegistrarAmostrasAsync([Amostra(Local(2026, 12, 13, 9), Cpu, 10)]);
-        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(Local(2026, 12, 13, 9, 5), CatalogoHistorico.CategoriaEventoAviso, "Reinício", TipoAviso.Reiniciando.ToString()));
-        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(Local(2026, 12, 13, 9, 10), CatalogoHistorico.CategoriaEventoAviso, "Desligou", TipoAviso.Desligando.ToString()));
+        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(Local(2026, 12, 13, 9, 5), CatalogoHistorico.CategoriaEventoAviso, "Reinício", CatalogoAvisos.ChaveHistorico(TipoAviso.Reiniciando, "reinicio")));
+        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(Local(2026, 12, 13, 9, 10), CatalogoHistorico.CategoriaEventoAviso, "Desligou", CatalogoAvisos.ChaveHistorico(TipoAviso.Desligando, "desligar")));
 
         var hoje = await ctx.Analitico.GerarRelatorioAsync(PeriodoRelatorio.Hoje);
 
         Assert.Equal(1, Indicador(hoje, "reinicializacoes").Valor);
+        Assert.Equal(OrigemValor.Medido, Indicador(hoje, "reinicializacoes").Origem);
         Assert.Equal(1, Indicador(hoje, "desligamentos").Valor);
         Assert.Equal(0, Indicador(hoje, "falhas").Valor);
-        Assert.Equal(OrigemValor.Medido, Indicador(hoje, "falhas").Origem);
+        Assert.Equal(OrigemValor.Estimado, Indicador(hoje, "falhas").Origem);
     }
 
     // ------------------------------------------------------------------ apoio
@@ -362,6 +373,22 @@ public sealed class N7HistoricoSqliteTests
         return Convert.ToInt32(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    private static string[] LerColunas(string diretorio, string tabela)
+    {
+        using var conexao = AbrirArquivo(diretorio);
+        conexao.Open();
+        using var cmd = conexao.CreateCommand();
+        cmd.CommandText = $"PRAGMA table_info({tabela});";
+        using var leitor = cmd.ExecuteReader();
+        var nomes = new List<string>();
+        while (leitor.Read())
+        {
+            nomes.Add(leitor.GetString(1));
+        }
+
+        return nomes.ToArray();
+    }
+
     private static string[] LerTabelas(string diretorio)
     {
         using var conexao = AbrirArquivo(diretorio);
@@ -393,7 +420,7 @@ public sealed class N7HistoricoSqliteTests
         {
             Diretorio = Path.Combine(Path.GetTempPath(), $"notebookbot-n7-{Guid.NewGuid():N}");
             Relogio = new RelogioFalso(AgoraUtc);
-            Repo = new RepositorioHistoricoSqlite(Diretorio, () => FusoLocal);
+            Repo = new RepositorioHistoricoSqlite(Diretorio, () => FusoLocal, relogio: Relogio);
             Analitico = new AnaliticoHistorico(Repo, Relogio, () => FusoLocal, () => null);
         }
 
