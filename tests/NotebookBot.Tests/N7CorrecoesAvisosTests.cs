@@ -766,6 +766,15 @@ public sealed class N7CorrecoesAvisosTests
     /// <summary>Transporte simulado: registra o texto enviado e pode falhar sob roteiro. Sem rede.</summary>
     private sealed class TransporteRoteirizado : ITransporteTelegram
     {
+        public Task<long> EnviarMensagemComBotoesRetornandoIdAsync(string tokenBot, long chatId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Não usado neste teste.");
+
+        public Task EditarMensagemComBotoesAsync(string tokenBot, long chatId, long mensagemId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Não usado neste teste.");
+
+        public Task FixarMensagemAsync(string tokenBot, long chatId, long mensagemId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Não usado neste teste.");
+
         public List<string> Enviados { get; } = [];
         public Func<string, Exception?>? Falha { get; set; }
         public Func<Task>? AntesDeEnviar { get; set; }

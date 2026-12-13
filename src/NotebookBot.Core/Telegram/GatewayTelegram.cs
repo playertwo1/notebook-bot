@@ -4,6 +4,8 @@ using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
+using NotebookBot.Core.Painel;
+using NotebookBot.Core.Telegram.Painel;
 
 namespace NotebookBot.Core.Telegram;
 
@@ -27,6 +29,9 @@ public sealed class GatewayTelegram
     private readonly List<AgendamentoConfirmado> _agendamentosConfirmados = [];
     private readonly object _travaAgendamentos = new();
     private readonly IFonteAgendamentosConfirmados? _fonteAgendamentosConfirmados;
+    private readonly PainelTelegram? _painel;
+    private readonly object _travaSinaisPainel = new();
+    private Task _cadeiaSinaisPainel = Task.CompletedTask;
 
     public GatewayTelegram(
         IRelogio relogio,
@@ -38,7 +43,9 @@ public sealed class GatewayTelegram
         Action<string>? registrarLogSeguro = null,
         GerenciadorConfirmacoesCallback? confirmacoesCallback = null,
         IRepositorioControleUpdatesTelegram? repositorioControles = null,
-        IFonteAgendamentosConfirmados? fonteAgendamentosConfirmados = null)
+        IFonteAgendamentosConfirmados? fonteAgendamentosConfirmados = null,
+        RepositorioPainelTelegram? repositorioPainel = null,
+        ISinalPainel? sinalPainel = null)
     {
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _cofre = cofre ?? throw new ArgumentNullException(nameof(cofre));
@@ -50,9 +57,73 @@ public sealed class GatewayTelegram
         _confirmacoesCallback = confirmacoesCallback ?? new GerenciadorConfirmacoesCallback(_relogio, _avaliadorExpiracao.LimiteExpiracao);
         _repositorioControles = repositorioControles ?? new RepositorioControleUpdatesEmMemoria();
         _fonteAgendamentosConfirmados = fonteAgendamentosConfirmados;
+
+        if (repositorioPainel is not null)
+        {
+            _painel = new PainelTelegram(_transporte, _relogio, _roteador, repositorioPainel, EmitirLogSeguro);
+            if (sinalPainel is not null)
+            {
+                // Sinais são agrupados e reeditam só a tela Início, nunca por timer (N8.5, D3).
+                sinalPainel.Sinalizado += OnSinalPainel;
+            }
+        }
     }
 
     public event Action<string>? LogSeguroEmitido;
+
+    /// <summary>Aguarda as reedições do painel disparadas por sinal até agora (uso em testes e encerramento).</summary>
+    public Task AguardarSinaisPainelAsync()
+    {
+        lock (_travaSinaisPainel)
+        {
+            return _cadeiaSinaisPainel;
+        }
+    }
+
+    private void OnSinalPainel(string motivoPtBr)
+    {
+        lock (_travaSinaisPainel)
+        {
+            _cadeiaSinaisPainel = _cadeiaSinaisPainel
+                .ContinueWith(_ => ReeditarPainelPorSinalAsync(), TaskScheduler.Default)
+                .Unwrap();
+        }
+    }
+
+    private async Task ReeditarPainelPorSinalAsync()
+    {
+        if (_painel is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var token = await _cofre.ObterTokenAsync(CancellationToken.None).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return;
+            }
+
+            var status = await _gerenciadorVinculo.ObterStatusAsync(CancellationToken.None).ConfigureAwait(false);
+            if (!status.ProprietarioUserId.HasValue)
+            {
+                return;
+            }
+
+            var relato = await _painel.ReeditarInicioPorSinalAsync(
+                token,
+                status.ProprietarioUserId.Value,
+                status,
+                ObterAgendamentosConfirmados().Count,
+                CancellationToken.None).ConfigureAwait(false);
+            EmitirLogSeguro(relato);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            EmitirLogSeguro($"Falha ao reeditar o painel fixado por evento ({ex.GetType().Name}).");
+        }
+    }
 
     public void DefinirAgendamentosConfirmados(IEnumerable<AgendamentoConfirmado> agendamentos)
     {
@@ -246,6 +317,24 @@ public sealed class GatewayTelegram
 
         var comandoNormalizado = ExtrairComandoNormalizado(atualizacao.TextoMensagem);
 
+        // N8.5: /painel envia (ou edita) o painel fixado da conversa privada do dono.
+        if (comandoNormalizado == "/painel")
+        {
+            var relatoPainel = _painel is null
+                ? "Painel não configurado neste serviço. Nada foi enviado."
+                : string.IsNullOrWhiteSpace(token)
+                    ? "Nada foi enviado: o token do bot não está configurado neste serviço."
+                    : await _painel.AbrirAsync(token, atualizacao.ChatId, status, avaliacaoD20.AgendamentosPreservados.Count, cancellationToken)
+                        .ConfigureAwait(false);
+
+            return new ResultadoProcessamentoAtualizacao(
+                Autorizada: true,
+                DescartadaPorExpiracao: false,
+                RespostaEnviadaPtBr: relatoPainel,
+                TentativaNaoAutorizada: null,
+                AgendamentosPreservados: avaliacaoD20.AgendamentosPreservados);
+        }
+
         // N7.6: leitura do histórico (gráficos, relatório e exportação) passa pelas mesmas guardas acima e responde com mídia.
         if (RoteadorComandosTelegram.EhComandoHistorico(comandoNormalizado))
         {
@@ -393,8 +482,16 @@ public sealed class GatewayTelegram
             avaliacaoD20.AgendamentosPreservados.Count,
             cancellationToken).ConfigureAwait(false);
 
-        await EnviarRespostaMensagemAsync(atualizacao.ChatId, token, respostaTexto, cancellationToken)
-            .ConfigureAwait(false);
+        if (comandoNormalizado == "/status" && _painel is not null && !string.IsNullOrWhiteSpace(token))
+        {
+            await _painel.EnviarResumoStatusComBotoesAsync(token, atualizacao.ChatId, respostaTexto, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            await EnviarRespostaMensagemAsync(atualizacao.ChatId, token, respostaTexto, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         return new ResultadoProcessamentoAtualizacao(
             Autorizada: true,
@@ -412,6 +509,14 @@ public sealed class GatewayTelegram
         IReadOnlyList<AgendamentoConfirmado> agendamentosAtuais,
         CancellationToken cancellationToken)
     {
+        // Botões do painel fixado (N8.5): navegação é leitura e edita a mesma mensagem; ações seguem para a confirmação.
+        if (CallbacksPainelTelegram.EhCallbackPainel(atualizacao.DadosCallback)
+            && !RoteadorComandosTelegram.TentarExtrairAcaoPainelCallback(atualizacao.DadosCallback, out _))
+        {
+            return await ProcessarNavegacaoPainelAsync(atualizacao, token, status, agendamentosAtuais, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         // Navegação em painel antigo é sempre permitida para o proprietário autenticado.
         if (RoteadorComandosTelegram.EhCallbackNavegacaoPainel(atualizacao.DadosCallback))
         {
@@ -465,7 +570,7 @@ public sealed class GatewayTelegram
 
         // Controles por callback NUNCA executam diretamente: exigem confirmação recente de uso único (60s)
         // vinculada a usuário, sessão e ação, além de proteção durável pré-efeito por (BotId, UpdateId).
-        if (RoteadorComandosTelegram.TentarExtrairAcaoControleCallback(atualizacao.DadosCallback, out var acaoControle))
+        if (RoteadorComandosTelegram.TentarExtrairAcaoDeControleCallback(atualizacao.DadosCallback, out var acaoControle))
         {
             var tipoControleSeguro = $"callback:controle:{RoteadorComandosTelegram.ObterNomeAcaoSeguraParaLog(acaoControle)}";
             return await ExecutarControleMutavelComProtecaoAsync(
@@ -678,6 +783,96 @@ public sealed class GatewayTelegram
             AgendamentosPreservados: agendamentosAtuais);
     }
 
+    private async Task<ResultadoProcessamentoAtualizacao> ProcessarNavegacaoPainelAsync(
+        AtualizacaoTelegram atualizacao,
+        string? token,
+        StatusVinculoTelegram status,
+        IReadOnlyList<AgendamentoConfirmado> agendamentosAtuais,
+        CancellationToken cancellationToken)
+    {
+        // Mesma regra D20 dos demais callbacks: um clique com horário explícito vencido não executa nada.
+        if (atualizacao.EnviadoEmUtc.HasValue)
+        {
+            var atraso = _relogio.AgoraUtc.ToUniversalTime() - atualizacao.EnviadoEmUtc.Value.ToUniversalTime();
+            if (atraso > _avaliadorExpiracao.LimiteExpiracao)
+            {
+                var avisoExpirado = MontarAvisoBotaoExpirado(atualizacao, atraso);
+                await ResponderCallbackAsync(atualizacao, token, "Ação expirada (> 60s).", cancellationToken).ConfigureAwait(false);
+                await EnviarRespostaMensagemAsync(atualizacao.ChatId, token, avisoExpirado, cancellationToken).ConfigureAwait(false);
+                EmitirLogSeguro($"Callback do painel descartado por expiração ({atraso.TotalSeconds:0.0}s).");
+
+                return new ResultadoProcessamentoAtualizacao(
+                    Autorizada: true,
+                    DescartadaPorExpiracao: true,
+                    RespostaEnviadaPtBr: avisoExpirado,
+                    TentativaNaoAutorizada: null,
+                    AgendamentosPreservados: agendamentosAtuais);
+            }
+        }
+
+        string texto;
+        if (!CallbacksPainelTelegram.TentarExtrairMenu(atualizacao.DadosCallback, out var menu))
+        {
+            texto = "Ação de botão não reconhecida na versão atual.";
+            await ResponderCallbackAsync(atualizacao, token, "Ação não reconhecida.", cancellationToken).ConfigureAwait(false);
+        }
+        else if (_painel is null || string.IsNullOrWhiteSpace(token))
+        {
+            texto = "Painel não configurado neste serviço. Nada foi alterado.";
+            await ResponderCallbackAsync(atualizacao, token, "Painel indisponível.", cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            texto = await _painel.NavegarAsync(
+                token,
+                atualizacao.ChatId,
+                atualizacao.MensagemId,
+                menu,
+                status,
+                agendamentosAtuais.Count,
+                cancellationToken).ConfigureAwait(false);
+            await ResponderCallbackAsync(atualizacao, token, "Painel atualizado.", cancellationToken).ConfigureAwait(false);
+        }
+
+        return new ResultadoProcessamentoAtualizacao(
+            Autorizada: true,
+            DescartadaPorExpiracao: false,
+            RespostaEnviadaPtBr: texto,
+            TentativaNaoAutorizada: null,
+            AgendamentosPreservados: agendamentosAtuais);
+    }
+
+    private async Task ResponderCallbackAsync(
+        AtualizacaoTelegram atualizacao,
+        string? token,
+        string textoAvisoPtBr,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(atualizacao.CallbackId))
+        {
+            return;
+        }
+
+        await _transporte.ResponderCallbackAsync(token, atualizacao.CallbackId, textoAvisoPtBr, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static string MontarAvisoBotaoExpirado(AtualizacaoTelegram atualizacao, TimeSpan atraso)
+    {
+        var pedido = RoteadorComandosTelegram.ObterCategoriaSeguraCallback(atualizacao.DadosCallback) switch
+        {
+            var controle when controle.StartsWith("callback:controle:", StringComparison.Ordinal) =>
+                RoteadorComandosTelegram.ObterRotuloAcaoControlePtBr(controle["callback:controle:".Length..]),
+            _ => "botão do painel"
+        };
+        var enviado = atualizacao.EnviadoEmUtc!.Value.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        return "Comando expirado (> 60s).\n" +
+               $"Pedido: {pedido} (enviado às {enviado}).\n" +
+               $"Motivo: recebido com {Math.Ceiling(atraso.TotalSeconds):0}s de atraso (limite de 60s).\n" +
+               "Nenhuma ação foi executada.\n" +
+               "Agendamentos confirmados permanecem preservados.";
+    }
+
     private async Task<ResultadoProcessamentoAtualizacao> ProcessarComandoVinculoAsync(
         AtualizacaoTelegram atualizacao,
         string? codigoVinculo,
@@ -781,15 +976,27 @@ public sealed class GatewayTelegram
 
         if (proprietarioUserId.HasValue && !string.IsNullOrWhiteSpace(token))
         {
+            var pedido = atualizacao.Tipo == TipoAtualizacaoTelegram.CallbackQuery
+                ? "um botão"
+                : RoteadorComandosTelegram.ObterNomeComandoSeguroParaLog(atualizacao.TextoMensagem);
+            pedido = pedido.StartsWith('/') ? pedido : "uma mensagem";
             var alertaDono =
-                $"Alerta de segurança ({IdentidadeProduto.NomeProduto}): tentativa de acesso não autorizada bloqueada. " +
-                $"UserId={atualizacao.UserId}, Chat={atualizacao.TipoChat}, Tipo={atualizacao.Tipo}.";
+                $"Alerta de segurança ({IdentidadeProduto.NomeProduto}): tentativa de acesso bloqueada.\n" +
+                $"Um usuário não autorizado tentou {pedido}.\n" +
+                $"ID remetente: {MascararIdRemetente(atualizacao.UserId)} (não é o proprietário)\n" +
+                "Ação: comando ignorado e tentativa registrada.";
 
             await _transporte.EnviarMensagemAsync(token, proprietarioUserId.Value, alertaDono, cancellationToken)
                 .ConfigureAwait(false);
         }
 
         return tentativa;
+    }
+
+    private static string MascararIdRemetente(long userId)
+    {
+        var texto = userId.ToString(CultureInfo.InvariantCulture);
+        return texto.Length <= 6 ? texto : $"{texto[..4]}••••{texto[^2..]}";
     }
 
     private async Task EnviarRespostaMensagemAsync(

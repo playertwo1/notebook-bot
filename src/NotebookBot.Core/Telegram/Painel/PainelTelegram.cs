@@ -1,0 +1,367 @@
+using NotebookBot.Core.Aplicativos;
+
+namespace NotebookBot.Core.Telegram.Painel;
+
+/// <summary>
+/// Painel fixado do Telegram (N8.5, D3, D17, D18). Um único painel por conversa privada do dono, editado na mesma
+/// mensagem. Não há timer: a tela Início só é reeditada por comando do dono, por botão de navegação ou por sinal do
+/// serviço, no máximo uma vez a cada 30 s (sinais dentro da janela viram uma edição pendente).
+/// Botões de ação nunca executam direto: geram o mesmo pedido <c>painel:acao:</c> que o gateway converte em confirmação.
+/// </summary>
+public sealed class PainelTelegram
+{
+    public static readonly TimeSpan IntervaloMinimoEdicaoInicio = TimeSpan.FromSeconds(30);
+    private const int LimiteTextoTelegram = 4000;
+
+    private readonly ITransporteTelegram _transporte;
+    private readonly IRelogio _relogio;
+    private readonly RoteadorComandosTelegram _roteador;
+    private readonly RepositorioPainelTelegram _repositorio;
+    private readonly Action<string>? _registrarLogSeguro;
+    private readonly SemaphoreSlim _trava = new(1, 1);
+    private DateTimeOffset? _ultimaEdicaoInicioUtc;
+    private bool _edicaoPendente;
+
+    public PainelTelegram(
+        ITransporteTelegram transporte,
+        IRelogio relogio,
+        RoteadorComandosTelegram roteador,
+        RepositorioPainelTelegram repositorio,
+        Action<string>? registrarLogSeguro = null)
+    {
+        _transporte = transporte ?? throw new ArgumentNullException(nameof(transporte));
+        _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
+        _roteador = roteador ?? throw new ArgumentNullException(nameof(roteador));
+        _repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
+        _registrarLogSeguro = registrarLogSeguro;
+    }
+
+    /// <summary>Há um sinal que foi agrupado e ainda não virou edição (sai no próximo sinal após a janela).</summary>
+    public bool EdicaoPendente
+    {
+        get
+        {
+            return _edicaoPendente;
+        }
+    }
+
+    /// <summary>
+    /// Comando <c>/painel</c>: edita o painel fixado existente; se não existir mais, envia outro e o fixa.
+    /// </summary>
+    public async Task<string> AbrirAsync(
+        string token,
+        long chatId,
+        StatusVinculoTelegram status,
+        int quantidadeAgendamentosPreservados,
+        CancellationToken cancellationToken = default)
+    {
+        await _trava.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await AbrirSemTravaAsync(token, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _trava.Release();
+        }
+    }
+
+    /// <summary>
+    /// Botão de navegação: mostra a tela pedida editando a mesma mensagem clicada (leitura, sem confirmação).
+    /// Sem mensagem de origem ou com mensagem apagada, cai no comportamento de <see cref="AbrirAsync"/>.
+    /// </summary>
+    public async Task<string> NavegarAsync(
+        string token,
+        long chatId,
+        long? mensagemId,
+        MenuPainelTelegram menu,
+        StatusVinculoTelegram status,
+        int quantidadeAgendamentosPreservados,
+        CancellationToken cancellationToken = default)
+    {
+        if (menu == MenuPainelTelegram.Abrir)
+        {
+            return await AbrirAsync(token, chatId, status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false);
+        }
+
+        await _trava.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (mensagemId is null or <= 0)
+            {
+                return await AbrirSemTravaAsync(token, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            var (texto, botoes) = await MontarAsync(menu, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
+                .ConfigureAwait(false);
+
+            try
+            {
+                await _transporte.EditarMensagemComBotoesAsync(token, chatId, mensagemId.Value, texto, botoes, cancellationToken)
+                    .ConfigureAwait(false);
+                return "Painel atualizado.";
+            }
+            catch (MensagemTelegramInexistenteException)
+            {
+                return await AbrirSemTravaAsync(token, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _trava.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reedição por sinal do serviço. Sem painel fixado para o chat, não faz nada. Dentro de 30 s da última edição da
+    /// tela Início, marca edição pendente e não edita. Retorna um relato curto para o log.
+    /// </summary>
+    public async Task<string> ReeditarInicioPorSinalAsync(
+        string token,
+        long chatId,
+        StatusVinculoTelegram status,
+        int quantidadeAgendamentosPreservados,
+        CancellationToken cancellationToken = default)
+    {
+        await _trava.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var mensagemId = await _repositorio.ObterMensagemIdAsync(chatId, cancellationToken).ConfigureAwait(false);
+            if (mensagemId is null)
+            {
+                return "Sem painel fixado: sinal ignorado.";
+            }
+
+            var agora = _relogio.AgoraUtc.ToUniversalTime();
+            if (_ultimaEdicaoInicioUtc is { } ultima && agora - ultima < IntervaloMinimoEdicaoInicio)
+            {
+                _edicaoPendente = true;
+                return "Sinal agrupado dentro de 30 s; edição pendente.";
+            }
+
+            var (texto, botoes) = await MontarAsync(MenuPainelTelegram.Inicio, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
+                .ConfigureAwait(false);
+
+            _edicaoPendente = false;
+            try
+            {
+                await _transporte.EditarMensagemComBotoesAsync(token, chatId, mensagemId.Value, texto, botoes, cancellationToken)
+                    .ConfigureAwait(false);
+                _ultimaEdicaoInicioUtc = agora;
+                return "Painel atualizado por evento.";
+            }
+            catch (MensagemTelegramInexistenteException)
+            {
+                await AbrirSemTravaAsync(token, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
+                    .ConfigureAwait(false);
+                _ultimaEdicaoInicioUtc = agora;
+                return "Painel fixado apagado; outro enviado e fixado.";
+            }
+        }
+        finally
+        {
+            _trava.Release();
+        }
+    }
+
+    /// <summary>Resumo do <c>/status</c> com os botões "Detalhes" e "Abrir painel" (leitura e abertura apenas).</summary>
+    public async Task EnviarResumoStatusComBotoesAsync(
+        string token,
+        long chatId,
+        string textoResumo,
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoes =
+        [
+            [
+                new BotaoInlineTelegram("Detalhes", CallbacksPainelTelegram.DadosDoMenu(MenuPainelTelegram.Status)),
+                new BotaoInlineTelegram("Abrir painel", CallbacksPainelTelegram.DadosDoMenu(MenuPainelTelegram.Abrir))
+            ]
+        ];
+
+        await _transporte.EnviarMensagemComBotoesAsync(token, chatId, Limitar(textoResumo), botoes, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<string> AbrirSemTravaAsync(
+        string token,
+        long chatId,
+        StatusVinculoTelegram status,
+        int quantidadeAgendamentosPreservados,
+        CancellationToken cancellationToken)
+    {
+        var (texto, botoes) = await MontarAsync(MenuPainelTelegram.Inicio, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
+            .ConfigureAwait(false);
+
+        var mensagemId = await _repositorio.ObterMensagemIdAsync(chatId, cancellationToken).ConfigureAwait(false);
+        if (mensagemId is { } existente)
+        {
+            try
+            {
+                await _transporte.EditarMensagemComBotoesAsync(token, chatId, existente, texto, botoes, cancellationToken)
+                    .ConfigureAwait(false);
+                _ultimaEdicaoInicioUtc = _relogio.AgoraUtc.ToUniversalTime();
+                _edicaoPendente = false;
+                return "Painel atualizado.";
+            }
+            catch (MensagemTelegramInexistenteException)
+            {
+                _registrarLogSeguro?.Invoke("Painel fixado não existe mais no chat; enviando outro e fixando.");
+            }
+        }
+
+        var novoId = await _transporte.EnviarMensagemComBotoesRetornandoIdAsync(token, chatId, texto, botoes, cancellationToken)
+            .ConfigureAwait(false);
+        await _repositorio.DefinirMensagemIdAsync(chatId, novoId, cancellationToken).ConfigureAwait(false);
+        _ultimaEdicaoInicioUtc = _relogio.AgoraUtc.ToUniversalTime();
+        _edicaoPendente = false;
+
+        try
+        {
+            await _transporte.FixarMensagemAsync(token, chatId, novoId, cancellationToken).ConfigureAwait(false);
+            return "Painel enviado e fixado.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _registrarLogSeguro?.Invoke($"Painel enviado, mas não foi possível fixar ({ex.GetType().Name}).");
+            return "Painel enviado, mas não foi possível fixá-lo. Verifique se o bot pode fixar mensagens.";
+        }
+    }
+
+    /// <summary>Texto e botões de uma tela. Texto vem das mesmas fontes do roteador; nada aqui executa ação.</summary>
+    private async Task<(string Texto, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> Botoes)> MontarAsync(
+        MenuPainelTelegram menu,
+        long chatId,
+        StatusVinculoTelegram status,
+        int quantidadeAgendamentosPreservados,
+        CancellationToken cancellationToken)
+    {
+        var texto = menu switch
+        {
+            MenuPainelTelegram.Energia => _roteador.DescreverEnergiaPainel(),
+            MenuPainelTelegram.Tela => TextoTela,
+            MenuPainelTelegram.Perfis => await _roteador.ProcessarComandoTextoAsync("/perfis", "/perfis", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
+            MenuPainelTelegram.Apps => await _roteador.ProcessarComandoTextoAsync("/apps", "/apps", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
+            MenuPainelTelegram.Agendamentos => await _roteador.ProcessarComandoTextoAsync("/agendamentos", "/agendamentos", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
+            MenuPainelTelegram.Historico => TextoHistorico,
+            MenuPainelTelegram.Avisos => await _roteador.ProcessarComandoTextoAsync("/avisos", "/avisos", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
+            MenuPainelTelegram.Status => await _roteador.ProcessarComandoAsync("/statuscompleto", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
+            _ => await _roteador.ProcessarComandoAsync("/status", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false)
+        };
+
+        var linhas = MontarBotoes(menu);
+        return (Limitar(texto), linhas);
+    }
+
+    private IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> MontarBotoes(MenuPainelTelegram menu)
+    {
+        var linhas = new List<IReadOnlyList<BotaoInlineTelegram>>();
+        switch (menu)
+        {
+            case MenuPainelTelegram.Inicio:
+                linhas.Add(Par(
+                    Botao("Energia", MenuPainelTelegram.Energia),
+                    Botao("Tela e tampa", MenuPainelTelegram.Tela)));
+                linhas.Add(Par(
+                    Botao("Perfis", MenuPainelTelegram.Perfis),
+                    Botao("Apps e agentes", MenuPainelTelegram.Apps)));
+                linhas.Add(Par(
+                    Botao("Agendamentos", MenuPainelTelegram.Agendamentos),
+                    Botao("Histórico e relatórios", MenuPainelTelegram.Historico)));
+                linhas.Add(Par(
+                    Botao("Avisos", MenuPainelTelegram.Avisos),
+                    Botao("Status completo", MenuPainelTelegram.Status)));
+                linhas.Add([Botao("🔄 Atualizar", MenuPainelTelegram.Inicio)]);
+                return linhas;
+
+            case MenuPainelTelegram.Energia:
+                // Energia: as ações usam o mesmo controle: já confirmado de uso único (60 s).
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Desligar", $"{RoteadorComandosTelegram.PrefixoControleCallback}desligar_sistema"),
+                    new BotaoInlineTelegram("Reiniciar", $"{RoteadorComandosTelegram.PrefixoControleCallback}reiniciar_sistema")));
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Suspender", $"{RoteadorComandosTelegram.PrefixoControleCallback}suspender_sistema"),
+                    new BotaoInlineTelegram("Hibernar", $"{RoteadorComandosTelegram.PrefixoControleCallback}hibernar_sistema")));
+                break;
+
+            case MenuPainelTelegram.Tela:
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Apagar tela", $"{RoteadorComandosTelegram.PrefixoControleCallback}apagar_tela"),
+                    new BotaoInlineTelegram("Reacender tela", $"{RoteadorComandosTelegram.PrefixoControleCallback}reacender_tela")));
+                linhas.Add([new BotaoInlineTelegram("Bloquear sessão", $"{RoteadorComandosTelegram.PrefixoControleCallback}bloquear_sessao")]);
+                break;
+
+            case MenuPainelTelegram.Perfis:
+                var perfis = _roteador.ListarPerfisPainel()
+                    .Select(p => new BotaoInlineTelegram($"Aplicar {p.Nome}", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoAplicarPerfil}{p.Id}"))
+                    .ToList();
+                AdicionarEmPares(linhas, perfis);
+                break;
+
+            case MenuPainelTelegram.Apps:
+                foreach (var app in CatalogoAplicativosAutorizados.Todos)
+                {
+                    linhas.Add(Par(
+                        new BotaoInlineTelegram($"Abrir {app.NomeExibicao}", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoAbrirApp}{app.Slug}"),
+                        new BotaoInlineTelegram($"Fechar {app.NomeExibicao}", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}fechar_app_{app.Slug}")));
+                }
+                break;
+
+            case MenuPainelTelegram.Agendamentos:
+                var cancelaveis = _roteador.ListarAgendamentosCancelaveisPainel()
+                    .Select(a => new BotaoInlineTelegram($"Cancelar {a.Id}", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoCancelarAgendamento}{a.Id}"))
+                    .ToList();
+                AdicionarEmPares(linhas, cancelaveis);
+                break;
+        }
+
+        // Rodapé: voltar ao Início e atualizar a própria tela (leitura).
+        linhas.Add(Par(
+            Botao("⬅ Voltar", MenuPainelTelegram.Inicio),
+            Botao("🔄 Atualizar", menu)));
+        return linhas;
+    }
+
+    private static BotaoInlineTelegram Botao(string texto, MenuPainelTelegram menu) =>
+        new(texto, CallbacksPainelTelegram.DadosDoMenu(menu));
+
+    private static IReadOnlyList<BotaoInlineTelegram> Par(BotaoInlineTelegram a, BotaoInlineTelegram b) => [a, b];
+
+    private static void AdicionarEmPares(List<IReadOnlyList<BotaoInlineTelegram>> linhas, List<BotaoInlineTelegram> botoes)
+    {
+        for (var i = 0; i < botoes.Count; i += 2)
+        {
+            if (i + 1 < botoes.Count)
+            {
+                linhas.Add(Par(botoes[i], botoes[i + 1]));
+            }
+            else
+            {
+                linhas.Add(new List<BotaoInlineTelegram> { botoes[i] });
+            }
+        }
+    }
+
+    /// <summary>Corta no limite de mensagem do Telegram. Os textos vêm das fontes do roteador, sem segredos.</summary>
+    private static string Limitar(string? texto)
+    {
+        var bruto = texto ?? string.Empty;
+        return bruto.Length <= LimiteTextoTelegram ? bruto : bruto[..LimiteTextoTelegram];
+    }
+
+    private const string TextoTela =
+        "Tela e tampa:\n" +
+        "Apagar a tela não bloqueia a sessão do Windows.\n" +
+        "Bloquear a sessão pede confirmação de uso único (60 s).\n" +
+        "Tampa: /tampa <tomada|bateria> <continuar|suspender|hibernar>.";
+
+    private const string TextoHistorico =
+        "Histórico e relatórios:\n" +
+        "/relatorio [hoje|ontem|7d|mes] — indicadores com origem e eventos\n" +
+        "/grafico <cpu|gpu|ram|temperatura|bateria|energia> [hoje|ontem|7d] — gráfico PNG\n" +
+        "/exportar <csv|pdf> [hoje|ontem|7d|mes] — envia o relatório\n" +
+        "/tarifa [valor] — tarifa R$/kWh do custo estimado";
+}

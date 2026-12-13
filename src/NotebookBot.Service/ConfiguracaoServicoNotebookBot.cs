@@ -12,6 +12,7 @@ using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Telegram;
+using NotebookBot.Core.Telegram.Painel;
 using NotebookBot.Service.Aplicativos;
 using NotebookBot.Service.Automacoes;
 using NotebookBot.Service.Avisos;
@@ -64,6 +65,7 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton(new RepositorioControleUpdatesTelegram(diretorioDados));
         services.AddSingleton<IRepositorioControleUpdatesTelegram>(sp => sp.GetRequiredService<RepositorioControleUpdatesTelegram>());
         services.AddSingleton(new RepositorioEstadoModosEnergia(diretorioDados));
+        services.AddSingleton(new RepositorioPainelTelegram(diretorioDados));
         services.AddSingleton<IRepositorioEstadoModosEnergia>(sp => sp.GetRequiredService<RepositorioEstadoModosEnergia>());
         services.AddSingleton<IRepositorioEstadoAplicativos>(sp =>
             new RepositorioEstadoAplicativos(diretorioDados, sp.GetRequiredService<IRelogio>()));

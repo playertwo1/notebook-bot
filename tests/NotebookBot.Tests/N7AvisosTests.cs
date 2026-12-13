@@ -690,6 +690,15 @@ public sealed class N7AvisosTests
     /// <summary>Transporte que grava envios em <see cref="TransporteTelegramSimulado"/> e pode falhar sob comando.</summary>
     private sealed class TransporteComFalhaControlada(TransporteTelegramSimulado simulado) : ITransporteTelegram
     {
+        public Task<long> EnviarMensagemComBotoesRetornandoIdAsync(string tokenBot, long chatId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => _simulado.EnviarMensagemComBotoesRetornandoIdAsync(tokenBot, chatId, textoPtBr, botoesInline, cancellationToken);
+
+        public Task EditarMensagemComBotoesAsync(string tokenBot, long chatId, long mensagemId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => _simulado.EditarMensagemComBotoesAsync(tokenBot, chatId, mensagemId, textoPtBr, botoesInline, cancellationToken);
+
+        public Task FixarMensagemAsync(string tokenBot, long chatId, long mensagemId, CancellationToken cancellationToken = default)
+            => _simulado.FixarMensagemAsync(tokenBot, chatId, mensagemId, cancellationToken);
+
         private readonly TransporteTelegramSimulado _simulado = simulado;
         private readonly List<(long ChatId, string TextoPtBr)> _enviadas = [];
 

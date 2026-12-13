@@ -22,6 +22,33 @@ public interface ITransporteTelegram
         IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Envia mensagem com botões e devolve o message_id (N8.5, painel fixado).</summary>
+    Task<long> EnviarMensagemComBotoesRetornandoIdAsync(
+        string tokenBot,
+        long chatId,
+        string textoPtBr,
+        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Edita o texto e os botões de uma mensagem (editMessageText). "Mensagem não modificada" conta como sucesso.
+    /// Mensagem inexistente lança <see cref="MensagemTelegramInexistenteException"/>.
+    /// </summary>
+    Task EditarMensagemComBotoesAsync(
+        string tokenBot,
+        long chatId,
+        long mensagemId,
+        string textoPtBr,
+        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Fixa uma mensagem na conversa, sem notificação (pinChatMessage).</summary>
+    Task FixarMensagemAsync(
+        string tokenBot,
+        long chatId,
+        long mensagemId,
+        CancellationToken cancellationToken = default);
+
     Task ResponderCallbackAsync(
         string tokenBot,
         string callbackId,
