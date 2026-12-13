@@ -1,19 +1,19 @@
 # N6 — Automações e Agendamentos Protegidos
 
-**Estado:** Não iniciada. **Checkpoint:** CP6. **Índice:** [WINDOWS](../WINDOWS.md).
+**Estado:** Concluída no escopo automatizado em 13/12/2026 — **CP6 aprovado pelo coordenador** após duas rodadas de auditoria, `254/254` em `TestResults/CP6-correcoes.trx` e 3 execuções seguidas sem falha. Validação física (boot real, hibernação, Telegram real, detector na sessão) pendente. **Checkpoint:** CP6. **Índice:** [WINDOWS](../WINDOWS.md).
 
 **Resultado:** Motor de automação inteligente de perfis (`/inteligente`) e agendamentos de energia/aplicativos com proteção configurável por agendamento, detecção de tarefas/compilações/downloads/arquivos não salvos e preservação de agendamentos confirmados mesmo após expiração de novos comandos (`D7`, `D11`, `D12`, `D20`).
 
 **Pré-requisito:** CP5 aprovado (`N5` concluída).
 
 ## Subfases
-- [ ] **N6.1** **Decidir políticas padrão de automação e agendamento:** definir a política padrão sugerida ao criar um agendamento (`aguardar conclusão`, `aguardar prazo e hibernar`, `solicitar autorização` ou `cancelar`), a precedência entre seleção manual de perfil e `/inteligente`, e o conjunto inicial de gatilhos padrão (`D7`, `D12`, `Em aberto`).
-- [ ] **N6.2** Implementar detector de trabalho em andamento (`IDetectorAtividade`): verificar agentes ativos (`N5`), compilações e downloads detectáveis, estado de arquivos potencialmente não salvos e marcar explicitamente quando o término não puder ser confirmado (`D11`, `D12`).
-- [ ] **N6.3** Implementar motor de agendamentos protegidos por item (`D11`, `D12`): agendar desligar, reiniciar, hibernar, suspender ou ações de apps por horário fixo, intervalo ou conclusão de todos os agentes, permitindo consultar e cancelar agendamentos e confirmar retorno pós-reinício (`D11`).
-- [ ] **N6.4** Implementar as 4 políticas individuais por agendamento quando o horário chegar com trabalho ativo: aguardar conclusão, aguardar prazo configurável e hibernar (validando disponibilidade da hibernação), pedir autorização pelo Telegram ou cancelar (`D12`).
-- [ ] **N6.5** Implementar o avaliador de regras do perfil `/inteligente` (gatilhos por horário, energia tomada/bateria, nível de bateria, carga de CPU, agentes ativos, estado da tampa e ociosidade), respeitando a precedência definida em `N6.1` (`D7`).
-- [ ] **N6.6** Garantir persistência transacional dos agendamentos confirmados para que sobrevivam à regra `D20` (comandos vencidos descartados sem cancelar agendamentos confirmados) e a reinícios do serviço (`D11`, `D20`).
-- [ ] **N6.7** Criar testes xUnit com relógio simulado cobrindo cada uma das 4 políticas de `D12`, estado desconhecido de tarefa, precedência manual vs `/inteligente`, disparo "quando todos os agentes terminarem" e preservação de agendamentos sob expiração `D20`, sem ações reais de energia (`D7`, `D11`, `D12`, `D20`).
+- [x] **N6.1** **Decidir políticas padrão de automação e agendamento:** definir a política padrão sugerida ao criar um agendamento (`aguardar conclusão`, `aguardar prazo e hibernar`, `solicitar autorização` ou `cancelar`), a precedência entre seleção manual de perfil e `/inteligente`, e o conjunto inicial de gatilhos padrão (`D7`, `D12`, `Em aberto`).
+- [x] **N6.2** Implementar detector de trabalho em andamento (`IDetectorAtividade`): verificar agentes ativos (`N5`), compilações e downloads detectáveis, estado de arquivos potencialmente não salvos e marcar explicitamente quando o término não puder ser confirmado (`D11`, `D12`).
+- [x] **N6.3** Implementar motor de agendamentos protegidos por item (`D11`, `D12`): agendar desligar, reiniciar, hibernar, suspender ou ações de apps por horário fixo, intervalo ou conclusão de todos os agentes, permitindo consultar e cancelar agendamentos e confirmar retorno pós-reinício (`D11`).
+- [x] **N6.4** Implementar as 4 políticas individuais por agendamento quando o horário chegar com trabalho ativo: aguardar conclusão, aguardar prazo configurável e hibernar (validando disponibilidade da hibernação), pedir autorização pelo Telegram ou cancelar (`D12`).
+- [x] **N6.5** Implementar o avaliador de regras do perfil `/inteligente` (gatilhos por horário, energia tomada/bateria, nível de bateria, carga de CPU, agentes ativos, estado da tampa e ociosidade), respeitando a precedência definida em `N6.1` (`D7`).
+- [x] **N6.6** Garantir persistência transacional dos agendamentos confirmados para que sobrevivam à regra `D20` (comandos vencidos descartados sem cancelar agendamentos confirmados) e a reinícios do serviço (`D11`, `D20`).
+- [x] **N6.7** Criar testes xUnit com relógio simulado cobrindo cada uma das 4 políticas de `D12`, estado desconhecido de tarefa, precedência manual vs `/inteligente`, disparo "quando todos os agentes terminarem" e preservação de agendamentos sob expiração `D20`, sem ações reais de energia (`D7`, `D11`, `D12`, `D20`).
 
 ## Decisões N6.1 (coordenador, 13/12/2026)
 
@@ -39,7 +39,36 @@ Registradas antes de qualquer código em `src/`. Valores são padrões configur�
     Sensor indisponível faz a regra que depende dele não casar.
 13. **Detecção de trabalho (`N6.2`):** compilações por nome de processo numa lista fechada e configurável (`MSBuild`, `VBCSCompiler`, `csc`, `cl`, `link`, `cargo`, `rustc`, `gradle`; outras ferramentas não são detectadas e a mensagem diz isso); downloads por arquivos `*.crdownload`, `*.part`, `*.partial`, `*.download` alterados nos últimos 2 min na pasta Downloads do dono; arquivos não salvos **não são detectáveis de forma confiável** e são reportados como "não verificável", nunca como "nenhum".
 
+## Evidências das correções do CP6 (auditoria A1–A10)
+
+Validação: `dotnet build NotebookBot.sln -c Release --no-incremental` com 0 avisos e 0 erros; `dotnet test` em Release executado 3 vezes, 254/254 aprovados em cada execução (TRX: `TestResults/CP6-correcoes.trx`). Nenhum teste toca energia, tela, processo ou rede reais (energia, tela, processos, detector, relógio e transporte são falsos).
+
+| Item | Correção | Arquivos | Testes de regressão (`tests/NotebookBot.Tests/N6AgendamentosProtegidosTests.cs`) |
+|---|---|---|---|
+| A1 | Toda transição é condicional (`AtualizarSe`: compare-and-set sob a trava; estado esperado e não terminal); `Cancelar` e `AutorizarAsync` não sobrescrevem estado alterado; `AutorizarAsync` serializa com o ciclo | `src/NotebookBot.Core/Automacoes/GerenciadorAgendamentosProtegidos.cs` | `A1_CancelarDuranteAEsperaDoDetector_ImpedeAExecucao`, `A1_CancelarDepoisDeConcluidoOuFalhou_ERecusadoSemMudarOEstado`, `A1_AutorizarEsperaOCicloEnaoReexecutaAgendamentoJaCancelado` |
+| A2 | Resultado real da contagem de 30 s via `ContagemConcluida` por ID: falha vira `Falhou` com motivo e aviso; sucesso permanece `Disparando` até a recuperação | idem | `A2_ContagemQueTerminaComFalha_...`, `A2_ContagemQueTerminaComSucesso_...` |
+| A3 | Recuperação compara o instante de "Disparando" com o início do boot (`IProvedorInicioSistema`, N5): boot posterior conclui reiniciar/desligar com as mensagens definidas; sem boot novo vira `Interrompido` com incerteza; hibernar/suspender registram o resultado ao retornar | idem; `ConfiguracaoServicoNotebookBot.cs` (injeta o provedor) | `ReinicioDoServico_...ReiniciarViraConcluido...`, `A3_DesligarComBootPosterior_...`, `A3_SoOServicoReiniciou_...`, `A3_HibernarESuspender_...` |
+| A4 | Outbox persistida (`AvisoPendente`, campo `Avisos` do estado); worker envia cada aviso no seu próprio try e reenvia no ciclo seguinte; a janela de 15 min só começa no envio bem-sucedido do pedido (`AutorizacaoSolicitadaEmUtc` preenchido em `MarcarAvisoEnviado`) | `ModelosAgendamentoProtegido.cs`, `GerenciadorAgendamentosProtegidos.cs`, `src/NotebookBot.Service/Automacoes/MonitorAutomacoesWorker.cs` | `A4_PedidoDeAutorizacaoQueFalhaNoEnvio_...`, `A4_AvisoPosReinicioQueFalhaNoEnvio_...`, `A4_FalhaEmUmAvisoNaoImpedeOEnvioDosDemais` |
+| A5 | JSON ilegível ou entrada inválida vai para `agendamentos-protegidos.corrompido-yyyyMMddHHmmss.json`, estado vazio e aviso único na outbox; gravação com `FileStream` + `Flush(true)` antes do `Move`; `.tmp` órfãos removidos | `RepositorioAgendamentosProtegidos.cs` | `A5_ArquivoIlegivel_...`, `A5_EntradaInvalida_...` |
+| A6 | `MigrarAgendamentosLegados`: abrir vira `AbrirAplicativo`, fechar vira `FecharAplicativo` (sempre pede autorização), preservando horário; legados marcados `Migrado` e laço antigo desligado (`AgendadorLegadoAtivo`); executado no início e a cada ciclo do worker (idempotente) | `GerenciadorAplicativosEAgentes.cs`, `ModelosAplicativos.cs`, `GerenciadorAgendamentosProtegidos.cs`, `MonitorAutomacoesWorker.cs` | `A6_AgendamentosLegadosDaN5_SaoMigradosELacoAntigoFicaDesligado` |
+| A7 | Prazo de espera vencido na parada usa a tolerância de 5 min; acima vai para `AtrasadoAguardandoDecisao`; `RecuperarAposInicioAsync` zera `CiclosOciososConsecutivos` | `GerenciadorAgendamentosProtegidos.cs` | `A7_PrazoVencidoDuranteParadaAcimaDaTolerancia_...`, `A7_PrazoVencidoDentroDaTolerancia_...` |
+| A8 | `AplicarPerfilAsync` serializado por `SemaphoreSlim` com a precedência conferida dentro da seção; /inteligente só assume "equilibrado" com tomada e bateria conhecidas (senão mantém o perfil atual) | `src/NotebookBot.Core/Energia/GerenciadorPerfisEnergia.cs`, `AutomacaoInteligente.cs` | `A8_AplicacaoAutomaticaNaoSobrescreveEscolhaManual...`, `A8_Inteligente_SemRegraESensoresDesconhecidos_...`, `AvaliadorInteligente_RegrasNaOrdemDoItem12_...` (ajustado) |
+| A9 | HH:mm inexistente (início do horário de verão) é recusado com mensagem; ambíguo usa a primeira ocorrência e informa; fuso lido a cada uso (`Func<TimeZoneInfo>`) no agendador e no /inteligente | `InterpretadorAgendamento.cs`, `GerenciadorAgendamentosProtegidos.cs`, `AutomacaoInteligente.cs` | `A9_HorarioInexistente...`, `A9_HorarioAmbiguo...`, `A9_FusoEhLidoACadaUso...` (fuso customizado com horário de verão) |
+| A10 | Gateway só lê os agendamentos confirmados depois das checagens de chat privado e dono; qualquer exceção vira lista vazia mais log | `src/NotebookBot.Core/Telegram/GatewayTelegram.cs` | `A10_GatewayNaoLeOsAgendamentos...` |
+| Extra | DI real resolve `RoteadorComandosTelegram` e prova que `/agendamentos` chega ao gerenciador protegido | `ConfiguracaoServicoNotebookBot.cs` | `DiReal_ResolveRoteadorEComandoAgendamentosChegaAoGerenciadorProtegido` |
+
+### Lacunas conhecidas (validação física pendente)
+- Boot real do Windows após reiniciar/desligar agendado (a comparação usa `ProvedorInicioSistemaWindows`; testada só com provedor falso).
+- Hibernação real indisponível neste host: o caminho de hibernar/suspender é validado apenas com energia simulada.
+- Telegram real (entrega, falha de rede e reenvio da outbox) validado só com transporte simulado.
+- Detector de atividade real em sessão do usuário (parte A) não exercitado junto com o agendador fora da DI.
+
 ## Aceite (CP6)
-- `100%` dos testes xUnit de agendamento e `/inteligente` passam com relógio falso avançando cenários determinísticos (mínimo 1 caso por política de `D12` + caso de estado desconhecido + caso de preservação `D20`).
-- Decisões pendentes de `N6.1` ficam registradas no código e na documentação de configuração padrão antes de qualquer entrega em `src/`.
-- Nenhuma transição real de desligamento, reinício, suspensão ou hibernação ocorre na execução da suíte.
+- [x] `100%` dos testes xUnit de agendamento e `/inteligente` passam com relógio falso avançando cenários determinísticos (mínimo 1 caso por política de `D12` + caso de estado desconhecido + caso de preservação `D20`).
+- [x] Decisões pendentes de `N6.1` ficam registradas no código e na documentação de configuração padrão antes de qualquer entrega em `src/`.
+- [x] Nenhuma transição real de desligamento, reinício, suspensão ou hibernação ocorre na execução da suíte.
+
+### Auditoria do coordenador (13/12/2026)
+- Execução em duas partes paralelas com contrato fixo: parte A (detector de atividade) pelo Grok `grok-4.7`/high numa worktree; parte B (agendador e `/inteligente`) por Claude Sonnet numa worktree. Integração no `main` com conflito só no arquivo de contrato (versões idênticas na semântica) e ajuste do teste de DI para o detector real.
+- Rodada 1 reprovou a parte B: corrida entre cancelar e o ciclo, contagem de 30 s com falha presa em `Disparando`, mensagens pós-reinício sem comparar o boot, avisos perdidos sem reenvio, JSON corrompido sobrescrito, agendador legado da N5 ainda ativo, prazo vencido durante suspensão, aplicação automática de perfil sobrescrevendo escolha manual, horário de verão e leitura de agendamentos antes da autorização.
+- Rodada 2 aprovou após conferência do código (transição condicional, resultado real da contagem, outbox persistido, quarentena), do build Release sem avisos e de 3 execuções da suíte completa.

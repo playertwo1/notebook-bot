@@ -17,7 +17,8 @@ public sealed record ContextoInteligente(
 /// Avaliador puro das regras do /inteligente (decisões N6.1 item 12), em ordem, primeira que casar:
 /// 1) na bateria e bateria ≤ 20% → economico; 2) agentes ativos e tampa fechada → modoia;
 /// 3) na tomada e CPU média ≥ 70% por 5 min → desempenho; 4) entre 23:00 e 07:00 e ocioso ≥ 15 min → noturno;
-/// 5) nenhum → equilibrado. O fuso é injetado: a hora é sempre convertida para o fuso configurado.
+/// 5) nenhum → equilibrado, mas SÓ com tomada e bateria conhecidas (sem isso devolve null: manter o perfil atual).
+/// O fuso é injetado e lido a cada avaliação: a hora é sempre convertida para o fuso vigente.
 /// </summary>
 public sealed class AvaliadorRegrasInteligente
 {
@@ -27,14 +28,20 @@ public sealed class AvaliadorRegrasInteligente
     public const int HoraInicioNoturno = 23;
     public const int HoraFimNoturno = 7;
 
-    private readonly TimeZoneInfo _fuso;
+    private readonly Func<TimeZoneInfo> _obterFuso;
 
     public AvaliadorRegrasInteligente(TimeZoneInfo? fuso = null)
+        : this(fuso is null ? FusoLocalAtual.Obter : () => fuso)
     {
-        _fuso = fuso ?? TimeZoneInfo.Local;
     }
 
-    public string Avaliar(ContextoInteligente contexto)
+    public AvaliadorRegrasInteligente(Func<TimeZoneInfo> obterFuso)
+    {
+        _obterFuso = obterFuso ?? throw new ArgumentNullException(nameof(obterFuso));
+    }
+
+    /// <summary>Perfil alvo, ou null quando nenhuma regra casa e os sensores não permitem afirmar "equilibrado".</summary>
+    public string? Avaliar(ContextoInteligente contexto)
     {
         ArgumentNullException.ThrowIfNull(contexto);
 
@@ -53,14 +60,24 @@ public sealed class AvaliadorRegrasInteligente
             return "desempenho";
         }
 
-        var hora = TimeZoneInfo.ConvertTime(contexto.AgoraLocal, _fuso).Hour;
+        var hora = TimeZoneInfo.ConvertTime(contexto.AgoraLocal, _obterFuso()).Hour;
         var noite = hora >= HoraInicioNoturno || hora < HoraFimNoturno;
         if (noite && contexto.SegundosOcioso is { } ocioso && ocioso >= OciosidadeNoturna.TotalSeconds)
         {
             return "noturno";
         }
 
-        return "equilibrado";
+        return contexto.NaTomada is not null && contexto.BateriaPercentual is not null ? "equilibrado" : null;
+    }
+}
+
+/// <summary>Fuso local lido a cada uso (o cache do .NET é limpo para refletir mudança de fuso/horário de verão).</summary>
+public static class FusoLocalAtual
+{
+    public static TimeZoneInfo Obter()
+    {
+        TimeZoneInfo.ClearCachedData();
+        return TimeZoneInfo.Local;
     }
 }
 
@@ -137,7 +154,7 @@ public sealed class ControladorInteligente
     private readonly IDetectorAtividade _detector;
     private readonly AvaliadorRegrasInteligente _avaliador;
     private readonly TimeSpan _permanencia;
-    private readonly TimeZoneInfo _fuso;
+    private readonly Func<TimeZoneInfo> _obterFuso;
     private readonly BufferCpuTelemetria _bufferCpu = new();
     private DateTimeOffset? _ultimaTentativaUtc;
     private bool _estavaAtivo;
@@ -149,14 +166,15 @@ public sealed class ControladorInteligente
         IDetectorAtividade detector,
         AvaliadorRegrasInteligente? avaliador = null,
         TimeSpan? permanenciaMinima = null,
-        TimeZoneInfo? fuso = null)
+        TimeZoneInfo? fuso = null,
+        Func<TimeZoneInfo>? obterFuso = null)
     {
         _perfis = perfis ?? throw new ArgumentNullException(nameof(perfis));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _agregador = agregador;
         _detector = detector ?? throw new ArgumentNullException(nameof(detector));
-        _fuso = fuso ?? TimeZoneInfo.Local;
-        _avaliador = avaliador ?? new AvaliadorRegrasInteligente(_fuso);
+        _obterFuso = obterFuso ?? (fuso is null ? FusoLocalAtual.Obter : () => fuso);
+        _avaliador = avaliador ?? new AvaliadorRegrasInteligente(_obterFuso);
         _permanencia = permanenciaMinima ?? PermanenciaMinimaPadrao;
     }
 
@@ -189,6 +207,14 @@ public sealed class ControladorInteligente
         var relatorio = await ConsultarDetectorAsync(cancellationToken).ConfigureAwait(false);
         var contexto = ConstruirContexto(agora, snapshot, relatorio);
         var alvo = _avaliador.Avaliar(contexto);
+
+        if (alvo is null)
+        {
+            return new RelatorioCicloInteligente(
+                ResultadoCicloInteligente.SemMudanca,
+                null,
+                "Nenhuma regra casou e tomada/bateria não são conhecidas: perfil atual mantido.");
+        }
 
         if (string.Equals(alvo, _perfis.PerfilAtivoId, StringComparison.OrdinalIgnoreCase))
         {
@@ -266,7 +292,7 @@ public sealed class ControladorInteligente
         }
 
         return new ContextoInteligente(
-            TimeZoneInfo.ConvertTime(agora, _fuso),
+            TimeZoneInfo.ConvertTime(agora, _obterFuso()),
             naTomada,
             bateria,
             recente ? _bufferCpu.Media(agora) : null,

@@ -185,7 +185,8 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IControleEnergia>(),
                 sp.GetRequiredService<GerenciadorAplicativosEAgentes>(),
                 () => perfis.PerfilAtivoId,
-                () => modos.ObterEstadoAtual().ModoAutonomoAtivo);
+                () => modos.ObterEstadoAtual().ModoAutonomoAtivo,
+                provedorBoot: sp.GetService<IProvedorInicioSistema>());
         });
         services.AddSingleton<IFonteAgendamentosConfirmados>(sp => sp.GetRequiredService<GerenciadorAgendamentosProtegidos>());
         services.AddSingleton<ControladorInteligente>(sp =>

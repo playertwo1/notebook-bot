@@ -113,7 +113,8 @@ public sealed record AgendamentoAplicativo(
     string? UltimoAvisoPtBr = null,
     bool NaoExecutadoPorAtraso = false,
     bool Disparando = false,
-    bool Interrompido = false);
+    bool Interrompido = false,
+    bool Migrado = false);
 
 /// <summary>Instante do pedido de fechamento voluntário (bandeja/Telegram) de um aplicativo autorizado.</summary>
 public sealed record MarcaFechamentoVoluntario(

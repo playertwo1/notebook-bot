@@ -44,27 +44,69 @@ public static partial class InterpretadorAgendamento
     }
 
     public static bool TentarInterpretarHorarioLocal(string? texto, DateTimeOffset agoraUtc, TimeZoneInfo fuso, out DateTimeOffset alvoUtc)
+        => TentarInterpretarHorarioLocal(texto, agoraUtc, fuso, out alvoUtc, out _, out _);
+
+    /// <summary>
+    /// HH:mm local (próxima ocorrência). Horário inexistente (início do horário de verão) é recusado com
+    /// <paramref name="mensagemPtBr"/>; ambíguo (fim do horário de verão) usa a primeira ocorrência e informa isso.
+    /// Retorna false com <paramref name="formatoValido"/> = false se o texto não é HH:mm.
+    /// </summary>
+    public static bool TentarInterpretarHorarioLocal(
+        string? texto,
+        DateTimeOffset agoraUtc,
+        TimeZoneInfo fuso,
+        out DateTimeOffset alvoUtc,
+        out string? mensagemPtBr,
+        out bool formatoValido)
     {
         alvoUtc = default;
+        mensagemPtBr = null;
+        formatoValido = false;
         var m = RegexHorario().Match((texto ?? string.Empty).Trim());
         if (!m.Success)
         {
             return false;
         }
 
+        formatoValido = true;
         var hora = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
         var minuto = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
         var local = TimeZoneInfo.ConvertTime(agoraUtc.ToUniversalTime(), fuso);
         var candidato = new DateTime(local.Year, local.Month, local.Day, hora, minuto, 0, DateTimeKind.Unspecified);
-        var alvo = new DateTimeOffset(candidato, fuso.GetUtcOffset(candidato)).ToUniversalTime();
-        if (alvo <= agoraUtc.ToUniversalTime())
+
+        for (var tentativa = 0; tentativa < 2; tentativa++)
         {
-            var amanha = candidato.AddDays(1);
-            alvo = new DateTimeOffset(amanha, fuso.GetUtcOffset(amanha)).ToUniversalTime();
+            if (fuso.IsInvalidTime(candidato))
+            {
+                mensagemPtBr = $"O horário {hora:00}:{minuto:00} não existe em {candidato:dd/MM} (início do horário de verão). Escolha outro horário.";
+                return false;
+            }
+
+            string? aviso = null;
+            TimeSpan offset;
+            if (fuso.IsAmbiguousTime(candidato))
+            {
+                offset = fuso.GetAmbiguousTimeOffsets(candidato).Max();
+                aviso = $"O horário {hora:00}:{minuto:00} ocorre duas vezes em {candidato:dd/MM} (fim do horário de verão): usando a primeira ocorrência.";
+            }
+            else
+            {
+                offset = fuso.GetUtcOffset(candidato);
+            }
+
+            var alvo = new DateTimeOffset(candidato, offset).ToUniversalTime();
+            if (alvo > agoraUtc.ToUniversalTime())
+            {
+                alvoUtc = alvo;
+                mensagemPtBr = aviso;
+                return true;
+            }
+
+            candidato = candidato.AddDays(1);
         }
 
-        alvoUtc = alvo;
-        return true;
+        mensagemPtBr = "Não foi possível calcular o próximo horário.";
+        return false;
     }
 
     /// <summary>/agendar &lt;acao&gt; &lt;quando&gt; [politica]</summary>
@@ -97,6 +139,7 @@ public static partial class InterpretadorAgendamento
         var indice = 1;
         GatilhoAgendamento gatilho;
         DateTimeOffset? quando = null;
+        string? avisoHorario = null;
         var primeiro = args[1].Trim().ToLowerInvariant();
         if (primeiro is "quando-agentes-terminarem" or "quando_agentes_terminarem")
         {
@@ -115,11 +158,17 @@ public static partial class InterpretadorAgendamento
             quando = agoraUtc.ToUniversalTime().Add(duracao);
             indice = 3;
         }
-        else if (TentarInterpretarHorarioLocal(primeiro, agoraUtc, fuso, out var alvo))
+        else if (TentarInterpretarHorarioLocal(primeiro, agoraUtc, fuso, out var alvo, out var msgHorario, out var formatoOk))
         {
             gatilho = GatilhoAgendamento.HorarioFixo;
             quando = alvo;
+            avisoHorario = msgHorario;
             indice = 2;
+        }
+        else if (formatoOk)
+        {
+            erroPtBr = msgHorario ?? UsoAgendar;
+            return false;
         }
         else
         {
@@ -173,7 +222,7 @@ public static partial class InterpretadorAgendamento
             return false;
         }
 
-        solicitacao = new SolicitacaoAgendamento(acao, null, gatilho, quando, politica, prazo);
+        solicitacao = new SolicitacaoAgendamento(acao, null, gatilho, quando, politica, prazo, avisoHorario);
         erroPtBr = string.Empty;
         return true;
     }
@@ -207,6 +256,7 @@ public static partial class InterpretadorAgendamento
 
         GatilhoAgendamento gatilho;
         DateTimeOffset alvo;
+        string? avisoHorarioApp = null;
         var tokens = args[2..];
         if (tokens[0].Equals("em", StringComparison.OrdinalIgnoreCase))
         {
@@ -219,10 +269,17 @@ public static partial class InterpretadorAgendamento
             gatilho = GatilhoAgendamento.AposIntervalo;
             alvo = agoraUtc.ToUniversalTime().Add(d);
         }
-        else if (tokens.Length == 1 && TentarInterpretarHorarioLocal(tokens[0], agoraUtc, fuso, out var horario))
+        else if (tokens.Length == 1
+                 && TentarInterpretarHorarioLocal(tokens[0], agoraUtc, fuso, out var horario, out var msgApp, out _))
         {
             gatilho = GatilhoAgendamento.HorarioFixo;
             alvo = horario;
+            avisoHorarioApp = msgApp;
+        }
+        else if (tokens.Length == 1 && HorarioFormatoValidoMasInexistente(tokens[0], out var erroHorarioApp, agoraUtc, fuso))
+        {
+            erroPtBr = erroHorarioApp;
+            return false;
         }
         else if (tokens.Length == 1 && TentarInterpretarDuracao(tokens[0], out var dur))
         {
@@ -241,9 +298,18 @@ public static partial class InterpretadorAgendamento
             gatilho,
             alvo,
             PoliticaAgendamento.SolicitarAutorizacao,
-            null);
+            null,
+            avisoHorarioApp);
         erroPtBr = string.Empty;
         return true;
+    }
+
+    /// <summary>Verdadeiro se o texto é HH:mm válido mas o horário não existe (retorna a mensagem).</summary>
+    private static bool HorarioFormatoValidoMasInexistente(string texto, out string erro, DateTimeOffset agoraUtc, TimeZoneInfo fuso)
+    {
+        _ = TentarInterpretarHorarioLocal(texto, agoraUtc, fuso, out _, out var msg, out var formato);
+        erro = msg ?? string.Empty;
+        return formato && !string.IsNullOrEmpty(erro);
     }
 
     private static string Limitar(string texto) => texto.Length <= 24 ? texto : texto[..24];

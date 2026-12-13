@@ -87,7 +87,7 @@ public sealed class GatewayTelegram
                     }
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 EmitirLogSeguro("Falha ao ler agendamentos confirmados do repositório; usando apenas a lista em memória.");
             }
@@ -110,7 +110,8 @@ public sealed class GatewayTelegram
     {
         ArgumentNullException.ThrowIfNull(atualizacao);
 
-        var agendamentosAtuais = ObterAgendamentosConfirmados();
+        // Agendamentos só são lidos do repositório depois das checagens de chat privado e dono (passo 3).
+        IReadOnlyList<AgendamentoConfirmado> agendamentosAtuais = [];
 
         // 0. Atualizações ignoradas (ex.: edited_message, my_chat_member, channel_post) não disparam ações nem alertas.
         if (atualizacao.Tipo == TipoAtualizacaoTelegram.Ignorada)
@@ -181,6 +182,8 @@ public sealed class GatewayTelegram
                 TentativaNaoAutorizada: tentativa,
                 AgendamentosPreservados: agendamentosAtuais);
         }
+
+        agendamentosAtuais = ObterAgendamentosConfirmados();
 
         // 4. Fluxo de CallbackQuery: permite navegação em painel antigo; controles exigem confirmação de uso único (60s)
         // e proteção durável pré-efeito por (BotId, UpdateId).

@@ -64,36 +64,61 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
         }
     }
 
-    /// <summary>Agendamentos em "Disparando" nunca são reexecutados: reiniciar vira concluído; os demais, interrompidos.</summary>
+    /// <summary>
+    /// Início: migra agendamentos legados da N5 (e desliga o laço antigo), recupera agendamentos deixados em "Disparando"
+    /// (nunca reexecuta) e envia os avisos pendentes da outbox persistida.
+    /// </summary>
     public async Task ExecutarRecuperacaoInicialAsync(CancellationToken cancellationToken)
     {
+        await MigrarLegadosAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            foreach (var aviso in await _agendador.RecuperarAposInicioAsync(cancellationToken).ConfigureAwait(false))
-            {
-                await NotificarProprietarioAsync(aviso, cancellationToken).ConfigureAwait(false);
-            }
+            await _agendador.RecuperarAposInicioAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Falha ao recuperar agendamentos protegidos após o início em {InstanteUtc}.", _relogio.AgoraUtc);
         }
+
+        await DrenarAvisosAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task MigrarLegadosAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            long dono = 0;
+            try
+            {
+                var status = await _gerenciadorVinculo.ObterStatusAsync(cancellationToken).ConfigureAwait(false);
+                dono = status.PossuiProprietarioVinculado && status.ProprietarioUserId.HasValue ? status.ProprietarioUserId.Value : 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Não foi possível ler o vínculo para migrar agendamentos legados.");
+            }
+
+            _agendador.MigrarAgendamentosLegados(dono);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Falha ao migrar agendamentos legados da N5 em {InstanteUtc}.", _relogio.AgoraUtc);
+        }
     }
 
     public async Task ExecutarCicloAsync(CancellationToken cancellationToken)
     {
+        await MigrarLegadosAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var avisos = await _agendador.AvaliarCicloAsync(_relogio.AgoraUtc, cancellationToken).ConfigureAwait(false);
-            foreach (var aviso in avisos)
-            {
-                await NotificarProprietarioAsync(aviso, cancellationToken).ConfigureAwait(false);
-            }
+            await _agendador.AvaliarCicloAsync(_relogio.AgoraUtc, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Falha no ciclo do agendador protegido em {InstanteUtc}.", _relogio.AgoraUtc);
         }
+
+        await DrenarAvisosAsync(cancellationToken).ConfigureAwait(false);
 
         try
         {
@@ -109,21 +134,64 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
         }
     }
 
-    private async Task NotificarProprietarioAsync(string mensagem, CancellationToken cancellationToken)
+    /// <summary>
+    /// Outbox: cada aviso pendente é enviado no seu próprio try; só vira "enviado" (e, para pedidos de autorização,
+    /// só então começa a janela de 15 min) após o envio bem-sucedido. Falhas são reenviadas no próximo ciclo.
+    /// </summary>
+    public async Task DrenarAvisosAsync(CancellationToken cancellationToken)
+    {
+        IReadOnlyList<AvisoPendente> pendentes;
+        try
+        {
+            pendentes = _agendador.ObterAvisosPendentes();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Falha ao ler os avisos pendentes em {InstanteUtc}.", _relogio.AgoraUtc);
+            return;
+        }
+
+        foreach (var aviso in pendentes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (await NotificarProprietarioAsync(aviso.TextoPtBr, cancellationToken).ConfigureAwait(false))
+                {
+                    _agendador.MarcarAvisoEnviado(aviso.Id);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Falha ao enviar o aviso {AvisoId}; novo envio no próximo ciclo.", aviso.Id);
+            }
+        }
+    }
+
+    private async Task<bool> NotificarProprietarioAsync(string mensagem, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(mensagem))
         {
-            return;
+            return true;
         }
 
-        var token = await _cofre.ObterTokenAsync(cancellationToken).ConfigureAwait(false);
-        var status = await _gerenciadorVinculo.ObterStatusAsync(cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(token) || !status.PossuiProprietarioVinculado || !status.ProprietarioUserId.HasValue)
+        try
         {
-            return;
-        }
+            var token = await _cofre.ObterTokenAsync(cancellationToken).ConfigureAwait(false);
+            var status = await _gerenciadorVinculo.ObterStatusAsync(cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(token) || !status.PossuiProprietarioVinculado || !status.ProprietarioUserId.HasValue)
+            {
+                return false;
+            }
 
-        await _transporte.EnviarMensagemAsync(token, status.ProprietarioUserId.Value, mensagem, cancellationToken)
-            .ConfigureAwait(false);
+            await _transporte.EnviarMensagemAsync(token, status.ProprietarioUserId.Value, mensagem, cancellationToken)
+                .ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Falha ao enviar aviso ao proprietário em {InstanteUtc}.", _relogio.AgoraUtc);
+            return false;
+        }
     }
 }

@@ -59,6 +59,42 @@ public sealed class GerenciadorAplicativosEAgentes
     /// <summary>Log de aviso estruturado e sanitizado (rejeições de allowlist etc.).</summary>
     public event Action<string>? LogSeguroEmitido;
 
+    /// <summary>
+    /// Laço legado de agendamentos de aplicativos da N5. O serviço o desliga (N6): os agendamentos pendentes são
+    /// migrados para o agendador protegido. Permanece ligado por padrão apenas para a API isolada da N5.
+    /// </summary>
+    public bool AgendadorLegadoAtivo { get; set; } = true;
+
+    /// <summary>Agendamentos legados pendentes (não executados, cancelados, em disparo ou já migrados).</summary>
+    public IReadOnlyList<AgendamentoAplicativo> ListarAgendamentosLegadosPendentes()
+        => ObterEstadoAtual().Agendamentos
+            .Where(a => !a.Executado && !a.Cancelado && !a.Disparando && !a.Migrado)
+            .ToArray();
+
+    /// <summary>Marca agendamentos legados como migrados (terminais no estado antigo; nunca mais processados por ele).</summary>
+    public void MarcarAgendamentosLegadosMigrados(IEnumerable<Guid> ids)
+    {
+        var alvo = ids.ToHashSet();
+        if (alvo.Count == 0)
+        {
+            return;
+        }
+
+        lock (_trava)
+        {
+            var estado = _repositorio.CarregarOuCriarPadrao();
+            _repositorio.Salvar(estado with
+            {
+                Agendamentos = estado.Agendamentos
+                    .Select(a => alvo.Contains(a.Id)
+                        ? a with { Migrado = true, UltimoAvisoPtBr = "Migrado para o agendador protegido (N6)." }
+                        : a)
+                    .ToArray(),
+                AtualizadoEmUtc = _relogio.AgoraUtc.ToUniversalTime()
+            });
+        }
+    }
+
     public EstadoCatalogoAplicativos ObterEstadoAtual()
     {
         lock (_trava)
@@ -872,8 +908,13 @@ public sealed class GerenciadorAplicativosEAgentes
         DateTimeOffset agora,
         CancellationToken cancellationToken)
     {
+        if (!AgendadorLegadoAtivo)
+        {
+            return; // N6: o agendador protegido é o único agendador de aplicativos ativo.
+        }
+
         var agendamentosVencidos = ObterEstadoAtual().Agendamentos
-            .Where(a => !a.Executado && !a.Cancelado && !a.Disparando && a.ExecutarEmUtc <= agora)
+            .Where(a => !a.Executado && !a.Cancelado && !a.Disparando && !a.Migrado && a.ExecutarEmUtc <= agora)
             .ToArray();
 
         foreach (var agendamento in agendamentosVencidos)

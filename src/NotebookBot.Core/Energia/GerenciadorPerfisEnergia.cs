@@ -23,6 +23,7 @@ public sealed class GerenciadorPerfisEnergia
     private readonly IControleTela _controleTela;
     private readonly IControleEnergia _controleEnergia;
     private readonly object _trava = new();
+    private readonly SemaphoreSlim _aplicacao = new(1, 1);
     private readonly Dictionary<string, PerfilEnergia> _perfis = new(StringComparer.OrdinalIgnoreCase);
 
     private string _perfilAtivoId = "equilibrado";
@@ -190,10 +191,30 @@ public sealed class GerenciadorPerfisEnergia
             "Modo /inteligente reativado: automação de perfis volta a ter precedência até próxima seleção manual.");
     }
 
+    /// <summary>
+    /// Aplicações de perfil são serializadas e a precedência é conferida DENTRO da seção serializada: uma aplicação
+    /// automática nunca sobrescreve uma escolha manual feita durante ela (a manual espera e vence).
+    /// </summary>
     public async Task<ResultadoOperacaoEnergia> AplicarPerfilAsync(
         string id,
         bool origemAutomatica = false,
         CancellationToken cancellationToken = default)
+    {
+        await _aplicacao.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await AplicarPerfilSerializadoAsync(id, origemAutomatica, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _aplicacao.Release();
+        }
+    }
+
+    private async Task<ResultadoOperacaoEnergia> AplicarPerfilSerializadoAsync(
+        string id,
+        bool origemAutomatica,
+        CancellationToken cancellationToken)
     {
         var idNormalizado = NormalizarId(id);
         PerfilEnergia? perfil;

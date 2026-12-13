@@ -4,7 +4,7 @@
 
 | Etapa | Escopo | Estado | Índice |
 |---|---|---|---|
-| **Windows (N0–N9)** | Fundação `.NET 10` C#, serviço Windows + bandeja WPF, Telegram privado, sensores, energia/tampa/perfis, apps/agentes, automações, histórico SQLite/relatórios, UI completa e instalador/QA (sem WoL/`/ligar` por D17) | N0 concluída em 13/12/2026 (CP0 aprovado); N1 concluída no escopo automatizado (CP1 aceito, 45/45 TRX); N2 concluída no escopo automatizado (CP2 aceito, 67/67 TRX); N3 concluída no escopo automatizado (CP3 aceito, 89/89 TRX); N4 concluída no escopo automatizado (CP4 aprovado, 119/119 TRX, validação física pendente); N5 concluída no escopo automatizado (CP5 aprovado, 178/178 TRX em `CP5-correcoes.trx`, validação física pendente); N6–N9 não iniciadas | [WINDOWS.md](docs/roadmap/WINDOWS.md) |
+| **Windows (N0–N9)** | Fundação `.NET 10` C#, serviço Windows + bandeja WPF, Telegram privado, sensores, energia/tampa/perfis, apps/agentes, automações, histórico SQLite/relatórios, UI completa e instalador/QA (sem WoL/`/ligar` por D17) | N0 concluída em 13/12/2026 (CP0 aprovado); N1 concluída no escopo automatizado (CP1 aceito, 45/45 TRX); N2 concluída no escopo automatizado (CP2 aceito, 67/67 TRX); N3 concluída no escopo automatizado (CP3 aceito, 89/89 TRX); N4 concluída no escopo automatizado (CP4 aprovado, 119/119 TRX, validação física pendente); N5 concluída no escopo automatizado (CP5 aprovado, 178/178 TRX em `CP5-correcoes.trx`, validação física pendente); N6 concluída no escopo automatizado (CP6 aprovado, 254/254 TRX em `CP6-correcoes.trx`, validação física pendente); N7–N9 não iniciadas | [WINDOWS.md](docs/roadmap/WINDOWS.md) |
 
 ## Documentos de apoio
 

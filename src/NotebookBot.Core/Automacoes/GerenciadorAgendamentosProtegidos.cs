@@ -10,12 +10,14 @@ namespace NotebookBot.Core.Automacoes;
 /// intervenção quando o detector de atividade confirma ausência de trabalho; trabalho ativo ou desconhecido segue a
 /// política escolhida (padrão: pedir autorização, com cancelamento automático em 15 min). Nunca substitui hibernação
 /// indisponível por desligamento e nunca reexecuta uma ação que ficou em "Disparando" após reinício do serviço.
+/// Toda transição de estado é condicional (compare-and-set sob a trava do repositório): se o estado mudou no meio
+/// (ex.: cancelamento durante a espera do detector), a transição não ocorre e nada é executado.
 /// </summary>
 public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfirmados
 {
     /// <summary>Atraso máximo (serviço parado/notebook suspenso) para ainda executar sem perguntar (item 8).</summary>
     public static readonly TimeSpan ToleranciaAtraso = TimeSpan.FromMinutes(5);
-    /// <summary>Prazo para o dono autorizar antes do cancelamento automático (item 1).</summary>
+    /// <summary>Prazo para o dono autorizar antes do cancelamento automático (item 1); conta a partir do envio do pedido.</summary>
     public static readonly TimeSpan PrazoAutorizacao = TimeSpan.FromMinutes(15);
     /// <summary>Limite de espera da política AguardarConclusao e do gatilho "quando agentes terminarem" (item 3).</summary>
     public static readonly TimeSpan LimiteEspera = TimeSpan.FromHours(24);
@@ -27,7 +29,18 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
     /// <summary>Ciclos consecutivos de ausência de trabalho exigidos antes de executar (itens 3 e 7).</summary>
     public const int CiclosEstabilidade = 2;
     public const int MaximoAgendamentosAtivos = 20;
+    public const int MaximoAvisosEnviadosRetidos = 20;
     public const string AvisoRetornoReinicio = "Windows voltou após reinício agendado";
+    public const string AvisoRetornoDesligamento = "desligamento agendado executado; notebook ligado novamente";
+
+    private static readonly EstadoAgendamentoProtegido[] EstadosDeEspera =
+    [
+        EstadoAgendamentoProtegido.Pendente,
+        EstadoAgendamentoProtegido.AguardandoConclusao,
+        EstadoAgendamentoProtegido.AguardandoPrazo,
+        EstadoAgendamentoProtegido.AguardandoAutorizacao,
+        EstadoAgendamentoProtegido.AtrasadoAguardandoDecisao
+    ];
 
     private readonly IRepositorioAgendamentosProtegidos _repositorio;
     private readonly IRelogio _relogio;
@@ -35,11 +48,14 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
     private readonly GerenciadorAcoesEnergia _acoesEnergia;
     private readonly IControleEnergia _controleEnergia;
     private readonly GerenciadorAplicativosEAgentes _aplicativos;
+    private readonly IProvedorInicioSistema? _provedorBoot;
     private readonly Func<string> _obterPerfilAtivo;
     private readonly Func<bool> _obterModoAutonomoAtivo;
+    private readonly Func<TimeZoneInfo> _obterFuso;
     private readonly object _trava = new();
     private readonly SemaphoreSlim _ciclo = new(1, 1);
     private readonly Dictionary<string, PropostaAgendamento> _propostas = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Guid, ResultadoOperacaoEnergia> _resultadosContagem = [];
 
     public GerenciadorAgendamentosProtegidos(
         IRepositorioAgendamentosProtegidos repositorio,
@@ -50,7 +66,9 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         GerenciadorAplicativosEAgentes aplicativos,
         Func<string>? obterPerfilAtivo = null,
         Func<bool>? obterModoAutonomoAtivo = null,
-        TimeZoneInfo? fusoLocal = null)
+        TimeZoneInfo? fusoLocal = null,
+        IProvedorInicioSistema? provedorBoot = null,
+        Func<TimeZoneInfo>? obterFuso = null)
     {
         _repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
@@ -58,12 +76,15 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         _acoesEnergia = acoesEnergia ?? throw new ArgumentNullException(nameof(acoesEnergia));
         _controleEnergia = controleEnergia ?? throw new ArgumentNullException(nameof(controleEnergia));
         _aplicativos = aplicativos ?? throw new ArgumentNullException(nameof(aplicativos));
+        _provedorBoot = provedorBoot;
         _obterPerfilAtivo = obterPerfilAtivo ?? (() => "equilibrado");
         _obterModoAutonomoAtivo = obterModoAutonomoAtivo ?? (() => false);
-        FusoLocal = fusoLocal ?? TimeZoneInfo.Local;
+        _obterFuso = obterFuso ?? (fusoLocal is null ? FusoLocalAtual.Obter : () => fusoLocal);
+        _acoesEnergia.ContagemConcluida += AoContagemConcluida;
     }
 
-    public TimeZoneInfo FusoLocal { get; }
+    /// <summary>Fuso local lido a cada uso (nunca fixado na construção).</summary>
+    public TimeZoneInfo FusoLocal => _obterFuso();
 
     public DateTimeOffset AgoraUtc => _relogio.AgoraUtc.ToUniversalTime();
 
@@ -126,6 +147,79 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         }
 
         return lista;
+    }
+
+    // ------------------------------------------------------------------ outbox de avisos
+
+    /// <summary>Avisos ainda não enviados ao dono (persistidos). Pedidos de autorização obsoletos são descartados.</summary>
+    public IReadOnlyList<AvisoPendente> ObterAvisosPendentes()
+    {
+        lock (_trava)
+        {
+            var estado = _repositorio.CarregarOuCriarPadrao();
+            var avisos = estado.Avisos ?? [];
+            var obsoletos = avisos
+                .Where(a => !a.Enviado && a.Tipo == TipoAvisoAgendamento.PedidoAutorizacao && !PedidoAindaValido(estado, a))
+                .Select(a => a.Id)
+                .ToHashSet();
+            if (obsoletos.Count > 0)
+            {
+                var agora = AgoraUtc;
+                avisos = avisos.Select(a => obsoletos.Contains(a.Id) ? a with { Enviado = true, EnviadoEmUtc = agora } : a).ToArray();
+                _repositorio.Salvar(estado with { Avisos = avisos });
+            }
+
+            return avisos.Where(a => !a.Enviado).OrderBy(a => a.CriadoEmUtc).ToArray();
+        }
+    }
+
+    private static bool PedidoAindaValido(EstadoAgendamentosProtegidos estado, AvisoPendente aviso)
+        => aviso.AgendamentoId is { } id
+           && estado.Agendamentos.Any(a => a.Id == id
+               && (a.Estado is EstadoAgendamentoProtegido.AguardandoAutorizacao or EstadoAgendamentoProtegido.AtrasadoAguardandoDecisao));
+
+    /// <summary>Marca o aviso como enviado. Para pedidos de autorização, o prazo de 15 min começa agora.</summary>
+    public void MarcarAvisoEnviado(Guid avisoId)
+    {
+        var agora = AgoraUtc;
+        lock (_trava)
+        {
+            var estado = _repositorio.CarregarOuCriarPadrao();
+            var avisos = estado.Avisos ?? [];
+            var alvo = avisos.FirstOrDefault(a => a.Id == avisoId);
+            if (alvo is null || alvo.Enviado)
+            {
+                return;
+            }
+
+            var atualizados = avisos.Select(a => a.Id == avisoId ? a with { Enviado = true, EnviadoEmUtc = agora } : a).ToList();
+            var antigos = atualizados.Where(a => a.Enviado).OrderByDescending(a => a.EnviadoEmUtc).Skip(MaximoAvisosEnviadosRetidos)
+                .Select(a => a.Id).ToHashSet();
+            atualizados.RemoveAll(a => antigos.Contains(a.Id));
+
+            var agendamentos = estado.Agendamentos;
+            if (alvo.Tipo == TipoAvisoAgendamento.PedidoAutorizacao && alvo.AgendamentoId is { } agId)
+            {
+                agendamentos = agendamentos.Select(a =>
+                    a.Id == agId
+                    && (a.Estado is EstadoAgendamentoProtegido.AguardandoAutorizacao or EstadoAgendamentoProtegido.AtrasadoAguardandoDecisao)
+                    && a.AutorizacaoSolicitadaEmUtc is null
+                        ? a with { AutorizacaoSolicitadaEmUtc = agora }
+                        : a).ToArray();
+            }
+
+            _repositorio.Salvar(estado with { Agendamentos = agendamentos, Avisos = atualizados, AtualizadoEmUtc = agora });
+        }
+    }
+
+    private void Enfileirar(string texto, Guid? agendamentoId = null, TipoAvisoAgendamento tipo = TipoAvisoAgendamento.Geral)
+    {
+        lock (_trava)
+        {
+            var estado = _repositorio.CarregarOuCriarPadrao();
+            var aviso = new AvisoPendente(Guid.NewGuid(), texto, AgoraUtc, false, null, agendamentoId, tipo);
+            _repositorio.Salvar(estado with { Avisos = [.. estado.Avisos ?? [], aviso] });
+        }
     }
 
     // ------------------------------------------------------------------ criação (proposta + confirmação crítica)
@@ -293,28 +387,7 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         lock (_trava)
         {
             var estado = _repositorio.CarregarOuCriarPadrao();
-            string idCurto;
-            do
-            {
-                idCurto = Guid.NewGuid().ToString("N")[..6];
-            }
-            while (estado.Agendamentos.Any(a => string.Equals(a.IdCurto, idCurto, StringComparison.OrdinalIgnoreCase)));
-
-            criado = new AgendamentoProtegido(
-                Id: Guid.NewGuid(),
-                IdCurto: idCurto,
-                Acao: s.Acao,
-                Aplicativo: s.Aplicativo,
-                Gatilho: s.Gatilho,
-                ExecutarEmUtc: s.ExecutarEmUtc?.ToUniversalTime(),
-                Politica: s.Politica,
-                PrazoHibernacao: s.PrazoHibernacao,
-                Estado: EstadoAgendamentoProtegido.Pendente,
-                CriadoEmUtc: agora,
-                ConfirmadoEmUtc: agora,
-                UsuarioId: usuarioId,
-                Historico: [new TransicaoAgendamento(agora, EstadoAgendamentoProtegido.Pendente, "Criado e confirmado pelo dono (confirmação crítica).")]);
-
+            criado = NovoAgendamento(estado, s, usuarioId, agora, agora, "Criado e confirmado pelo dono (confirmação crítica).");
             _repositorio.Salvar(estado with
             {
                 Agendamentos = [.. estado.Agendamentos, criado],
@@ -327,9 +400,105 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             criado);
     }
 
+    private static AgendamentoProtegido NovoAgendamento(
+        EstadoAgendamentosProtegidos estado,
+        SolicitacaoAgendamento s,
+        long usuarioId,
+        DateTimeOffset criadoEm,
+        DateTimeOffset confirmadoEm,
+        string motivo)
+    {
+        string idCurto;
+        do
+        {
+            idCurto = Guid.NewGuid().ToString("N")[..6];
+        }
+        while (estado.Agendamentos.Any(a => string.Equals(a.IdCurto, idCurto, StringComparison.OrdinalIgnoreCase)));
+
+        return new AgendamentoProtegido(
+            Id: Guid.NewGuid(),
+            IdCurto: idCurto,
+            Acao: s.Acao,
+            Aplicativo: s.Aplicativo,
+            Gatilho: s.Gatilho,
+            ExecutarEmUtc: s.ExecutarEmUtc?.ToUniversalTime(),
+            Politica: s.Politica,
+            PrazoHibernacao: s.PrazoHibernacao,
+            Estado: EstadoAgendamentoProtegido.Pendente,
+            CriadoEmUtc: criadoEm,
+            ConfirmadoEmUtc: confirmadoEm,
+            UsuarioId: usuarioId,
+            Historico: [new TransicaoAgendamento(criadoEm, EstadoAgendamentoProtegido.Pendente, motivo)]);
+    }
+
+    // ------------------------------------------------------------------ migração do agendador legado da N5
+
+    /// <summary>
+    /// Migra os agendamentos de aplicativos pendentes do agendador legado da N5 para este agendador (abrir → AbrirAplicativo;
+    /// fechar → FecharAplicativo, que sempre pede autorização), preservando horário e tolerância, e os marca como migrados
+    /// no estado antigo. Idempotente. Retorna quantos foram migrados.
+    /// </summary>
+    public int MigrarAgendamentosLegados(long usuarioId)
+    {
+        _aplicativos.AgendadorLegadoAtivo = false; // N6: este agendador passa a ser o único em funcionamento
+        if (usuarioId <= 0)
+        {
+            return 0;
+        }
+
+        var legados = _aplicativos.ListarAgendamentosLegadosPendentes();
+        if (legados.Count == 0)
+        {
+            return 0;
+        }
+
+        var agora = AgoraUtc;
+        var migrados = new List<Guid>();
+        var criados = new List<string>();
+        lock (_trava)
+        {
+            var estado = _repositorio.CarregarOuCriarPadrao();
+            var lista = estado.Agendamentos.ToList();
+            foreach (var legado in legados)
+            {
+                var marca = $"Migrado do agendador legado da N5 (id {legado.Id.ToString("N")[..8]}).";
+                migrados.Add(legado.Id);
+                if (lista.Any(a => a.Historico.Any(h => h.MotivoPtBr == marca)))
+                {
+                    continue; // já migrado (queda entre gravar o novo e marcar o antigo)
+                }
+
+                var acao = legado.TipoAcao == TipoAcaoAgendamentoAplicativo.Abrir
+                    ? AcaoAgendamento.AbrirAplicativo
+                    : AcaoAgendamento.FecharAplicativo;
+                var solicitacao = new SolicitacaoAgendamento(
+                    acao, legado.Aplicativo, GatilhoAgendamento.HorarioFixo, legado.ExecutarEmUtc,
+                    PoliticaAgendamento.SolicitarAutorizacao, null);
+                var novo = NovoAgendamento(
+                    new EstadoAgendamentosProtegidos(1, lista, agora), solicitacao, usuarioId, agora, legado.ConfirmadoEmUtc ?? agora, marca);
+                lista.Add(novo);
+                criados.Add($"{novo.IdCurto}: {DescreverAcao(novo)}");
+            }
+
+            _repositorio.Salvar(estado with { Agendamentos = lista, AtualizadoEmUtc = agora });
+        }
+
+        _aplicativos.MarcarAgendamentosLegadosMigrados(migrados);
+        if (criados.Count > 0)
+        {
+            Enfileirar($"Agendamentos de aplicativos do agendador antigo migrados para o agendador protegido: {string.Join("; ", criados)}. Fechamentos sempre pedem autorização no horário.");
+        }
+
+        return migrados.Count;
+    }
+
     // ------------------------------------------------------------------ cancelamento e autorização
 
-    /// <summary>Cancela um agendamento ativo. Não exige confirmação crítica (ação conservadora; segue sujeita ao D20 de 60 s).</summary>
+    /// <summary>
+    /// Cancela um agendamento ativo. Não exige confirmação crítica (ação conservadora; segue sujeita ao D20 de 60 s).
+    /// A transição é condicional e atômica: se o worker já disparou ou finalizou, o estado não é alterado.
+    /// Não espera o ciclo (que pode estar aguardando o detector): a transição condicional impede a execução.
+    /// </summary>
     public ResultadoAgendamentoProtegido Cancelar(string? id)
     {
         var alvo = ObterPorId(id);
@@ -338,23 +507,37 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             return ResultadoAgendamentoProtegido.Falha("Agendamento ativo não encontrado.");
         }
 
+        var agora = AgoraUtc;
+        AgendamentoProtegido? atualizado;
         if (alvo.Estado == EstadoAgendamentoProtegido.Disparando)
         {
             var pendente = _acoesEnergia.ObterContagemPendente();
             if (alvo.ContagemEnergiaId is { } contagemId
                 && pendente is { Cancelado: false, Executado: false }
-                && pendente.Id == contagemId)
+                && pendente.Id == contagemId
+                && _acoesEnergia.CancelarContagem(contagemId).Sucesso)
             {
-                _acoesEnergia.CancelarContagem(contagemId);
+                atualizado = AtualizarSe(
+                    alvo.Id,
+                    a => a.Estado == EstadoAgendamentoProtegido.Disparando,
+                    a => ComTransicao(a, EstadoAgendamentoProtegido.Cancelado, "Cancelado pelo dono durante a contagem de 30 s.", agora));
             }
             else
             {
                 return ResultadoAgendamentoProtegido.Falha("O agendamento já está em execução e não pode mais ser cancelado.");
             }
         }
+        else
+        {
+            atualizado = AtualizarSe(
+                alvo.Id,
+                a => a.Estado != EstadoAgendamentoProtegido.Disparando,
+                a => ComTransicao(a, EstadoAgendamentoProtegido.Cancelado, "Cancelado pelo dono.", agora));
+        }
 
-        var atualizado = Atualizar(alvo.Id, a => ComTransicao(a, EstadoAgendamentoProtegido.Cancelado, "Cancelado pelo dono.", AgoraUtc));
-        return ResultadoAgendamentoProtegido.Ok($"Agendamento {alvo.IdCurto} cancelado.", atualizado);
+        return atualizado is null
+            ? ResultadoAgendamentoProtegido.Falha("O agendamento já está em execução ou foi finalizado; nada foi alterado.")
+            : ResultadoAgendamentoProtegido.Ok($"Agendamento {alvo.IdCurto} cancelado.", atualizado);
     }
 
     /// <summary>Verifica se o agendamento aguarda decisão do dono (usado para validar /autorizar antes da confirmação crítica).</summary>
@@ -401,12 +584,12 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             if (string.IsNullOrEmpty(aviso))
             {
                 return ResultadoAgendamentoProtegido.Falha(
-                    "Já existe outra ação de energia em andamento. Aguarde terminar ou cancele-a e autorize novamente.");
+                    "O agendamento mudou de estado ou já existe outra ação de energia em andamento; nada foi executado.");
             }
 
             var atual = ObterPorId(alvo.IdCurto);
             var sucesso = atual is not null
-                && atual.Estado is EstadoAgendamentoProtegido.Concluido or EstadoAgendamentoProtegido.Disparando;
+                && (atual.Estado is EstadoAgendamentoProtegido.Concluido or EstadoAgendamentoProtegido.Disparando);
             return sucesso
                 ? ResultadoAgendamentoProtegido.Ok(aviso, atual)
                 : ResultadoAgendamentoProtegido.Falha(aviso);
@@ -420,8 +603,10 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
     // ------------------------------------------------------------------ recuperação após reinício do serviço
 
     /// <summary>
-    /// Item 9: agendamento em "Disparando" nunca é reexecutado. Reiniciar vira Concluido com aviso de retorno;
-    /// as demais ações viram Interrompido com aviso.
+    /// Item 9: agendamento em "Disparando" nunca é reexecutado. O instante em que "Disparando" foi gravado é comparado com o
+    /// início do boot atual do Windows: com boot posterior, reiniciar e desligar viram Concluido (o notebook voltou);
+    /// sem boot novo (só o serviço reiniciou) ou nas demais ações vira Interrompido com mensagem de incerteza.
+    /// Zera os contadores de estabilidade (a evidência anterior não vale após a parada).
     /// </summary>
     public async Task<IReadOnlyList<string>> RecuperarAposInicioAsync(CancellationToken cancellationToken = default)
     {
@@ -430,22 +615,55 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         {
             var avisos = new List<string>();
             var agora = AgoraUtc;
-            foreach (var ag in ListarAtivos().Where(a => a.Estado == EstadoAgendamentoProtegido.Disparando))
+            DateTimeOffset? inicioBoot = null;
+            try
             {
-                if (ag.Acao == AcaoAgendamento.Reiniciar)
+                inicioBoot = _provedorBoot?.ObterInicioSistemaUtc();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                inicioBoot = null;
+            }
+
+            foreach (var ag in ListarAtivos())
+            {
+                if (ag.Estado != EstadoAgendamentoProtegido.Disparando)
                 {
-                    Atualizar(ag.Id, a => ComTransicao(
-                        a with { UltimoAvisoPtBr = AvisoRetornoReinicio },
-                        EstadoAgendamentoProtegido.Concluido,
-                        AvisoRetornoReinicio,
-                        agora));
-                    avisos.Add($"{AvisoRetornoReinicio} (agendamento {ag.IdCurto}). Nada será reexecutado.");
+                    if (ag.CiclosOciososConsecutivos != 0)
+                    {
+                        var estadoAtual = ag.Estado;
+                        AtualizarSe(ag.Id, a => a.Estado == estadoAtual, a => a with { CiclosOciososConsecutivos = 0 });
+                    }
+
+                    continue;
+                }
+
+                var disparadoEm = ag.DisparadoEmUtc
+                    ?? ag.Historico.LastOrDefault(h => h.Estado == EstadoAgendamentoProtegido.Disparando)?.EmUtc
+                    ?? ag.ConfirmadoEmUtc;
+                var bootNovo = inicioBoot is { } boot && boot > disparadoEm;
+
+                if (bootNovo && ag.Acao == AcaoAgendamento.Reiniciar)
+                {
+                    Concluir(ag, agora, AvisoRetornoReinicio, avisos, $"{AvisoRetornoReinicio} (agendamento {ag.IdCurto}). Nada será reexecutado.");
+                }
+                else if (bootNovo && ag.Acao == AcaoAgendamento.Desligar)
+                {
+                    Concluir(ag, agora, AvisoRetornoDesligamento, avisos, $"Agendamento {ag.IdCurto}: {AvisoRetornoDesligamento}. Nada será reexecutado.");
                 }
                 else
                 {
-                    const string motivo = "O serviço reiniciou durante a execução; o resultado é incerto e a ação NÃO será reexecutada.";
-                    Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = motivo }, EstadoAgendamentoProtegido.Interrompido, motivo, agora));
-                    avisos.Add($"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) INTERROMPIDO: {motivo} Verifique o estado do notebook.");
+                    var motivo = bootNovo
+                        ? "O Windows foi religado/reiniciado depois do disparo, mas esta ação não deixa evidência de conclusão; o resultado é incerto e a ação NÃO será reexecutada."
+                        : "Somente o serviço reiniciou durante a execução (o Windows não reiniciou desde o disparo); o resultado é incerto e a ação NÃO será reexecutada.";
+                    var atualizado = AtualizarSe(
+                        ag.Id,
+                        a => a.Estado == EstadoAgendamentoProtegido.Disparando,
+                        a => ComTransicao(a with { UltimoAvisoPtBr = motivo }, EstadoAgendamentoProtegido.Interrompido, motivo, agora));
+                    if (atualizado is not null)
+                    {
+                        Avisar(avisos, $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) INTERROMPIDO: {motivo} Verifique o estado do notebook.");
+                    }
                 }
             }
 
@@ -455,6 +673,24 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         {
             _ciclo.Release();
         }
+    }
+
+    private void Concluir(AgendamentoProtegido ag, DateTimeOffset agora, string motivo, List<string> avisos, string aviso)
+    {
+        var atualizado = AtualizarSe(
+            ag.Id,
+            a => a.Estado == EstadoAgendamentoProtegido.Disparando,
+            a => ComTransicao(a with { UltimoAvisoPtBr = motivo }, EstadoAgendamentoProtegido.Concluido, motivo, agora));
+        if (atualizado is not null)
+        {
+            Avisar(avisos, aviso);
+        }
+    }
+
+    private void Avisar(List<string> avisos, string texto, Guid? agendamentoId = null, TipoAvisoAgendamento tipo = TipoAvisoAgendamento.Geral)
+    {
+        avisos.Add(texto);
+        Enfileirar(texto, agendamentoId, tipo);
     }
 
     // ------------------------------------------------------------------ ciclo
@@ -502,8 +738,14 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     var motivo = $"Falha inesperada ao avaliar o agendamento ({ex.GetType().Name}). Nada foi executado.";
-                    Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = motivo }, EstadoAgendamentoProtegido.Falhou, motivo, agora));
-                    avisos.Add($"Agendamento {ag.IdCurto} FALHOU: {motivo}");
+                    var falhou = AtualizarSe(
+                        ag.Id,
+                        a => EstadosDeEspera.Contains(a.Estado),
+                        a => ComTransicao(a with { UltimoAvisoPtBr = motivo }, EstadoAgendamentoProtegido.Falhou, motivo, agora));
+                    if (falhou is not null)
+                    {
+                        Avisar(avisos, $"Agendamento {ag.IdCurto} FALHOU: {motivo}");
+                    }
                 }
             }
 
@@ -525,8 +767,11 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             if (agora - ag.ConfirmadoEmUtc >= LimiteEspera)
             {
                 var m = $"Limite de espera de {LimiteEspera.TotalHours:0} h atingido sem confirmar o término dos agentes; cancelado e nada foi executado.";
-                Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Cancelado, m, agora));
-                avisos.Add($"Agendamento {ag.IdCurto} cancelado: {m}");
+                if (Transicionar(ag, EstadoAgendamentoProtegido.Cancelado, m, agora) is not null)
+                {
+                    Avisar(avisos, $"Agendamento {ag.IdCurto} cancelado: {m}");
+                }
+
                 return;
             }
 
@@ -534,29 +779,35 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             if (relatorio.AgentesConfirmadamenteEncerrados == true)
             {
                 var ciclos = ag.CiclosOciososConsecutivos + 1;
-                ag = Atualizar(ag.Id, a => a with { CiclosOciososConsecutivos = ciclos });
-                if (ciclos < CiclosEstabilidade)
+                var atualizado = AtualizarSe(ag.Id, a => a.Estado == EstadoAgendamentoProtegido.Pendente,
+                    a => a with { CiclosOciososConsecutivos = ciclos >= CiclosEstabilidade ? 0 : ciclos });
+                if (atualizado is null || ciclos < CiclosEstabilidade)
                 {
                     return;
                 }
 
-                ag = Atualizar(ag.Id, a => a with { CiclosOciososConsecutivos = 0 });
+                ag = atualizado;
             }
             else
             {
                 var avisarDesconhecido = relatorio.AgentesConfirmadamenteEncerrados is null && !ag.AvisoDesconhecidoEnviado;
                 if (ag.CiclosOciososConsecutivos != 0 || avisarDesconhecido)
                 {
-                    Atualizar(ag.Id, a => a with
+                    var atualizado = AtualizarSe(ag.Id, a => a.Estado == EstadoAgendamentoProtegido.Pendente, a => a with
                     {
                         CiclosOciososConsecutivos = 0,
                         AvisoDesconhecidoEnviado = a.AvisoDesconhecidoEnviado || avisarDesconhecido
                     });
+                    if (atualizado is null)
+                    {
+                        return;
+                    }
                 }
 
                 if (avisarDesconhecido)
                 {
-                    avisos.Add(
+                    Avisar(
+                        avisos,
                         $"Agendamento {ag.IdCurto}: não foi possível confirmar o término dos agentes ({JuntarFontes(relatorio)}). " +
                         $"O estado desconhecido NÃO conta como concluído: nada será executado até haver confirmação. Cancele com /cancelaragendamento {ag.IdCurto}.");
                 }
@@ -575,20 +826,36 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             if (atraso > ToleranciaAtraso)
             {
                 var m = $"O horário passou há {Math.Floor(atraso.TotalMinutes):0} min (tolerância de {ToleranciaAtraso.TotalMinutes:0} min). Nada foi executado.";
-                Atualizar(ag.Id, a => ComTransicao(
-                    a with { AutorizacaoSolicitadaEmUtc = agora, UltimoAvisoPtBr = m },
-                    EstadoAgendamentoProtegido.AtrasadoAguardandoDecisao,
-                    m,
-                    agora));
-                avisos.Add(
-                    $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) ATRASADO: {m} " +
-                    $"Para executar agora envie /autorizar {ag.IdCurto} (exige confirmação de {AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao.TotalSeconds:0} s); " +
-                    $"para descartar envie /cancelaragendamento {ag.IdCurto}. Sem resposta em {PrazoAutorizacao.TotalMinutes:0} min será cancelado.");
+                ColocarEmAtraso(ag, agora, m, avisos);
                 return;
             }
         }
 
         await AoDisparoAsync(ag, ctx, relatorio, avisos, ct).ConfigureAwait(false);
+    }
+
+    private void ColocarEmAtraso(AgendamentoProtegido ag, DateTimeOffset agora, string motivo, List<string> avisos)
+    {
+        var atualizado = AtualizarSe(
+            ag.Id,
+            a => EstadosDeEspera.Contains(a.Estado) && a.Estado != EstadoAgendamentoProtegido.AtrasadoAguardandoDecisao,
+            a => ComTransicao(
+                a with { AutorizacaoSolicitadaEmUtc = null, UltimoAvisoPtBr = motivo },
+                EstadoAgendamentoProtegido.AtrasadoAguardandoDecisao,
+                motivo,
+                agora));
+        if (atualizado is null)
+        {
+            return;
+        }
+
+        Avisar(
+            avisos,
+            $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) ATRASADO: {motivo} " +
+            $"Para executar agora envie /autorizar {ag.IdCurto} (exige confirmação de {AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao.TotalSeconds:0} s); " +
+            $"para descartar envie /cancelaragendamento {ag.IdCurto}. Sem resposta em {PrazoAutorizacao.TotalMinutes:0} min após este aviso será cancelado.",
+            ag.Id,
+            TipoAvisoAgendamento.PedidoAutorizacao);
     }
 
     private async Task AoDisparoAsync(
@@ -626,20 +893,31 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             case PoliticaAgendamento.Cancelar:
             {
                 var m = $"{descricao} Política 'cancelar': a ação foi cancelada e nada foi executado.";
-                Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Cancelado, m, agora));
-                avisos.Add($"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) cancelado. {m}");
+                if (Transicionar(ag, EstadoAgendamentoProtegido.Cancelado, m, agora) is not null)
+                {
+                    Avisar(avisos, $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) cancelado. {m}");
+                }
+
                 break;
             }
 
             case PoliticaAgendamento.AguardarConclusao:
             {
                 var m = $"{descricao} Aguardando a conclusão (executa após {CiclosEstabilidade} ciclos sem trabalho; limite de {LimiteEspera.TotalHours:0} h).";
-                Atualizar(ag.Id, a => ComTransicao(
-                    a with { InicioEsperaUtc = agora, CiclosOciososConsecutivos = 0, UltimoAvisoPtBr = m },
-                    EstadoAgendamentoProtegido.AguardandoConclusao,
-                    m,
-                    agora));
-                avisos.Add($"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}): {m} Cancele com /cancelaragendamento {ag.IdCurto}.");
+                var estadoAntes = ag.Estado;
+                var atualizado = AtualizarSe(
+                    ag.Id,
+                    a => a.Estado == estadoAntes,
+                    a => ComTransicao(
+                        a with { InicioEsperaUtc = agora, CiclosOciososConsecutivos = 0, UltimoAvisoPtBr = m },
+                        EstadoAgendamentoProtegido.AguardandoConclusao,
+                        m,
+                        agora));
+                if (atualizado is not null)
+                {
+                    Avisar(avisos, $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}): {m} Cancele com /cancelaragendamento {ag.IdCurto}.");
+                }
+
                 break;
             }
 
@@ -647,12 +925,20 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             {
                 var prazo = ag.PrazoHibernacao ?? PrazoHibernacaoPadrao;
                 var m = $"{descricao} Aguardando até {prazo.TotalMinutes:0} min; se o trabalho não terminar, o notebook será HIBERNADO (nunca desligado).";
-                Atualizar(ag.Id, a => ComTransicao(
-                    a with { InicioEsperaUtc = agora, PrazoExpiraEmUtc = agora.Add(prazo), CiclosOciososConsecutivos = 0, UltimoAvisoPtBr = m },
-                    EstadoAgendamentoProtegido.AguardandoPrazo,
-                    m,
-                    agora));
-                avisos.Add($"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}): {m} Cancele com /cancelaragendamento {ag.IdCurto}.");
+                var estadoAntes = ag.Estado;
+                var atualizado = AtualizarSe(
+                    ag.Id,
+                    a => a.Estado == estadoAntes,
+                    a => ComTransicao(
+                        a with { InicioEsperaUtc = agora, PrazoExpiraEmUtc = agora.Add(prazo), CiclosOciososConsecutivos = 0, UltimoAvisoPtBr = m },
+                        EstadoAgendamentoProtegido.AguardandoPrazo,
+                        m,
+                        agora));
+                if (atualizado is not null)
+                {
+                    Avisar(avisos, $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}): {m} Cancele com /cancelaragendamento {ag.IdCurto}.");
+                }
+
                 break;
             }
 
@@ -664,17 +950,29 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
 
     private void SolicitarAutorizacao(AgendamentoProtegido ag, DateTimeOffset agora, string motivo, List<string> avisos)
     {
-        Atualizar(ag.Id, a => ComTransicao(
-            a with { AutorizacaoSolicitadaEmUtc = agora, UltimoAvisoPtBr = motivo },
-            EstadoAgendamentoProtegido.AguardandoAutorizacao,
-            motivo,
-            agora));
+        // O prazo de 15 min só começa a contar quando o pedido for enviado com sucesso (MarcarAvisoEnviado).
+        var atualizado = AtualizarSe(
+            ag.Id,
+            a => EstadosDeEspera.Contains(a.Estado)
+                && a.Estado is not (EstadoAgendamentoProtegido.AguardandoAutorizacao or EstadoAgendamentoProtegido.AtrasadoAguardandoDecisao),
+            a => ComTransicao(
+                a with { AutorizacaoSolicitadaEmUtc = null, UltimoAvisoPtBr = motivo },
+                EstadoAgendamentoProtegido.AguardandoAutorizacao,
+                motivo,
+                agora));
+        if (atualizado is null)
+        {
+            return;
+        }
 
         // D20: sem botão de execução de longa validade. Só orienta comandos; /autorizar passa pela confirmação crítica de 60 s.
-        avisos.Add(
+        Avisar(
+            avisos,
             $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) aguarda sua autorização: {motivo} " +
             $"Para executar agora envie /autorizar {ag.IdCurto} (exige confirmação de {AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao.TotalSeconds:0} s); " +
-            $"para cancelar envie /cancelaragendamento {ag.IdCurto}. Sem resposta em {PrazoAutorizacao.TotalMinutes:0} min será cancelado e nada será executado.");
+            $"para cancelar envie /cancelaragendamento {ag.IdCurto}. Sem resposta em {PrazoAutorizacao.TotalMinutes:0} min após este aviso será cancelado e nada será executado.",
+            ag.Id,
+            TipoAvisoAgendamento.PedidoAutorizacao);
     }
 
     private async Task TratarAguardandoConclusaoAsync(AgendamentoProtegido ag, ContextoCiclo ctx, List<string> avisos, CancellationToken ct)
@@ -683,29 +981,46 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         if (agora - (ag.InicioEsperaUtc ?? ag.ConfirmadoEmUtc) >= LimiteEspera)
         {
             var m = $"Limite de espera de {LimiteEspera.TotalHours:0} h atingido com trabalho ativo ou desconhecido; cancelado e nada foi executado.";
-            Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Cancelado, m, agora));
-            avisos.Add($"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) cancelado: {m}");
+            if (Transicionar(ag, EstadoAgendamentoProtegido.Cancelado, m, agora) is not null)
+            {
+                Avisar(avisos, $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) cancelado: {m}");
+            }
+
             return;
         }
 
         var relatorio = await ctx.ObterRelatorioAsync(_detector, ct).ConfigureAwait(false);
         var ciclos = relatorio.Estado == EstadoAtividade.Ociosa ? ag.CiclosOciososConsecutivos + 1 : 0; // desconhecido não conta
-        ag = Atualizar(ag.Id, a => a with { CiclosOciososConsecutivos = ciclos });
-        if (ciclos >= CiclosEstabilidade)
+        var atualizado = AtualizarSe(ag.Id, a => a.Estado == EstadoAgendamentoProtegido.AguardandoConclusao, a => a with { CiclosOciososConsecutivos = ciclos });
+        if (atualizado is not null && ciclos >= CiclosEstabilidade)
         {
             AdicionarSePreenchido(
                 avisos,
-                await ExecutarAsync(ag, agora, $"Trabalho concluído ({ciclos} ciclos consecutivos sem atividade).", ctx, ct).ConfigureAwait(false));
+                await ExecutarAsync(atualizado, agora, $"Trabalho concluído ({ciclos} ciclos consecutivos sem atividade).", ctx, ct).ConfigureAwait(false));
         }
     }
 
     private async Task TratarAguardandoPrazoAsync(AgendamentoProtegido ag, ContextoCiclo ctx, List<string> avisos, CancellationToken ct)
     {
         var agora = ctx.Agora;
+
+        // A7: prazo vencido durante parada/suspensão segue a mesma tolerância de 5 min; acima disso pede decisão.
+        if (ag.PrazoExpiraEmUtc is { } expira && agora - expira > ToleranciaAtraso)
+        {
+            var m = $"O prazo de espera venceu há {Math.Floor((agora - expira).TotalMinutes):0} min (tolerância de {ToleranciaAtraso.TotalMinutes:0} min) enquanto o serviço estava parado ou o notebook suspenso. Nada foi executado.";
+            ColocarEmAtraso(ag, agora, m, avisos);
+            return;
+        }
+
         var relatorio = await ctx.ObterRelatorioAsync(_detector, ct).ConfigureAwait(false);
         var ciclos = relatorio.Estado == EstadoAtividade.Ociosa ? ag.CiclosOciososConsecutivos + 1 : 0;
-        ag = Atualizar(ag.Id, a => a with { CiclosOciososConsecutivos = ciclos });
+        var atualizado = AtualizarSe(ag.Id, a => a.Estado == EstadoAgendamentoProtegido.AguardandoPrazo, a => a with { CiclosOciososConsecutivos = ciclos });
+        if (atualizado is null)
+        {
+            return;
+        }
 
+        ag = atualizado;
         if (ciclos >= CiclosEstabilidade)
         {
             AdicionarSePreenchido(
@@ -722,8 +1037,11 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         if (!await HibernacaoDisponivelAsync(ct).ConfigureAwait(false))
         {
             const string m = "Prazo esgotado, mas a hibernação está indisponível no Windows: ação cancelada. O notebook NÃO foi desligado (hibernação nunca vira desligamento).";
-            Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Cancelado, m, agora));
-            avisos.Add($"Agendamento {ag.IdCurto} cancelado: {m}");
+            if (Transicionar(ag, EstadoAgendamentoProtegido.Cancelado, m, agora) is not null)
+            {
+                Avisar(avisos, $"Agendamento {ag.IdCurto} cancelado: {m}");
+            }
+
             return;
         }
 
@@ -736,15 +1054,17 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
 
     private void TratarAguardandoDecisao(AgendamentoProtegido ag, DateTimeOffset agora, List<string> avisos)
     {
-        var inicio = ag.AutorizacaoSolicitadaEmUtc ?? agora;
-        if (agora - inicio < PrazoAutorizacao)
+        // O prazo só conta a partir do envio bem-sucedido do pedido (AutorizacaoSolicitadaEmUtc é preenchido então).
+        if (ag.AutorizacaoSolicitadaEmUtc is not { } inicio || agora - inicio < PrazoAutorizacao)
         {
             return;
         }
 
         var m = $"Sem resposta em {PrazoAutorizacao.TotalMinutes:0} min: agendamento cancelado e nada foi executado.";
-        Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Cancelado, m, agora));
-        avisos.Add($"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}): {m}");
+        if (Transicionar(ag, EstadoAgendamentoProtegido.Cancelado, m, agora) is not null)
+        {
+            Avisar(avisos, $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}): {m}");
+        }
     }
 
     private void TratarDisparando(AgendamentoProtegido ag, DateTimeOffset agora, List<string> avisos)
@@ -754,18 +1074,102 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             return;
         }
 
-        var pendente = _acoesEnergia.ObterContagemPendente();
-        if (pendente is { Executado: true } && pendente.Id == contagemId)
+        var falha = AplicarResultadoContagem(contagemId);
+        if (falha is not null)
         {
-            return; // sistema desligando/reiniciando: o estado "Disparando" é resolvido por RecuperarAposInicioAsync.
+            avisos.Add(falha); // já enfileirado por AplicarResultadoContagem
+            return;
         }
 
-        if (pendente is null || pendente.Id != contagemId || pendente.Cancelado)
+        var pendente = _acoesEnergia.ObterContagemPendente();
+        var mesma = pendente is not null && pendente.Id == contagemId;
+        if (mesma && pendente!.Cancelado)
+        {
+            Cancelada();
+            return;
+        }
+
+        if (mesma)
+        {
+            return; // em contagem ou executando (resultado ainda não conhecido)
+        }
+
+        bool temResultado;
+        lock (_trava)
+        {
+            temResultado = _resultadosContagem.ContainsKey(contagemId);
+        }
+
+        if (!temResultado)
+        {
+            Cancelada(); // substituída sem ter sido executada: só ocorre após cancelamento
+        }
+
+        // Com resultado de sucesso, o sistema está desligando/reiniciando: segue Disparando até RecuperarAposInicioAsync.
+
+        void Cancelada()
         {
             const string m = "A contagem regressiva de 30 s foi cancelada; nada foi executado.";
-            Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Cancelado, m, agora));
-            avisos.Add($"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}): {m}");
+            var cancelado = AtualizarSe(
+                ag.Id,
+                a => a.Estado == EstadoAgendamentoProtegido.Disparando,
+                a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Cancelado, m, agora));
+            if (cancelado is not null)
+            {
+                Avisar(avisos, $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}): {m}");
+            }
         }
+    }
+
+    /// <summary>Resultado real da contagem de 30 s (desligar/reiniciar), por ID.</summary>
+    private void AoContagemConcluida(ContagemEnergiaPendente contagem, ResultadoOperacaoEnergia resultado)
+    {
+        try
+        {
+            lock (_trava)
+            {
+                _resultadosContagem[contagem.Id] = resultado;
+            }
+
+            AplicarResultadoContagem(contagem.Id);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Nunca propaga para a tarefa da contagem; o ciclo reaplica o resultado.
+        }
+    }
+
+    /// <summary>Se a contagem terminou com falha, grava Falhou (com aviso enfileirado) e devolve o aviso; senão null.</summary>
+    private string? AplicarResultadoContagem(Guid contagemId)
+    {
+        ResultadoOperacaoEnergia? resultado;
+        lock (_trava)
+        {
+            if (!_resultadosContagem.TryGetValue(contagemId, out resultado) || resultado.Sucesso)
+            {
+                return null;
+            }
+        }
+
+        var ag = ListarAtivos().FirstOrDefault(a => a.ContagemEnergiaId == contagemId && a.Estado == EstadoAgendamentoProtegido.Disparando);
+        if (ag is null)
+        {
+            return null;
+        }
+
+        var m = $"A contagem de 30 s terminou, mas a ação falhou: {resultado.MensagemPtBr}";
+        var atualizado = AtualizarSe(
+            ag.Id,
+            a => a.Estado == EstadoAgendamentoProtegido.Disparando && a.ContagemEnergiaId == contagemId,
+            a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Falhou, m, AgoraUtc));
+        if (atualizado is null)
+        {
+            return null;
+        }
+
+        var texto = $"Agendamento {ag.IdCurto} ({DescreverAcao(ag)}) FALHOU: {m}";
+        Enfileirar(texto);
+        return texto;
     }
 
     private static void AdicionarSePreenchido(List<string> avisos, string aviso)
@@ -779,8 +1183,9 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
     // ------------------------------------------------------------------ execução
 
     /// <summary>
-    /// Grava "Disparando" (persistência atômica) ANTES de chamar a ação e devolve o aviso em pt-BR (vazio se adiado).
-    /// Desligar/reiniciar usam a contagem cancelável de 30 s; hibernar/suspender executam direto.
+    /// Grava "Disparando" (compare-and-set atômico + persistência) ANTES de chamar a ação e devolve o aviso em pt-BR
+    /// (vazio se adiado ou se o estado mudou no meio, ex.: cancelamento). Desligar/reiniciar usam a contagem
+    /// cancelável de 30 s; hibernar/suspender executam direto.
     /// </summary>
     private async Task<string> ExecutarAsync(
         AgendamentoProtegido ag,
@@ -802,11 +1207,24 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             {
                 return string.Empty; // permanece no estado atual e tenta no próximo ciclo
             }
+        }
 
+        var estadoEsperado = ag.Estado;
+        var disparado = AtualizarSe(
+            ag.Id,
+            a => a.Estado == estadoEsperado,
+            a => ComTransicao(a with { DisparadoEmUtc = agora }, EstadoAgendamentoProtegido.Disparando, motivo, agora));
+        if (disparado is null)
+        {
+            return string.Empty; // cancelado ou alterado durante a espera: nada é executado
+        }
+
+        if (ehEnergia)
+        {
             ctx?.MarcarEnergiaDisparada();
         }
 
-        ag = Atualizar(ag.Id, a => ComTransicao(a, EstadoAgendamentoProtegido.Disparando, motivo, agora));
+        ag = disparado;
         var rotulo = $"Agendamento {ag.IdCurto} ({DescreverAcao(ag, acao)})";
 
         try
@@ -819,7 +1237,10 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
                     var res = await _aplicativos.AbrirAplicativoAsync(slug, ct).ConfigureAwait(false);
                     if (!res.Sucesso && res.SessaoIndisponivel && ag.ExecutarEmUtc is { } alvo && agora - alvo <= ToleranciaAtraso)
                     {
-                        Atualizar(ag.Id, a => ComTransicao(a, EstadoAgendamentoProtegido.Pendente, "Sessão indisponível; nova tentativa no próximo ciclo (dentro da tolerância).", agora));
+                        AtualizarSe(
+                            ag.Id,
+                            a => a.Estado == EstadoAgendamentoProtegido.Disparando,
+                            a => ComTransicao(a, EstadoAgendamentoProtegido.Pendente, "Sessão indisponível; nova tentativa no próximo ciclo (dentro da tolerância).", agora));
                         return string.Empty;
                     }
 
@@ -836,9 +1257,10 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
                 case AcaoAgendamento.Hibernar:
                 case AcaoAgendamento.Suspender:
                 {
+                    // O resultado só chega quando a chamada retorna (após a retomada); registra Concluido/Falhou aqui.
                     var tipo = acao == AcaoAgendamento.Hibernar ? TipoAcaoEnergiaCritica.Hibernar : TipoAcaoEnergiaCritica.Suspender;
                     var res = await _acoesEnergia.ExecutarAcaoImediataAsync(tipo, ct).ConfigureAwait(false);
-                    return Finalizar(ag, agora, res.Sucesso, res.MensagemPtBr, rotulo);
+                    return Finalizar(ag, AgoraUtc, res.Sucesso, res.MensagemPtBr, rotulo);
                 }
 
                 default:
@@ -851,27 +1273,37 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
                         return Finalizar(ag, agora, false, res.MensagemPtBr, rotulo);
                     }
 
-                    // Mantém "Disparando" (o Windows pode reiniciar/desligar); resolvido por contagem cancelada ou RecuperarAposInicioAsync.
-                    Atualizar(ag.Id, a => a with { ContagemEnergiaId = contagem.Id, UltimoAvisoPtBr = res.MensagemPtBr });
-                    return $"{rotulo}: {res.MensagemPtBr}";
+                    // Mantém "Disparando" (o Windows pode reiniciar/desligar); o resultado real da contagem é aplicado por ID.
+                    AtualizarSe(
+                        ag.Id,
+                        a => a.Estado == EstadoAgendamentoProtegido.Disparando,
+                        a => a with { ContagemEnergiaId = contagem.Id, UltimoAvisoPtBr = res.MensagemPtBr });
+                    var falhaImediata = AplicarResultadoContagem(contagem.Id); // contagem que já terminou antes de gravarmos o ID
+                    return falhaImediata ?? $"{rotulo}: {res.MensagemPtBr}";
                 }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             var m = $"Falha inesperada ao executar ({ex.GetType().Name}); o resultado é incerto e a ação não será repetida.";
-            Atualizar(ag.Id, a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Falhou, m, agora));
+            AtualizarSe(
+                ag.Id,
+                a => a.Estado == EstadoAgendamentoProtegido.Disparando,
+                a => ComTransicao(a with { UltimoAvisoPtBr = m }, EstadoAgendamentoProtegido.Falhou, m, agora));
             return $"{rotulo} FALHOU: {m}";
         }
     }
 
     private string Finalizar(AgendamentoProtegido ag, DateTimeOffset agora, bool sucesso, string mensagem, string rotulo)
     {
-        Atualizar(ag.Id, a => ComTransicao(
-            a with { UltimoAvisoPtBr = mensagem },
-            sucesso ? EstadoAgendamentoProtegido.Concluido : EstadoAgendamentoProtegido.Falhou,
-            mensagem,
-            agora));
+        AtualizarSe(
+            ag.Id,
+            a => a.Estado == EstadoAgendamentoProtegido.Disparando,
+            a => ComTransicao(
+                a with { UltimoAvisoPtBr = mensagem },
+                sucesso ? EstadoAgendamentoProtegido.Concluido : EstadoAgendamentoProtegido.Falhou,
+                mensagem,
+                agora));
         return sucesso ? $"{rotulo} concluído: {mensagem}" : $"{rotulo} FALHOU: {mensagem}";
     }
 
@@ -885,31 +1317,41 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         }
     }
 
-    private AgendamentoProtegido Atualizar(Guid id, Func<AgendamentoProtegido, AgendamentoProtegido> mutacao)
+    /// <summary>
+    /// Compare-and-set: só aplica a mutação se o agendamento existir, não for terminal e a condição valer (tudo sob a
+    /// trava do repositório). Retorna null — sem alterar nada — caso contrário.
+    /// </summary>
+    private AgendamentoProtegido? AtualizarSe(
+        Guid id,
+        Func<AgendamentoProtegido, bool> condicao,
+        Func<AgendamentoProtegido, AgendamentoProtegido> mutacao)
     {
         lock (_trava)
         {
             var estado = _repositorio.CarregarOuCriarPadrao();
-            AgendamentoProtegido? resultado = null;
-            var lista = estado.Agendamentos.Select(a =>
+            var atual = estado.Agendamentos.FirstOrDefault(a => a.Id == id);
+            if (atual is null || atual.EhTerminal || !condicao(atual))
             {
-                if (a.Id != id)
-                {
-                    return a;
-                }
-
-                resultado = mutacao(a);
-                return resultado;
-            }).ToArray();
-
-            if (resultado is null)
-            {
-                throw new InvalidOperationException("Agendamento não encontrado no repositório.");
+                return null;
             }
 
-            _repositorio.Salvar(estado with { Agendamentos = lista, AtualizadoEmUtc = AgoraUtc });
-            return resultado;
+            var novo = mutacao(atual);
+            _repositorio.Salvar(estado with
+            {
+                Agendamentos = estado.Agendamentos.Select(a => a.Id == id ? novo : a).ToArray(),
+                AtualizadoEmUtc = AgoraUtc
+            });
+            return novo;
         }
+    }
+
+    private AgendamentoProtegido? Transicionar(AgendamentoProtegido ag, EstadoAgendamentoProtegido novo, string motivo, DateTimeOffset agora)
+    {
+        var esperado = ag.Estado;
+        return AtualizarSe(
+            ag.Id,
+            a => a.Estado == esperado,
+            a => ComTransicao(a with { UltimoAvisoPtBr = motivo }, novo, motivo, agora));
     }
 
     private static AgendamentoProtegido ComTransicao(AgendamentoProtegido a, EstadoAgendamentoProtegido estado, string motivo, DateTimeOffset agora)
@@ -996,7 +1438,8 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
                 _ => "com trabalho ativo, pede autorização (cancela em 15 min sem resposta)"
             }
         };
-        return $"{acao} {DescreverGatilho(s.Gatilho, s.ExecutarEmUtc)}; {politica}.";
+        var texto = $"{acao} {DescreverGatilho(s.Gatilho, s.ExecutarEmUtc)}; {politica}.";
+        return string.IsNullOrWhiteSpace(s.AvisoPtBr) ? texto : $"{texto} {s.AvisoPtBr}";
     }
 
     private static string DescreverAtividade(RelatorioAtividade r)

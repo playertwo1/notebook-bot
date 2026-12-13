@@ -45,6 +45,7 @@ public sealed class N6AgendamentosProtegidosTests
         Assert.Contains("arquivos não salvos", aviso); // não verificável sempre explícito
         Assert.Empty(ctx.Transporte.ObterMensagensComBotoes());
 
+        ctx.EnviarAvisosPendentes(); // o worker enviou o pedido com sucesso: a janela de 15 min começa agora
         ctx.Relogio.Avancar(TimeSpan.FromMinutes(14));
         Assert.Empty(await ctx.CicloAsync());
         Assert.Equal(EstadoAgendamentoProtegido.AguardandoAutorizacao, ctx.Estado(ag));
@@ -412,8 +413,9 @@ public sealed class N6AgendamentosProtegidosTests
         await ctx.CicloAsync();
         Assert.Equal(EstadoAgendamentoProtegido.Disparando, ctx.Estado(reiniciar));
 
-        // Windows reiniciou: novo processo do serviço sobre o mesmo repositório.
+        // Windows reiniciou (boot posterior ao registro de "Disparando"): novo processo do serviço sobre o mesmo repositório.
         ctx.Energia.Limpar();
+        ctx.Inicio.Boot = ctx.Relogio.AgoraUtc.AddMinutes(2);
         var novo = ctx.NovoAgendador();
         var avisos = await novo.RecuperarAposInicioAsync();
 
@@ -722,9 +724,14 @@ public sealed class N6AgendamentosProtegidosTests
                 op.SidProprietarioAutorizado = FabricaAclPipeWindows.ObterSidUsuarioAtual().Value;
             });
 
+            // Não enumera processos reais do host: substitui só a fonte de nomes de processo.
+            services.AddSingleton<IListadorNomesProcessosSistema>(new ListadorNomesVazioTeste());
+
             await using var provider = services.BuildServiceProvider();
             Assert.Contains(provider.GetServices<IHostedService>(), s => s is MonitorAutomacoesWorker);
-            Assert.IsType<DetectorAtividadeIndisponivel>(provider.GetRequiredService<IDetectorAtividade>());
+            // Integração A+B: o detector real (parte A) prevalece sobre o provisório fail-closed da parte B.
+            Assert.IsType<DetectorAtividadeServico>(provider.GetRequiredService<IDetectorAtividade>());
+            // Sem bandeja conectada, o detector real responde desconhecido (nunca ociosa).
             var relatorio = await provider.GetRequiredService<IDetectorAtividade>().AvaliarAsync();
             Assert.Equal(EstadoAtividade.Desconhecida, relatorio.Estado);
             Assert.Null(relatorio.AgentesConfirmadamenteEncerrados);
@@ -815,11 +822,12 @@ public sealed class N6AgendamentosProtegidosTests
         Assert.Equal("equilibrado", av.Avaliar(new ContextoInteligente(meiaNoite, true, 100, 10, false, EstadoTampa.Aberta, 899)));
         Assert.Equal("equilibrado", av.Avaliar(new ContextoInteligente(tarde, true, 100, 10, false, EstadoTampa.Aberta, 7200)));
         Assert.Equal("noturno", av.Avaliar(new ContextoInteligente(new DateTimeOffset(2026, 12, 13, 23, 0, 0, TimeSpan.Zero), null, null, null, null, EstadoTampa.Indisponivel, 1000)));
-        Assert.Equal("equilibrado", av.Avaliar(new ContextoInteligente(new DateTimeOffset(2026, 12, 13, 7, 0, 0, TimeSpan.Zero), null, null, null, null, EstadoTampa.Indisponivel, 1000)));
+        // "Nenhuma regra -> equilibrado" só vale com tomada e bateria conhecidas; senão mantém o perfil atual (null).
+        Assert.Null(av.Avaliar(new ContextoInteligente(new DateTimeOffset(2026, 12, 13, 7, 0, 0, TimeSpan.Zero), null, null, null, null, EstadoTampa.Indisponivel, 1000)));
 
-        // Sensores indisponíveis: regras 1, 2 e 3 não casam.
-        Assert.Equal("equilibrado", av.Avaliar(new ContextoInteligente(tarde, null, null, null, null, EstadoTampa.Indisponivel, null)));
-        Assert.Equal("equilibrado", av.Avaliar(new ContextoInteligente(tarde, null, 5, null, true, EstadoTampa.Indisponivel, null)));
+        // Sensores indisponíveis: regras 1, 2 e 3 não casam e nada é afirmado.
+        Assert.Null(av.Avaliar(new ContextoInteligente(tarde, null, null, null, null, EstadoTampa.Indisponivel, null)));
+        Assert.Null(av.Avaliar(new ContextoInteligente(tarde, null, 5, null, true, EstadoTampa.Indisponivel, null)));
     }
 
     [Fact]
@@ -939,6 +947,558 @@ public sealed class N6AgendamentosProtegidosTests
         Assert.Equal("modoia", ctx.Perfis.PerfilAtivoId);
     }
 
+    // ================================================================== CP6: correções A1–A10
+
+    // ---- A1: corrida cancelar x worker; transições condicionais
+
+    [Fact]
+    public async Task A1_CancelarDuranteAEsperaDoDetector_ImpedeAExecucao()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ocioso());
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        ctx.Detector.Bloqueio = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var ciclo = ctx.CicloAsync();
+        await ctx.Detector.Entrou.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var cancelamento = ctx.Agendador.Cancelar(ag.IdCurto); // o ciclo está preso esperando o detector
+        Assert.True(cancelamento.Sucesso, cancelamento.MensagemPtBr);
+        ctx.Detector.Bloqueio.SetResult(true);
+        await ciclo;
+
+        Assert.Equal(EstadoAgendamentoProtegido.Cancelado, ctx.Estado(ag));
+        Assert.Empty(ctx.Energia.Transicoes);
+        Assert.Null(ctx.Acoes.ObterContagemPendente());
+    }
+
+    [Fact]
+    public async Task A1_CancelarDepoisDeConcluidoOuFalhou_ERecusadoSemMudarOEstado()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ocioso());
+        var concluido = await ctx.CriarEnergiaAsync(AcaoAgendamento.Suspender, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+        Assert.Equal(EstadoAgendamentoProtegido.Concluido, ctx.Estado(concluido));
+
+        var r = ctx.Agendador.Cancelar(concluido.IdCurto);
+        Assert.False(r.Sucesso);
+        Assert.Equal(EstadoAgendamentoProtegido.Concluido, ctx.Estado(concluido));
+
+        ctx.Energia.Hibernacao = false;
+        var falhou = await ctx.CriarEnergiaAsync(AcaoAgendamento.Hibernar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+        Assert.Equal(EstadoAgendamentoProtegido.Falhou, ctx.Estado(falhou));
+        Assert.False(ctx.Agendador.Cancelar(falhou.IdCurto).Sucesso);
+        Assert.Equal(EstadoAgendamentoProtegido.Falhou, ctx.Estado(falhou));
+    }
+
+    [Fact]
+    public async Task A1_AutorizarEsperaOCicloEnaoReexecutaAgendamentoJaCancelado()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ativo("Claude em execução"));
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Suspender, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+        Assert.Equal(EstadoAgendamentoProtegido.AguardandoAutorizacao, ctx.Estado(ag));
+
+        Assert.True(ctx.Agendador.Cancelar(ag.IdCurto).Sucesso);
+        var r = await ctx.Agendador.AutorizarAsync(ag.IdCurto, Dono);
+
+        Assert.False(r.Sucesso);
+        Assert.Equal(EstadoAgendamentoProtegido.Cancelado, ctx.Estado(ag));
+        Assert.Empty(ctx.Energia.Transicoes);
+    }
+
+    // ---- A2: contagem de 30 s que termina (com falha ou sucesso)
+
+    [Fact]
+    public async Task A2_ContagemQueTerminaComFalha_VaiParaFalhouComMotivoEAvisoNaOutbox()
+    {
+        using var ctx = new Ctx();
+        ctx.Aguardar = (_, _) => Task.CompletedTask; // os 30 s passam imediatamente
+        ctx.Energia.FalharDesligar = true;
+        ctx.NovoAgendador();
+        ctx.Detector.Definir(Ctx.Ocioso());
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+
+        await ctx.CicloAsync();
+        Assert.True(await ctx.AguardarAsync(() => ctx.Estado(ag) == EstadoAgendamentoProtegido.Falhou), "deveria virar Falhou");
+
+        var final = ctx.Obter(ag);
+        Assert.Contains("recusado pelo Windows", final.UltimoAvisoPtBr);
+        var aviso = Assert.Single(ctx.Agendador.ObterAvisosPendentes(), a => a.TextoPtBr.Contains("FALHOU"));
+        Assert.DoesNotContain("nada foi executado", aviso.TextoPtBr, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await ctx.CicloAsync()); // não fica em Disparando para sempre nem tenta de novo
+        Assert.Empty(ctx.Energia.Transicoes);
+    }
+
+    [Fact]
+    public async Task A2_ContagemQueTerminaComSucesso_PermaneceDisparandoSemDizerQueNadaFoiExecutado()
+    {
+        using var ctx = new Ctx();
+        ctx.Aguardar = (_, _) => Task.CompletedTask;
+        ctx.NovoAgendador();
+        ctx.Detector.Definir(Ctx.Ocioso());
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+
+        await ctx.CicloAsync();
+        Assert.True(await ctx.AguardarAsync(() => ctx.Energia.Transicoes.Contains("Desligar")));
+
+        var avisos = await ctx.CicloAsync();
+        Assert.Equal(EstadoAgendamentoProtegido.Disparando, ctx.Estado(ag)); // o Windows está desligando; resolve na recuperação
+        Assert.DoesNotContain(avisos, a => a.Contains("nada foi executado", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(ctx.Energia.Transicoes);
+    }
+
+    // ---- A3: recuperação comparando com o início do boot
+
+    [Fact]
+    public async Task A3_DesligarComBootPosterior_ViraConcluidoComMensagemDeNotebookLigadoNovamente()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ocioso());
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+        Assert.Equal(EstadoAgendamentoProtegido.Disparando, ctx.Estado(ag));
+
+        ctx.Relogio.Avancar(TimeSpan.FromHours(3));
+        ctx.Inicio.Boot = ctx.Relogio.AgoraUtc.AddMinutes(-1);
+        var avisos = await ctx.NovoAgendador().RecuperarAposInicioAsync();
+
+        Assert.Equal(EstadoAgendamentoProtegido.Concluido, ctx.Estado(ag));
+        Assert.Contains("desligamento agendado executado; notebook ligado novamente", Assert.Single(avisos));
+        Assert.Empty(ctx.Energia.Transicoes);
+    }
+
+    [Fact]
+    public async Task A3_SoOServicoReiniciou_ReiniciarViraInterrompidoEnaoDizQueOWindowsVoltou()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ocioso());
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Reiniciar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+
+        // Boot ANTERIOR ao disparo: o Windows não reiniciou, só o serviço.
+        var avisos = await ctx.NovoAgendador().RecuperarAposInicioAsync();
+
+        var final = ctx.Obter(ag);
+        Assert.Equal(EstadoAgendamentoProtegido.Interrompido, final.Estado);
+        var aviso = Assert.Single(avisos);
+        Assert.Contains("INTERROMPIDO", aviso);
+        Assert.Contains("incerto", aviso);
+        Assert.DoesNotContain("Windows voltou", aviso);
+        Assert.DoesNotContain(final.Historico, h => h.MotivoPtBr.Contains("Windows voltou"));
+    }
+
+    [Fact]
+    public async Task A3_HibernarESuspender_RegistramConcluidoOuFalhouQuandoAChamadaRetorna()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ocioso());
+        var hibernar = await ctx.CriarEnergiaAsync(AcaoAgendamento.Hibernar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        EstadoAgendamentoProtegido? durante = null;
+        ctx.Energia.AoHibernar = () => durante = ctx.Estado(hibernar);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+
+        await ctx.CicloAsync();
+
+        Assert.Equal(EstadoAgendamentoProtegido.Disparando, durante); // gravado antes de chamar a ação
+        Assert.Equal(EstadoAgendamentoProtegido.Concluido, ctx.Estado(hibernar)); // resultado registrado ao retornar
+    }
+
+    // ---- A4: outbox persistida
+
+    [Fact]
+    public async Task A4_PedidoDeAutorizacaoQueFalhaNoEnvio_EReenviadoEAJanelaDe15MinSoContaAposOEnvio()
+    {
+        using var ctx = new Ctx();
+        var transporte = new TransporteFalhavel(ctx.Transporte) { Falhar = true };
+        var worker = ctx.CriarWorker(transporte);
+        ctx.Detector.Definir(Ctx.Ativo("Claude em execução"));
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await worker.ExecutarCicloAsync(CancellationToken.None); // pedido gerado, envio falha
+        Assert.Equal(EstadoAgendamentoProtegido.AguardandoAutorizacao, ctx.Estado(ag));
+        Assert.Single(ctx.Agendador.ObterAvisosPendentes());
+        Assert.Null(ctx.Obter(ag).AutorizacaoSolicitadaEmUtc);
+
+        // 20 min sem conseguir avisar o dono: NÃO pode cancelar (a janela ainda não começou).
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(20));
+        await worker.ExecutarCicloAsync(CancellationToken.None);
+        Assert.Equal(EstadoAgendamentoProtegido.AguardandoAutorizacao, ctx.Estado(ag));
+
+        transporte.Falhar = false;
+        await worker.ExecutarCicloAsync(CancellationToken.None); // reenvio bem-sucedido
+        Assert.Empty(ctx.Agendador.ObterAvisosPendentes());
+        Assert.Contains(ctx.Transporte.ObterMensagensEnviadas(), m => m.TextoPtBr.Contains("aguarda sua autorização"));
+        Assert.Equal(ctx.Relogio.AgoraUtc, ctx.Obter(ag).AutorizacaoSolicitadaEmUtc);
+
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(14));
+        await worker.ExecutarCicloAsync(CancellationToken.None);
+        Assert.Equal(EstadoAgendamentoProtegido.AguardandoAutorizacao, ctx.Estado(ag));
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(2));
+        await worker.ExecutarCicloAsync(CancellationToken.None);
+        Assert.Equal(EstadoAgendamentoProtegido.Cancelado, ctx.Estado(ag));
+        Assert.Empty(ctx.Energia.Transicoes);
+    }
+
+    [Fact]
+    public async Task A4_AvisoPosReinicioQueFalhaNoEnvio_SobreviveEEEntregueDepois()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ocioso());
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.SolicitarAutorizacao);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+        ctx.Agendador.ObterAvisosPendentes(); // avisos do disparo ficam na outbox; são enviados abaixo
+
+        var transporte = new TransporteFalhavel(ctx.Transporte) { Falhar = true };
+        ctx.NovoAgendador(); // serviço reiniciou (sem boot novo)
+        var worker = ctx.CriarWorker(transporte);
+        await worker.ExecutarRecuperacaoInicialAsync(CancellationToken.None);
+
+        Assert.Equal(EstadoAgendamentoProtegido.Interrompido, ctx.Estado(ag));
+        Assert.Contains(ctx.Agendador.ObterAvisosPendentes(), a => a.TextoPtBr.Contains("INTERROMPIDO"));
+
+        // Novo processo do serviço (estado lido do disco): o aviso continua pendente e é entregue quando a rede volta.
+        var novo = ctx.NovoAgendador();
+        Assert.Contains(novo.ObterAvisosPendentes(), a => a.TextoPtBr.Contains("INTERROMPIDO"));
+        transporte.Falhar = false;
+        await ctx.CriarWorker(transporte).DrenarAvisosAsync(CancellationToken.None);
+
+        Assert.Empty(novo.ObterAvisosPendentes());
+        Assert.Contains(ctx.Transporte.ObterMensagensEnviadas(), m => m.TextoPtBr.Contains("INTERROMPIDO"));
+    }
+
+    [Fact]
+    public async Task A4_FalhaEmUmAvisoNaoImpedeOEnvioDosDemais()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ativo("Claude em execução"));
+        await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.Cancelar);
+        await ctx.CriarEnergiaAsync(AcaoAgendamento.Reiniciar, TimeSpan.FromMinutes(1), PoliticaAgendamento.Cancelar);
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+        Assert.Equal(2, ctx.Agendador.ObterAvisosPendentes().Count);
+
+        var transporte = new TransporteFalhavel(ctx.Transporte) { Falhar = true };
+        var worker = ctx.CriarWorker(transporte);
+        await worker.DrenarAvisosAsync(CancellationToken.None);
+        Assert.Equal(2, transporte.Tentativas); // cada aviso tem a sua própria tentativa
+        Assert.Equal(2, ctx.Agendador.ObterAvisosPendentes().Count);
+
+        transporte.Falhar = false;
+        await worker.DrenarAvisosAsync(CancellationToken.None);
+        Assert.Empty(ctx.Agendador.ObterAvisosPendentes());
+    }
+
+    // ---- A5: persistência
+
+    [Fact]
+    public void A5_ArquivoIlegivel_VaiParaQuarentenaEOProprietarioEAvisadoUmaVez()
+    {
+        using var ctx = new Ctx();
+        var caminho = Path.Combine(ctx.Diretorio, RepositorioAgendamentosProtegidos.NomeArquivoPadrao);
+        var conteudoOriginal = "{ isto não é json válido";
+        File.WriteAllText(caminho, conteudoOriginal);
+        File.WriteAllText(caminho + ".deadbeef.tmp", "resto de gravação interrompida");
+
+        var repo = new RepositorioAgendamentosProtegidos(ctx.Diretorio, ctx.Relogio);
+        var estado = repo.CarregarOuCriarPadrao();
+
+        Assert.Empty(estado.Agendamentos);
+        var quarentena = Assert.Single(Directory.GetFiles(ctx.Diretorio, "agendamentos-protegidos.corrompido-*.json"));
+        Assert.Matches(@"agendamentos-protegidos\.corrompido-\d{14}\.json$", quarentena);
+        Assert.Equal(conteudoOriginal, File.ReadAllText(quarentena)); // preservado, nunca sobrescrito
+        Assert.Empty(Directory.GetFiles(ctx.Diretorio, "*.tmp")); // .tmp órfão limpo
+        var aviso = Assert.Single(estado.Avisos!);
+        Assert.False(aviso.Enviado);
+        Assert.Contains("recrie", aviso.TextoPtBr, StringComparison.OrdinalIgnoreCase);
+
+        // Só uma vez: relê sem gerar novo aviso nem nova quarentena.
+        var de_novo = repo.CarregarOuCriarPadrao();
+        Assert.Single(de_novo.Avisos!);
+        Assert.Single(Directory.GetFiles(ctx.Diretorio, "agendamentos-protegidos.corrompido-*.json"));
+    }
+
+    [Fact]
+    public async Task A5_EntradaInvalida_QuarentenaENotificacaoViaOutboxDoGerenciador()
+    {
+        using var ctx = new Ctx();
+        var caminho = Path.Combine(ctx.Diretorio, RepositorioAgendamentosProtegidos.NomeArquivoPadrao);
+        File.WriteAllText(caminho, """{"versao":1,"agendamentos":[{"id":"00000000-0000-0000-0000-000000000000","idCurto":"abc","estado":"Inexistente"}]}""");
+
+        var repo = new RepositorioAgendamentosProtegidos(ctx.Diretorio, ctx.Relogio);
+        var gerenciador = new GerenciadorAgendamentosProtegidos(repo, ctx.Relogio, ctx.Detector, ctx.Acoes, ctx.Energia, ctx.Apps);
+
+        Assert.Empty(gerenciador.Listar());
+        Assert.Single(Directory.GetFiles(ctx.Diretorio, "agendamentos-protegidos.corrompido-*.json"));
+        var worker = ctx.CriarWorkerCom(gerenciador);
+        await worker.DrenarAvisosAsync(CancellationToken.None);
+        Assert.Contains(ctx.Transporte.ObterMensagensEnviadas(), m => m.TextoPtBr.Contains("quarentena"));
+        Assert.Empty(gerenciador.ObterAvisosPendentes());
+    }
+
+    // ---- A6: agendador legado da N5
+
+    [Fact]
+    public async Task A6_AgendamentosLegadosDaN5_SaoMigradosELacoAntigoFicaDesligado()
+    {
+        using var ctx = new Ctx();
+        var (_, abrir) = ctx.Apps.AgendarAplicativoEm("lumen", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(10));
+        var (_, fechar) = ctx.Apps.AgendarAplicativoEm("openusage", TipoAcaoAgendamentoAplicativo.Fechar, TimeSpan.FromMinutes(20));
+        Assert.NotNull(abrir);
+        Assert.NotNull(fechar);
+
+        var worker = ctx.CriarWorker();
+        await worker.ExecutarRecuperacaoInicialAsync(CancellationToken.None);
+        await worker.ExecutarCicloAsync(CancellationToken.None); // idempotente
+
+        var ativos = ctx.Agendador.ListarAtivos();
+        Assert.Equal(2, ativos.Count);
+        var novoAbrir = Assert.Single(ativos, a => a.Acao == AcaoAgendamento.AbrirAplicativo);
+        var novoFechar = Assert.Single(ativos, a => a.Acao == AcaoAgendamento.FecharAplicativo);
+        Assert.Equal(abrir!.ExecutarEmUtc, novoAbrir.ExecutarEmUtc);
+        Assert.Equal(fechar!.ExecutarEmUtc, novoFechar.ExecutarEmUtc);
+        Assert.Equal(PoliticaAgendamento.SolicitarAutorizacao, novoFechar.Politica);
+        Assert.False(ctx.Apps.AgendadorLegadoAtivo);
+        Assert.Empty(ctx.Apps.ListarAgendamentosLegadosPendentes());
+
+        // O laço antigo não executa mais nada: só o agendador protegido abre o app (uma única vez).
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(11));
+        await ctx.Apps.ExecutarCicloMonitoramentoERecuperacaoAsync();
+        Assert.Empty(ctx.Processos.Aberturas);
+        await worker.ExecutarCicloAsync(CancellationToken.None);
+        Assert.Single(ctx.Processos.Aberturas);
+        await ctx.Apps.ExecutarCicloMonitoramentoERecuperacaoAsync();
+        await worker.ExecutarCicloAsync(CancellationToken.None);
+        Assert.Single(ctx.Processos.Aberturas);
+    }
+
+    // ---- A7: prazo de espera vencido durante parada
+
+    [Fact]
+    public async Task A7_PrazoVencidoDuranteParadaAcimaDaTolerancia_VaiParaAtrasadoAguardandoDecisaoEZeraOsCiclos()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ativo("Claude em execução"));
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.AguardarPrazoEHibernar, TimeSpan.FromMinutes(10));
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+        Assert.Equal(EstadoAgendamentoProtegido.AguardandoPrazo, ctx.Estado(ag));
+
+        ctx.Detector.Definir(Ctx.Ocioso());
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(30));
+        await ctx.CicloAsync();
+        Assert.Equal(1, ctx.Obter(ag).CiclosOciososConsecutivos);
+
+        // Serviço parado 30 min: o prazo de 10 min venceu há ~20 min.
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(30));
+        var novo = ctx.NovoAgendador();
+        await novo.RecuperarAposInicioAsync();
+        Assert.Equal(0, ctx.Obter(ag).CiclosOciososConsecutivos); // evidência anterior não vale após a parada
+
+        await ctx.CicloAsync();
+
+        Assert.Equal(EstadoAgendamentoProtegido.AtrasadoAguardandoDecisao, ctx.Estado(ag));
+        Assert.Empty(ctx.Energia.Transicoes); // nada de hibernar às cegas
+        Assert.Contains(novo.ObterAvisosPendentes(), a => a.TextoPtBr.Contains($"/autorizar {ag.IdCurto}"));
+    }
+
+    [Fact]
+    public async Task A7_PrazoVencidoDentroDaTolerancia_AindaHibernaNormalmente()
+    {
+        using var ctx = new Ctx();
+        ctx.Detector.Definir(Ctx.Ativo("Claude em execução"));
+        var ag = await ctx.CriarEnergiaAsync(AcaoAgendamento.Desligar, TimeSpan.FromMinutes(1), PoliticaAgendamento.AguardarPrazoEHibernar, TimeSpan.FromMinutes(10));
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
+        await ctx.CicloAsync();
+
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(13)); // venceu há 3 min (<= 5 min de tolerância)
+        await ctx.CicloAsync();
+
+        Assert.Equal(["Hibernar"], ctx.Energia.Transicoes);
+        Assert.Equal(EstadoAgendamentoProtegido.Concluido, ctx.Estado(ag));
+    }
+
+    // ---- A8: perfis e /inteligente
+
+    [Fact]
+    public async Task A8_AplicacaoAutomaticaNaoSobrescreveEscolhaManualFeitaDuranteAAplicacao()
+    {
+        using var ctx = new Ctx();
+        ctx.Perfis.ReativarInteligente();
+        var liberar = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ctx.Energia.BloqueioPlano = liberar;
+
+        var manual = ctx.Perfis.AplicarPerfilAsync("desempenho", origemAutomatica: false); // fica presa aplicando o plano
+        await ctx.Energia.PlanoIniciado.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var automatica = ctx.Perfis.AplicarPerfilAsync("economico", origemAutomatica: true); // chega no meio da escolha manual
+        liberar.SetResult(true);
+
+        Assert.True((await manual).Sucesso);
+        var rAuto = await automatica;
+        Assert.False(rAuto.Sucesso);
+        Assert.Equal("desempenho", ctx.Perfis.PerfilAtivoId);
+        Assert.Equal(ModoPrecedenciaPerfil.ManualPrevalece, ctx.Perfis.ModoPrecedencia);
+    }
+
+    [Fact]
+    public async Task A8_Inteligente_SemRegraESensoresDesconhecidos_MantemOPerfilAtualEmVezDeForcarEquilibrado()
+    {
+        using var ctx = new Ctx();
+        var inteligente = ctx.CriarInteligente();
+        Assert.True((await ctx.Perfis.AplicarPerfilAsync("economico")).Sucesso);
+        ctx.Perfis.ReativarInteligente();
+        ctx.Agregador.Snapshot = null; // sem telemetria: tomada e bateria desconhecidas
+
+        var r = await inteligente.ExecutarCicloAsync();
+
+        Assert.Equal(ResultadoCicloInteligente.SemMudanca, r.Resultado);
+        Assert.Equal("economico", ctx.Perfis.PerfilAtivoId);
+    }
+
+    // ---- A9: horário local e horário de verão
+
+    private static TimeZoneInfo FusoComVerao()
+    {
+        // UTC-3; verão (+1 h) de 14/12 00:00 até 20/12 01:00 (hora de verão) -> 00:00 local fica ambíguo em 20/12.
+        var regra = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            new DateTime(2026, 1, 1), new DateTime(2027, 12, 31), TimeSpan.FromHours(1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 0, 0, 0), 12, 14),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 1, 0, 0), 12, 20));
+        return TimeZoneInfo.CreateCustomTimeZone("teste-verao", TimeSpan.FromHours(-3), "teste", "padrao", "verao", [regra]);
+    }
+
+    [Fact]
+    public void A9_HorarioInexistenteNoInicioDoVerao_ERecusadoComMensagem()
+    {
+        var fuso = FusoComVerao();
+        var agora = new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero); // 09:00 locais de 13/12
+
+        Assert.False(InterpretadorAgendamento.TentarInterpretarHorarioLocal("00:30", agora, fuso, out _, out var msg, out var formato));
+        Assert.True(formato);
+        Assert.Contains("não existe", msg);
+
+        Assert.False(InterpretadorAgendamento.TentarInterpretarAgendar(["desligar", "00:30"], agora, fuso, out _, out var erro));
+        Assert.Contains("não existe", erro);
+    }
+
+    [Fact]
+    public void A9_HorarioAmbiguoNoFimDoVerao_UsaAPrimeiraOcorrenciaEAvisa()
+    {
+        var fuso = FusoComVerao();
+        var agora = new DateTimeOffset(2026, 12, 19, 15, 0, 0, TimeSpan.Zero); // 12:00 locais (verão) de 19/12
+
+        Assert.True(InterpretadorAgendamento.TentarInterpretarHorarioLocal("00:30", agora, fuso, out var alvo, out var msg, out _));
+        Assert.Equal(new DateTimeOffset(2026, 12, 20, 2, 30, 0, TimeSpan.Zero), alvo); // 00:30 no horário de verão (UTC-2)
+        Assert.Contains("duas vezes", msg);
+
+        Assert.True(InterpretadorAgendamento.TentarInterpretarAgendar(["desligar", "00:30"], agora, fuso, out var sol, out _));
+        Assert.Contains("duas vezes", sol!.AvisoPtBr);
+    }
+
+    [Fact]
+    public void A9_FusoEhLidoACadaUso_NaoFixadoNaConstrucao()
+    {
+        using var ctx = new Ctx();
+        var atual = TimeZoneInfo.Utc;
+        var fusoVerao = FusoComVerao();
+        var g = new GerenciadorAgendamentosProtegidos(
+            ctx.Repo, ctx.Relogio, ctx.Detector, ctx.Acoes, ctx.Energia, ctx.Apps, obterFuso: () => atual);
+
+        Assert.Same(TimeZoneInfo.Utc, g.FusoLocal);
+        atual = fusoVerao;
+        Assert.Same(fusoVerao, g.FusoLocal);
+
+        var avaliador = new AvaliadorRegrasInteligente(() => atual);
+        var instante = new DateTimeOffset(2026, 12, 13, 2, 0, 0, TimeSpan.Zero);
+        atual = TimeZoneInfo.Utc;
+        Assert.Equal("noturno", avaliador.Avaliar(new ContextoInteligente(instante, true, 100, 10, false, EstadoTampa.Aberta, 3600)));
+        atual = TimeZoneInfo.CreateCustomTimeZone("teste+12", TimeSpan.FromHours(12), "t", "t"); // 14:00 local: sem regra noturna
+        Assert.Equal("equilibrado", avaliador.Avaliar(new ContextoInteligente(instante, true, 100, 10, false, EstadoTampa.Aberta, 3600)));
+    }
+
+    // ---- A10: gateway
+
+    [Fact]
+    public async Task A10_GatewayNaoLeOsAgendamentosAntesDasChecagensDeChatPrivadoEDono_EExcecaoViraListaVazia()
+    {
+        using var ctx = new Ctx();
+        var fonte = new FonteContadora(lancar: true);
+        var gateway = ctx.CriarGatewayCom(fonte);
+
+        // Chat não privado: bloqueado sem tocar no repositório.
+        var grupo = await gateway.ProcessarAtualizacaoAsync(
+            new AtualizacaoTelegram(5001, TipoAtualizacaoTelegram.Mensagem, Dono, TipoChatTelegram.Grupo, -100, "rafa", "Rafa", "/status", null, null, ctx.Relogio.AgoraUtc), 999);
+        Assert.False(grupo.Autorizada);
+        // Usuário que não é o dono: idem.
+        var intruso = await gateway.ProcessarAtualizacaoAsync(
+            new AtualizacaoTelegram(5002, TipoAtualizacaoTelegram.Mensagem, 555, TipoChatTelegram.Privado, 555, "x", "X", "/status", null, null, ctx.Relogio.AgoraUtc), 999);
+        Assert.False(intruso.Autorizada);
+        Assert.Equal(0, fonte.Leituras);
+
+        // Dono em chat privado: lê, a exceção vira lista vazia e o processamento segue.
+        var dono = await gateway.ProcessarAtualizacaoAsync(
+            new AtualizacaoTelegram(5003, TipoAtualizacaoTelegram.Mensagem, Dono, TipoChatTelegram.Privado, Dono, "rafa", "Rafa", "/status", null, null, ctx.Relogio.AgoraUtc), 999);
+        Assert.True(dono.Autorizada);
+        Assert.Empty(dono.AgendamentosPreservados);
+        Assert.True(fonte.Leituras >= 1);
+        Assert.Empty(gateway.ObterAgendamentosConfirmados());
+    }
+
+    // ---- Extra: DI real -> roteador -> gerenciador de agendamentos protegidos
+
+    [Fact]
+    public async Task DiReal_ResolveRoteadorEComandoAgendamentosChegaAoGerenciadorProtegido()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"NotebookBot_N6_DI2_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AdicionarServicosNotebookBot(op =>
+            {
+                op.CaminhoDiretorioDados = dir;
+                op.NomePipe = $"NotebookBot.N6.{Guid.NewGuid():N}";
+                op.SidProprietarioAutorizado = FabricaAclPipeWindows.ObterSidUsuarioAtual().Value;
+            });
+            services.AddSingleton<IListadorNomesProcessosSistema>(new ListadorNomesVazioTeste());
+
+            await using var provider = services.BuildServiceProvider();
+            var roteador = provider.GetRequiredService<RoteadorComandosTelegram>();
+            var agendador = provider.GetRequiredService<GerenciadorAgendamentosProtegidos>();
+            var relogio = provider.GetRequiredService<IRelogio>();
+            var criado = await agendador.CriarAsync(
+                new SolicitacaoAgendamento(AcaoAgendamento.AbrirAplicativo, AplicativoSessaoAutorizado.Lumen, GatilhoAgendamento.AposIntervalo,
+                    relogio.AgoraUtc.AddHours(1), PoliticaAgendamento.SolicitarAutorizacao, null),
+                Dono);
+            Assert.True(criado.Sucesso, criado.MensagemPtBr);
+
+            var status = new StatusVinculoTelegram(true, 999, "bot", true, Dono, "rafa", Guid.NewGuid(), 1, false, null, null);
+            var resposta = await roteador.ProcessarComandoTextoAsync("/agendamentos", "/agendamentos", status, 0);
+
+            Assert.Contains(criado.Agendamento!.IdCurto, resposta); // veio do gerenciador protegido, não do agendador legado
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
     // ================================================================== infraestrutura de teste
 
     private sealed class Ctx : IDisposable
@@ -946,6 +1506,9 @@ public sealed class N6AgendamentosProtegidosTests
         private long _proximoUpdate = 1000;
         private readonly ICofreCredenciais _cofre = new CofreFalso();
         private readonly GerenciadorVinculoTelegram _vinculo;
+
+        public InicioFalso Inicio { get; } = new();
+        public Func<TimeSpan, CancellationToken, Task> Aguardar { get; set; } = (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct);
 
         public Ctx(EstadoTarefaAgente estadoAgente = EstadoTarefaAgente.Ocioso)
         {
@@ -968,7 +1531,7 @@ public sealed class N6AgendamentosProtegidosTests
                 new AgenteFixo(estadoAgente),
                 new CotasVazias(),
                 Relogio,
-                new InicioFalso());
+                Inicio);
             Agendador = NovoAgendador();
             _vinculo = new GerenciadorVinculoTelegram(Relogio, _cofre, new RepositorioConfiguracaoSegura(Diretorio), Transporte);
             VincularDono();
@@ -999,22 +1562,58 @@ public sealed class N6AgendamentosProtegidosTests
         public EstadoAgendamentoProtegido? EstadoGravadoNaAcao { get; set; }
 
         private GerenciadorAcoesEnergia NovasAcoes()
-            => new(Energia, Relogio, (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+            => new(Energia, Relogio, (t, ct) => Aguardar(t, ct));
 
         /// <summary>Simula o reinício do processo do serviço: novos gerenciadores sobre o mesmo repositório em disco.</summary>
         public GerenciadorAgendamentosProtegidos NovoAgendador()
         {
             Acoes = NovasAcoes();
             Agendador = new GerenciadorAgendamentosProtegidos(
-                Repo, Relogio, Detector, Acoes, Energia, Apps, fusoLocal: TimeZoneInfo.Utc);
+                Repo, Relogio, Detector, Acoes, Energia, Apps, fusoLocal: TimeZoneInfo.Utc, provedorBoot: Inicio);
             return Agendador;
         }
 
         public ControladorInteligente CriarInteligente()
             => new(Perfis, Relogio, Agregador, Detector, new AvaliadorRegrasInteligente(TimeZoneInfo.Utc), fuso: TimeZoneInfo.Utc);
 
-        public MonitorAutomacoesWorker CriarWorker()
-            => new(NullLogger<MonitorAutomacoesWorker>.Instance, Relogio, Agendador, CriarInteligente(), _cofre, Transporte, _vinculo);
+        public MonitorAutomacoesWorker CriarWorker(ITransporteTelegram? transporte = null)
+            => new(NullLogger<MonitorAutomacoesWorker>.Instance, Relogio, Agendador, CriarInteligente(), _cofre, transporte ?? Transporte, _vinculo);
+
+        public MonitorAutomacoesWorker CriarWorkerCom(GerenciadorAgendamentosProtegidos agendador)
+            => new(NullLogger<MonitorAutomacoesWorker>.Instance, Relogio, agendador, CriarInteligente(), _cofre, Transporte, _vinculo);
+
+        /// <summary>Simula o worker: marca todos os avisos pendentes como enviados com sucesso.</summary>
+        public void EnviarAvisosPendentes()
+        {
+            foreach (var aviso in Agendador.ObterAvisosPendentes())
+            {
+                Agendador.MarcarAvisoEnviado(aviso.Id);
+            }
+        }
+
+        public GatewayTelegram CriarGatewayCom(IFonteAgendamentosConfirmados fonte)
+        {
+            var roteador = new RoteadorComandosTelegram(
+                gerenciadorPerfis: Perfis, gerenciadorAcoes: Acoes, gerenciadorAplicativos: Apps, gerenciadorAgendamentos: Agendador);
+            return new GatewayTelegram(
+                Relogio, _cofre, Transporte, _vinculo, new AvaliadorExpiracaoComandos(Relogio), roteador,
+                fonteAgendamentosConfirmados: fonte);
+        }
+
+        public async Task<bool> AguardarAsync(Func<bool> condicao, int tentativas = 200)
+        {
+            for (var i = 0; i < tentativas; i++)
+            {
+                if (condicao())
+                {
+                    return true;
+                }
+
+                await Task.Delay(10);
+            }
+
+            return condicao();
+        }
 
         public Task<IReadOnlyList<string>> CicloAsync() => Agendador.AvaliarCicloAsync(Relogio.AgoraUtc);
 
@@ -1115,10 +1714,13 @@ public sealed class N6AgendamentosProtegidosTests
         private RelatorioAtividade _atual = Ctx.Ocioso();
         public bool Lancar { get; set; }
         public int Consultas { get; private set; }
+        /// <summary>Quando definido, a consulta sinaliza <see cref="Entrou"/> e só termina após o bloqueio ser liberado.</summary>
+        public TaskCompletionSource<bool>? Bloqueio { get; set; }
+        public TaskCompletionSource<bool> Entrou { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Definir(RelatorioAtividade relatorio) => _atual = relatorio;
 
-        public Task<RelatorioAtividade> AvaliarAsync(CancellationToken cancellationToken = default)
+        public async Task<RelatorioAtividade> AvaliarAsync(CancellationToken cancellationToken = default)
         {
             Consultas++;
             if (Lancar)
@@ -1126,7 +1728,13 @@ public sealed class N6AgendamentosProtegidosTests
                 throw new InvalidOperationException("falha simulada do detector");
             }
 
-            return Task.FromResult(_atual with { AvaliadoEmUtc = relogio.AgoraUtc });
+            if (Bloqueio is not null)
+            {
+                Entrou.TrySetResult(true);
+                await Bloqueio.Task.ConfigureAwait(false);
+            }
+
+            return _atual with { AvaliadoEmUtc = relogio.AgoraUtc };
         }
     }
 
@@ -1144,7 +1752,11 @@ public sealed class N6AgendamentosProtegidosTests
     {
         private readonly List<string> _transicoes = [];
         public bool Hibernacao { get; set; } = true;
+        public bool FalharDesligar { get; set; }
         public Action? AoHibernar { get; set; }
+        /// <summary>Quando definido, aplicar plano de energia espera esta liberação (simula aplicação lenta de perfil).</summary>
+        public TaskCompletionSource<bool>? BloqueioPlano { get; set; }
+        public TaskCompletionSource<bool> PlanoIniciado { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<string> Transicoes => [.. _transicoes];
         public void Limpar() => _transicoes.Clear();
 
@@ -1158,8 +1770,18 @@ public sealed class N6AgendamentosProtegidosTests
         public Task<ResultadoOperacaoEnergia> DefinirAcaoTampaAsync(TipoAlimentacao alimentacao, AcaoTampa acao, CancellationToken cancellationToken = default) =>
             Task.FromResult(ResultadoOperacaoEnergia.Ok("tampa", true));
 
-        public Task<ResultadoOperacaoEnergia> AplicarPlanoEnergiaAsync(PlanoEnergiaBase plano, CancellationToken cancellationToken = default) =>
-            Task.FromResult(ResultadoOperacaoEnergia.Ok("plano", true));
+        public async Task<ResultadoOperacaoEnergia> AplicarPlanoEnergiaAsync(PlanoEnergiaBase plano, CancellationToken cancellationToken = default)
+        {
+            var bloqueio = BloqueioPlano;
+            if (bloqueio is not null)
+            {
+                BloqueioPlano = null; // só a primeira aplicação fica presa
+                PlanoIniciado.TrySetResult(true);
+                await bloqueio.Task.ConfigureAwait(false);
+            }
+
+            return ResultadoOperacaoEnergia.Ok("plano", true);
+        }
 
         public Task<ResultadoOperacaoEnergia> SuspenderAsync(CancellationToken cancellationToken = default)
         {
@@ -1182,6 +1804,11 @@ public sealed class N6AgendamentosProtegidosTests
 
         public Task<ResultadoOperacaoEnergia> DesligarAsync(CancellationToken cancellationToken = default)
         {
+            if (FalharDesligar)
+            {
+                return Task.FromResult(ResultadoOperacaoEnergia.Falha("Desligamento recusado pelo Windows (simulado)."));
+            }
+
             _transicoes.Add("Desligar");
             return Task.FromResult(ResultadoOperacaoEnergia.Ok("Desligamento simulado.", true));
         }
@@ -1258,7 +1885,54 @@ public sealed class N6AgendamentosProtegidosTests
 
     private sealed class InicioFalso : IProvedorInicioSistema
     {
-        public DateTimeOffset ObterInicioSistemaUtc() => new(2026, 12, 13, 8, 0, 0, TimeSpan.Zero);
+        public DateTimeOffset Boot { get; set; } = new(2026, 12, 13, 8, 0, 0, TimeSpan.Zero);
+        public DateTimeOffset ObterInicioSistemaUtc() => Boot;
+    }
+
+    /// <summary>Decorator do transporte simulado que pode falhar no envio de mensagens simples (rede indisponível).</summary>
+    private sealed class TransporteFalhavel(ITransporteTelegram interno) : ITransporteTelegram
+    {
+        public bool Falhar { get; set; }
+        public int Tentativas { get; private set; }
+
+        public Task<IdentidadeBotTelegram> ObterIdentidadeBotAsync(string tokenBot, CancellationToken cancellationToken = default)
+            => interno.ObterIdentidadeBotAsync(tokenBot, cancellationToken);
+
+        public Task EnviarMensagemAsync(string tokenBot, long chatId, string textoPtBr, CancellationToken cancellationToken = default)
+        {
+            Tentativas++;
+            if (Falhar)
+            {
+                throw new HttpRequestException("rede indisponível (simulada)");
+            }
+
+            return interno.EnviarMensagemAsync(tokenBot, chatId, textoPtBr, cancellationToken);
+        }
+
+        public Task EnviarMensagemComBotoesAsync(string tokenBot, long chatId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => interno.EnviarMensagemComBotoesAsync(tokenBot, chatId, textoPtBr, botoesInline, cancellationToken);
+
+        public Task ResponderCallbackAsync(string tokenBot, string callbackId, string? textoAvisoPtBr, CancellationToken cancellationToken = default)
+            => interno.ResponderCallbackAsync(tokenBot, callbackId, textoAvisoPtBr, cancellationToken);
+
+        public Task<IReadOnlyList<AtualizacaoTelegram>> ReceberAtualizacoesAsync(string tokenBot, long offset, TimeSpan timeoutLongPolling, CancellationToken cancellationToken = default)
+            => interno.ReceberAtualizacoesAsync(tokenBot, offset, timeoutLongPolling, cancellationToken);
+    }
+
+    private sealed class FonteContadora(bool lancar) : IFonteAgendamentosConfirmados
+    {
+        public int Leituras { get; private set; }
+
+        public IReadOnlyList<AgendamentoConfirmado> ObterAgendamentosConfirmados()
+        {
+            Leituras++;
+            if (lancar)
+            {
+                throw new InvalidOperationException("falha simulada de leitura do repositório");
+            }
+
+            return [];
+        }
     }
 
     private sealed class CofreFalso : ICofreCredenciais
@@ -1268,4 +1942,9 @@ public sealed class N6AgendamentosProtegidosTests
         public Task<bool> PossuiTokenAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task RemoverTokenAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
+}
+
+internal sealed class ListadorNomesVazioTeste : IListadorNomesProcessosSistema
+{
+    public IReadOnlyList<string> ListarNomes() => [];
 }

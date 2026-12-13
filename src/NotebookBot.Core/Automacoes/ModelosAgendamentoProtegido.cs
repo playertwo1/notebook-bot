@@ -71,7 +71,8 @@ public sealed record AgendamentoProtegido(
     int CiclosOciososConsecutivos = 0,
     bool AvisoDesconhecidoEnviado = false,
     Guid? ContagemEnergiaId = null,
-    string? UltimoAvisoPtBr = null)
+    string? UltimoAvisoPtBr = null,
+    DateTimeOffset? DisparadoEmUtc = null)
 {
     public bool EhTerminal => Estado is EstadoAgendamentoProtegido.Concluido
         or EstadoAgendamentoProtegido.Cancelado
@@ -89,7 +90,8 @@ public sealed record SolicitacaoAgendamento(
     GatilhoAgendamento Gatilho,
     DateTimeOffset? ExecutarEmUtc,
     PoliticaAgendamento Politica,
-    TimeSpan? PrazoHibernacao);
+    TimeSpan? PrazoHibernacao,
+    string? AvisoPtBr = null);
 
 public sealed record ResultadoAgendamentoProtegido(
     bool Sucesso,
@@ -110,10 +112,28 @@ public sealed record PropostaAgendamento(
     DateTimeOffset CriadaEmUtc,
     string ResumoPtBr);
 
+public enum TipoAvisoAgendamento
+{
+    Geral = 0,
+    /// <summary>Pedido de autorização: o prazo de 15 min só começa a contar quando ele for enviado com sucesso.</summary>
+    PedidoAutorizacao = 1
+}
+
+/// <summary>Aviso pt-BR persistido (outbox): reenviado a cada ciclo até o envio ao dono ter sucesso.</summary>
+public sealed record AvisoPendente(
+    Guid Id,
+    string TextoPtBr,
+    DateTimeOffset CriadoEmUtc,
+    bool Enviado,
+    DateTimeOffset? EnviadoEmUtc = null,
+    Guid? AgendamentoId = null,
+    TipoAvisoAgendamento Tipo = TipoAvisoAgendamento.Geral);
+
 public sealed record EstadoAgendamentosProtegidos(
     int Versao,
     IReadOnlyList<AgendamentoProtegido> Agendamentos,
-    DateTimeOffset AtualizadoEmUtc);
+    DateTimeOffset AtualizadoEmUtc,
+    IReadOnlyList<AvisoPendente>? Avisos = null);
 
 /// <summary>Fonte dos agendamentos já confirmados lida pelo gateway (D20), no lugar da lista em memória.</summary>
 public interface IFonteAgendamentosConfirmados
