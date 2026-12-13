@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
 using NotebookBot.Core.Automacoes;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telegram;
 
@@ -22,7 +23,9 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
     private readonly ICofreCredenciais _cofre;
     private readonly ITransporteTelegram _transporte;
     private readonly GerenciadorVinculoTelegram _gerenciadorVinculo;
+    private readonly ICentralAvisos? _central;
 
+    /// <param name="central">Quando registrada (N7.4), os avisos de automação passam pela central, que guarda e reenvia.</param>
     public MonitorAutomacoesWorker(
         ILogger<MonitorAutomacoesWorker> logger,
         IRelogio relogio,
@@ -30,7 +33,8 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
         ControladorInteligente inteligente,
         ICofreCredenciais cofre,
         ITransporteTelegram transporte,
-        GerenciadorVinculoTelegram gerenciadorVinculo)
+        GerenciadorVinculoTelegram gerenciadorVinculo,
+        ICentralAvisos? central = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
@@ -39,6 +43,7 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
         _cofre = cofre ?? throw new ArgumentNullException(nameof(cofre));
         _transporte = transporte ?? throw new ArgumentNullException(nameof(transporte));
         _gerenciadorVinculo = gerenciadorVinculo ?? throw new ArgumentNullException(nameof(gerenciadorVinculo));
+        _central = central;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -173,6 +178,23 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
         if (string.IsNullOrWhiteSpace(mensagem))
         {
             return true;
+        }
+
+        if (_central is not null)
+        {
+            try
+            {
+                // A central persiste o aviso antes de enviar e reenvia sozinha: para o agendador, ele já está aceito.
+                await _central.EmitirAsync(
+                    ClassificadorAlertasAvisos.ClassificarAutomacao(mensagem, _relogio.AgoraUtc.ToUniversalTime()),
+                    cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Falha ao registrar aviso de automação na central em {InstanteUtc}.", _relogio.AgoraUtc);
+                return false;
+            }
         }
 
         try

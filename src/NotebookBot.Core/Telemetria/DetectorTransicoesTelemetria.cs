@@ -25,8 +25,8 @@ public sealed record EventoTransicaoTelemetria(
     OrigemLeituraSensor OrigemLeitura);
 
 public sealed record LimiaresAlertaTelemetria(
-    double TemperaturaCriticaCelsius = 85.0,
-    double CpuCriticaPercentual = 95.0,
+    double TemperaturaCriticaCelsius = 90.0,
+    double CpuCriticaPercentual = 90.0,
     double RamCriticaPercentual = 90.0,
     double UsoSsdCriticoPercentual = 90.0,
     int LimiteBateriaConfiguradoPadraoPercentual = 80)

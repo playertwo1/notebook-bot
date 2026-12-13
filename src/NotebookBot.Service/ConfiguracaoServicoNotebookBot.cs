@@ -7,12 +7,14 @@ using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Telegram;
 using NotebookBot.Service.Aplicativos;
 using NotebookBot.Service.Automacoes;
+using NotebookBot.Service.Avisos;
 using NotebookBot.Service.Energia;
 using NotebookBot.Service.Telemetria;
 
@@ -123,7 +125,9 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IRelogio>(),
                 aguardarAsync: null,
                 obterAlertaTrabalhoAtivoAsync: ct =>
-                    sp.GetRequiredService<GerenciadorAplicativosEAgentes>().GerarAlertaPreDesligamentoAsync(ct)));
+                    sp.GetRequiredService<GerenciadorAplicativosEAgentes>().GerarAlertaPreDesligamentoAsync(ct),
+                aoGerarResumoAsync: (resumo, ct) => sp.GetRequiredService<RelatoriosAvisos>().EmitirResumoAoDesligarAsync(resumo, ct),
+                aoIniciarContagemAsync: (contagem, ct) => sp.GetRequiredService<CicloVidaAvisos>().NotificarContagemIniciadaAsync(contagem, ct)));
         services.AddSingleton<IGerenciadorProcessos>(sp =>
         {
             var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
@@ -195,6 +199,34 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IRelogio>(),
                 sp.GetRequiredService<IAgregadorTelemetria>(),
                 sp.GetRequiredService<IDetectorAtividade>()));
+        // N7.4: central de avisos, motor de telemetria, ciclo de vida e relatórios. Histórico (P1) e analítico (P1)
+        // entram com TryAdd: o SQLite registrado pelo coordenador prevalece; antes disso, os padrões nulos devolvem Indisponivel.
+        services.TryAddSingleton<IRepositorioHistorico, RepositorioHistoricoNulo>();
+        services.TryAddSingleton<IAnaliticoHistorico, AnaliticoHistoricoIndisponivel>();
+        services.AddSingleton(sp => new RepositorioEstadoAvisos(diretorioDados, sp.GetRequiredService<IRelogio>()));
+        services.AddSingleton<IDestinoAvisosDono, DestinoAvisosDonoVinculado>();
+        services.AddSingleton(sp => new CentralAvisos(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<IDestinoAvisosDono>(),
+            sp.GetRequiredService<ITransporteTelegram>(),
+            sp.GetRequiredService<IRepositorioHistorico>()));
+        services.AddSingleton<ICentralAvisos>(sp => sp.GetRequiredService<CentralAvisos>());
+        services.AddSingleton(sp => new MotorAvisosTelemetria(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<ICentralAvisos>(),
+            sp.GetRequiredService<IRepositorioHistorico>(),
+            sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<OpcoesColetaTelemetria>().Limiares));
+        services.AddSingleton(sp => new CicloVidaAvisos(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<ICentralAvisos>()));
+        services.AddSingleton(sp => new RelatoriosAvisos(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<ICentralAvisos>(),
+            sp.GetRequiredService<IAnaliticoHistorico>()));
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();
@@ -208,6 +240,7 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddHostedService<MonitorModosEnergiaWorker>();
         services.AddHostedService<MonitorAplicativosAgentesWorker>();
         services.AddHostedService<MonitorAutomacoesWorker>();
+        services.AddHostedService<CicloVidaAvisosWorker>();
 
         return services;
     }
