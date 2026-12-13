@@ -176,6 +176,13 @@ public sealed partial class TelegramPollingWorker : BackgroundService
         }
     }
 
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        // Cancela a reedição agendada do painel fixado antes de parar o polling (N8).
+        _gateway.EncerrarPainel();
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public override void Dispose()
     {
         _sinalAtualizacaoToken.Dispose();
