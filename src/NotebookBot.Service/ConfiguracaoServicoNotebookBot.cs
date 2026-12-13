@@ -9,6 +9,7 @@ using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Telegram;
@@ -18,6 +19,7 @@ using NotebookBot.Service.Automacoes;
 using NotebookBot.Service.Avisos;
 using NotebookBot.Service.Energia;
 using NotebookBot.Service.Historico;
+using NotebookBot.Service.Painel;
 using NotebookBot.Service.Telemetria;
 
 namespace NotebookBot.Service;
@@ -111,13 +113,17 @@ public static class ConfiguracaoServicoNotebookBot
         });
         services.AddSingleton(OpcoesMonitoramentoEnergia.Padrao);
         services.AddSingleton<IAdaptadorEnergiaWindows>(_ => new AdaptadorEnergiaWindows());
+        // N8.1 item 4: sinais de mudança do painel (produtores ligados abaixo; o servidor IPC assina).
+        services.AddSingleton<ISinalPainel, SinalPainel>();
+        // Os despachantes resolvem o ServidorIpcNamedPipe só na chamada: o servidor depende do painel (montador e
+        // processador), que depende de IControleTela e dos demais; resolver aqui criaria ciclo de DI.
         services.AddSingleton<IControleTela>(sp =>
         {
-            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
             var relogio = sp.GetRequiredService<IRelogio>();
             return new ControleTelaServico(
-                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
-                relogio);
+                async (comando, ct) => await sp.GetRequiredService<ServidorIpcNamedPipe>().EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                relogio,
+                sp.GetRequiredService<ISinalPainel>());
         });
         services.AddSingleton<IControleEnergia, ControleEnergiaServico>();
         services.AddSingleton<GerenciadorModosEnergia>();
@@ -129,14 +135,14 @@ public static class ConfiguracaoServicoNotebookBot
                 aguardarAsync: null,
                 obterAlertaTrabalhoAtivoAsync: ct =>
                     sp.GetRequiredService<GerenciadorAplicativosEAgentes>().GerarAlertaPreDesligamentoAsync(ct),
-                aoExecutarContagemAsync: (contagem, ct) => AvisarExecucaoEnergiaAsync(sp, contagem, ct)));
+                aoExecutarContagemAsync: (contagem, ct) => AvisarExecucaoEnergiaAsync(sp, contagem, ct),
+                sinalPainel: sp.GetRequiredService<ISinalPainel>()));
         services.AddSingleton<IGerenciadorProcessos>(sp =>
         {
-            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
             var relogio = sp.GetRequiredService<IRelogio>();
             var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("NotebookBot.Service.Aplicativos.Processos");
             return new GerenciadorProcessosServico(
-                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                async (comando, ct) => await sp.GetRequiredService<ServidorIpcNamedPipe>().EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
                 relogio,
                 mensagem => logger?.LogWarning("{Mensagem}", mensagem));
         });
@@ -144,22 +150,20 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton<IListadorNomesProcessosSistema, ListadorNomesProcessosSistemaWindows>();
         services.AddSingleton<IDetectorAtividade>(sp =>
         {
-            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
             return new DetectorAtividadeServico(
                 sp.GetRequiredService<IGerenciadorProcessos>(),
                 sp.GetRequiredService<IListadorNomesProcessosSistema>(),
-                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                async (comando, ct) => await sp.GetRequiredService<ServidorIpcNamedPipe>().EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
                 sp.GetRequiredService<IRelogio>(),
                 sp.GetRequiredService<OpcoesDetectorAtividade>());
         });
         services.AddSingleton<IProvedorAgentes, ProvedorAgentesLocal>();
         services.AddSingleton<IProvedorCotasOpenUsage>(sp =>
         {
-            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
             var relogio = sp.GetRequiredService<IRelogio>();
             return new ProvedorCotasOpenUsageLocal(
                 relogio,
-                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false));
+                async (comando, ct) => await sp.GetRequiredService<ServidorIpcNamedPipe>().EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false));
         });
         services.AddSingleton<IProvedorInicioSistema, ProvedorInicioSistemaWindows>();
         services.AddSingleton<GerenciadorAplicativosEAgentes>(sp =>
@@ -192,7 +196,8 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<GerenciadorAplicativosEAgentes>(),
                 () => perfis.PerfilAtivoId,
                 () => modos.ObterEstadoAtual().ModoAutonomoAtivo,
-                provedorBoot: sp.GetService<IProvedorInicioSistema>());
+                provedorBoot: sp.GetService<IProvedorInicioSistema>(),
+                sinalPainel: sp.GetRequiredService<ISinalPainel>());
         });
         services.AddSingleton<IFonteAgendamentosConfirmados>(sp => sp.GetRequiredService<GerenciadorAgendamentosProtegidos>());
         services.AddSingleton<ControladorInteligente>(sp =>
@@ -234,7 +239,8 @@ public static class ConfiguracaoServicoNotebookBot
             sp.GetRequiredService<IDestinoAvisosDono>(),
             sp.GetRequiredService<ITransporteTelegram>(),
             sp.GetRequiredService<IRepositorioHistorico>(),
-            RegistradorLogAvisos(sp)));
+            RegistradorLogAvisos(sp),
+            sp.GetRequiredService<ISinalPainel>()));
         services.AddSingleton<ICentralAvisos>(sp => sp.GetRequiredService<CentralAvisos>());
         services.AddSingleton(sp => new MotorAvisosTelemetria(
             sp.GetRequiredService<IRelogio>(),
@@ -261,6 +267,29 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton<GerenciadorVinculoTelegram>();
         services.AddSingleton<GatewayTelegram>();
         services.AddSingleton<IResolvedorIdentidadePipe, ResolvedorIdentidadePipeWindows>();
+        services.AddSingleton<IFonteAgendamentosPainel>(sp => sp.GetRequiredService<GerenciadorAgendamentosProtegidos>());
+        services.AddSingleton<IFonteAplicativosPainel>(sp => sp.GetRequiredService<GerenciadorAplicativosEAgentes>());
+        services.AddSingleton(sp => new MontadorPainelServico(
+            sp.GetRequiredService<IRelogio>(),
+            () => sp.GetRequiredService<IAgregadorTelemetria>().UltimoSnapshot,
+            sp.GetRequiredService<IRepositorioHistorico>(),
+            sp.GetRequiredService<IAnaliticoHistorico>(),
+            sp.GetRequiredService<GerenciadorPerfisEnergia>(),
+            sp.GetRequiredService<IFonteAgendamentosPainel>(),
+            sp.GetRequiredService<IFonteAplicativosPainel>(),
+            () => sp.GetRequiredService<GerenciadorModosEnergia>().ObterEstadoAtual(),
+            sp.GetRequiredService<IControleTela>(),
+            sp.GetRequiredService<IControleEnergia>(),
+            sp.GetRequiredService<GerenciadorAcoesEnergia>(),
+            registrarLog: RegistradorLogPainel(sp)));
+        services.AddSingleton(sp => new ProcessadorAcoesPainel(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<GerenciadorAcoesEnergia>(),
+            sp.GetRequiredService<GerenciadorPerfisEnergia>(),
+            sp.GetRequiredService<IFonteAgendamentosPainel>(),
+            sp.GetRequiredService<IFonteAplicativosPainel>(),
+            sp.GetRequiredService<IControleTela>(),
+            () => sp.GetRequiredService<GerenciadorModosEnergia>().ObterEstadoAtual().ModoAutonomoAtivo));
         services.AddSingleton<ServidorIpcNamedPipe>();
         services.AddHostedService<NotebookBotWorker>();
         services.AddHostedService<TelegramPollingWorker>();
@@ -299,6 +328,12 @@ public static class ConfiguracaoServicoNotebookBot
         sp.GetRequiredService<CicloVidaAvisos>().MarcarEncerramentoLimpo();
         await sp.GetRequiredService<CicloVidaAvisos>().NotificarContagemExecutadaAsync(contagem, cancellationToken).ConfigureAwait(false);
         await sp.GetRequiredService<RelatoriosAvisos>().EmitirResumoAoDesligarAsync(contagem.Resumo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static Action<string>? RegistradorLogPainel(IServiceProvider sp)
+    {
+        var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("NotebookBot.Service.Painel");
+        return logger is null ? null : mensagem => logger.LogWarning("{Mensagem}", mensagem);
     }
 
     private static Action<string>? RegistradorLogAvisos(IServiceProvider sp)

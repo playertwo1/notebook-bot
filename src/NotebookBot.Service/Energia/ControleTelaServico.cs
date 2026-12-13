@@ -1,6 +1,7 @@
 using NotebookBot.Core;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Service.Energia;
 
@@ -12,6 +13,7 @@ public sealed class ControleTelaServico : IControleTela
 {
     private readonly Func<ComandoSessaoIpc, CancellationToken, Task<EventoSessaoIpc?>>? _despacharIpcAsync;
     private readonly IRelogio _relogio;
+    private readonly ISinalPainel? _sinalPainel;
     private readonly object _trava = new();
 
     private bool _telaApagada;
@@ -24,10 +26,12 @@ public sealed class ControleTelaServico : IControleTela
 
     public ControleTelaServico(
         Func<ComandoSessaoIpc, CancellationToken, Task<EventoSessaoIpc?>>? despacharIpcAsync = null,
-        IRelogio? relogio = null)
+        IRelogio? relogio = null,
+        ISinalPainel? sinalPainel = null)
     {
         _despacharIpcAsync = despacharIpcAsync;
         _relogio = relogio ?? new RelogioSistema();
+        _sinalPainel = sinalPainel;
     }
 
     public async Task<EstadoTela> ConsultarEstadoTelaAsync(CancellationToken cancellationToken = default)
@@ -91,6 +95,7 @@ public sealed class ControleTelaServico : IControleTela
             _telaApagada = evento.TelaApagada ?? true;
         }
 
+        _sinalPainel?.Sinalizar("Tela apagada.");
         return ResultadoOperacaoEnergia.Ok(evento.ResumoSeguro, modoSimulado: evento.ModoSimulado);
     }
 
@@ -109,6 +114,7 @@ public sealed class ControleTelaServico : IControleTela
             _telaApagada = evento.TelaApagada ?? false;
         }
 
+        _sinalPainel?.Sinalizar("Tela reacesa.");
         return ResultadoOperacaoEnergia.Ok(evento.ResumoSeguro, modoSimulado: evento.ModoSimulado);
     }
 

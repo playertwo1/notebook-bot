@@ -21,7 +21,12 @@ public enum TipoMensagemIpc
     ConfirmarVinculo = 14,
     RejeitarVinculo = 15,
     RotacionarToken = 16,
-    ResultadoOperacaoVinculo = 17
+    ResultadoOperacaoVinculo = 17,
+    SolicitarPainel = 18,
+    Painel = 19,
+    SolicitarAcaoPainel = 20,
+    ResultadoAcaoPainel = 21,
+    PainelInvalidado = 22
 }
 
 public enum EstadoOperacionalServico
@@ -279,3 +284,9 @@ public sealed record ResultadoOperacaoVinculoIpc(
     bool Sucesso,
     string MensagemSeguraPtBr,
     StatusVinculoIpc? StatusAtualizado);
+
+/// <summary>Pedido de fotografia do painel. A resposta é <c>PainelServicoIpc</c> (tipo Painel).</summary>
+public sealed record SolicitarPainelIpc(DateTimeOffset SolicitadoEmUtc);
+
+/// <summary>Aviso do serviço de que o painel mudou. Enviado sem resposta, com debounce de 2 s.</summary>
+public sealed record PainelInvalidadoIpc(string MotivoPtBr, DateTimeOffset OcorridoEmUtc);

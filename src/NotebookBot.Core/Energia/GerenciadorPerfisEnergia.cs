@@ -1,4 +1,5 @@
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Core.Energia;
 
@@ -25,15 +26,17 @@ public sealed class GerenciadorPerfisEnergia
     private readonly object _trava = new();
     private readonly SemaphoreSlim _aplicacao = new(1, 1);
     private readonly Dictionary<string, PerfilEnergia> _perfis = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ISinalPainel? _sinalPainel;
 
     private string _perfilAtivoId = "equilibrado";
     private ModoPrecedenciaPerfil _modoPrecedencia = ModoPrecedenciaPerfil.ManualPrevalece;
     private bool _inteligenteHabilitado;
 
-    public GerenciadorPerfisEnergia(IControleTela controleTela, IControleEnergia controleEnergia)
+    public GerenciadorPerfisEnergia(IControleTela controleTela, IControleEnergia controleEnergia, ISinalPainel? sinalPainel = null)
     {
         _controleTela = controleTela ?? throw new ArgumentNullException(nameof(controleTela));
         _controleEnergia = controleEnergia ?? throw new ArgumentNullException(nameof(controleEnergia));
+        _sinalPainel = sinalPainel;
 
         foreach (var perfil in CriarPerfisBase())
         {
@@ -334,6 +337,7 @@ public sealed class GerenciadorPerfisEnergia
             }
         }
 
+        _sinalPainel?.Sinalizar($"Perfil '{perfil.Nome}' aplicado.");
         var notaInteligente = !origemAutomatica && InteligenteHabilitado
             ? " Seleção manual prevalece até reativar /inteligente."
             : string.Empty;

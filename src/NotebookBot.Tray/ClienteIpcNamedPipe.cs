@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Security.Principal;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Tray;
 
@@ -39,6 +40,9 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
     private Task? _tarefaLeitura;
     private long _sequenciaPing;
     private int _disposed;
+
+    /// <summary>Disparado quando o serviço avisa que o painel mudou (PainelInvalidado, com debounce no serviço).</summary>
+    public event Action? PainelInvalidado;
 
     public ClienteIpcNamedPipe(
         OpcoesIpcCliente opcoes,
@@ -256,6 +260,27 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
         return EnquadramentoIpc.DesserializarPayload<EstadoServicoIpc>(resposta);
     }
 
+    public Task<PainelServicoIpc> ObterPainelAsync(CancellationToken cancellationToken)
+    {
+        return EnviarRequisicaoTipadaAsync<SolicitarPainelIpc, PainelServicoIpc>(
+            TipoMensagemIpc.SolicitarPainel,
+            new SolicitarPainelIpc(_relogio.AgoraUtc),
+            TipoMensagemIpc.Painel,
+            cancellationToken);
+    }
+
+    public Task<ResultadoAcaoPainelIpc> ExecutarAcaoPainelAsync(
+        SolicitacaoAcaoPainelIpc solicitacao,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(solicitacao);
+        return EnviarRequisicaoTipadaAsync<SolicitacaoAcaoPainelIpc, ResultadoAcaoPainelIpc>(
+            TipoMensagemIpc.SolicitarAcaoPainel,
+            solicitacao,
+            TipoMensagemIpc.ResultadoAcaoPainel,
+            cancellationToken);
+    }
+
     public async Task<StatusVinculoIpc> SolicitarStatusVinculoAsync(CancellationToken cancellationToken)
     {
         return await EnviarRequisicaoTipadaAsync<SolicitarStatusVinculoIpc, StatusVinculoIpc>(
@@ -404,6 +429,12 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
                 _relogio.AgoraUtc,
                 correlacaoId: envelope.CorrelacaoId);
             await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (envelope.Tipo == TipoMensagemIpc.PainelInvalidado)
+        {
+            PainelInvalidado?.Invoke();
             return;
         }
 

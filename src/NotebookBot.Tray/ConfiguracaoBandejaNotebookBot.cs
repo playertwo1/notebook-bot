@@ -62,6 +62,7 @@ public static class ConfiguracaoBandejaNotebookBot
             sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<ConfiguradorCaminhosExecutaveisLocais>()));
         services.AddSingleton<GerenciadorConexaoIpcBandeja>();
+        services.AddSingleton<IClientePainelBandeja, ClientePainelBandejaIpc>();
         services.AddTransient<MainWindow>();
 
         // Painel N8: cliente IPC real é registrado pela camada IPC; sem ele, a interface mostra "sem conexão".
