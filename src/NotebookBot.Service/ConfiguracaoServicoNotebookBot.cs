@@ -7,6 +7,7 @@ using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telemetria;
@@ -14,6 +15,7 @@ using NotebookBot.Core.Telegram;
 using NotebookBot.Service.Aplicativos;
 using NotebookBot.Service.Automacoes;
 using NotebookBot.Service.Energia;
+using NotebookBot.Service.Historico;
 using NotebookBot.Service.Telemetria;
 
 namespace NotebookBot.Service;
@@ -195,6 +197,17 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IRelogio>(),
                 sp.GetRequiredService<IAgregadorTelemetria>(),
                 sp.GetRequiredService<IDetectorAtividade>()));
+        // N7: histórico local em SQLite, analítico e amostrador de 60 s com manutenção diária (N7.1, N7.2, N7.3, N7.5).
+        services.AddSingleton(OpcoesHistorico.Padrao);
+        services.AddSingleton<IRepositorioHistorico>(sp =>
+            new RepositorioHistoricoSqlite(diretorioDados, () => TimeZoneInfo.Local, sp.GetRequiredService<OpcoesHistorico>()));
+        services.AddSingleton<IAnaliticoHistorico>(sp =>
+            new AnaliticoHistorico(
+                sp.GetRequiredService<IRepositorioHistorico>(),
+                sp.GetRequiredService<IRelogio>(),
+                () => TimeZoneInfo.Local,
+                () => sp.GetRequiredService<IAgregadorTelemetria>().UltimoSnapshot,
+                sp.GetRequiredService<OpcoesHistorico>()));
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();
@@ -205,6 +218,7 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddHostedService<NotebookBotWorker>();
         services.AddHostedService<TelegramPollingWorker>();
         services.AddHostedService<ColetorTelemetriaWorker>();
+        services.AddHostedService<AmostradorHistoricoWorker>();
         services.AddHostedService<MonitorModosEnergiaWorker>();
         services.AddHostedService<MonitorAplicativosAgentesWorker>();
         services.AddHostedService<MonitorAutomacoesWorker>();
