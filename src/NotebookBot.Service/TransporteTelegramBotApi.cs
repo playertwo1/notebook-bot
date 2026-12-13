@@ -115,6 +115,135 @@ public sealed class TransporteTelegramBotApi : ITransporteTelegram, IDisposable
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<long> EnviarMensagemComBotoesRetornandoIdAsync(
+        string tokenBot,
+        long chatId,
+        string textoPtBr,
+        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenBot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(textoPtBr);
+        ArgumentNullException.ThrowIfNull(botoesInline);
+
+        var teclado = MontarTeclado(botoesInline);
+
+        return await ExecutarComProtecaoSegredoAsync(async () =>
+        {
+            using var resposta = await _httpClient.PostAsJsonAsync(
+                $"/bot{tokenBot.Trim()}/sendMessage",
+                new { chat_id = chatId, text = textoPtBr, reply_markup = new { inline_keyboard = teclado } },
+                OpcoesJson,
+                cancellationToken).ConfigureAwait(false);
+
+            resposta.EnsureSuccessStatusCode();
+            var envelope = await resposta.Content
+                .ReadFromJsonAsync<RespostaTelegram<MessageDto>>(OpcoesJson, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (envelope is not { Ok: true, Result.MessageId: > 0 })
+            {
+                throw new InvalidOperationException("Resposta inválida da API Telegram ao enviar mensagem com botões.");
+            }
+
+            return envelope.Result.MessageId;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task EditarMensagemComBotoesAsync(
+        string tokenBot,
+        long chatId,
+        long mensagemId,
+        string textoPtBr,
+        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenBot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(textoPtBr);
+        ArgumentNullException.ThrowIfNull(botoesInline);
+
+        var teclado = MontarTeclado(botoesInline);
+
+        await ExecutarComProtecaoSegredoAsync(async () =>
+        {
+            using var resposta = await _httpClient.PostAsJsonAsync(
+                $"/bot{tokenBot.Trim()}/editMessageText",
+                new
+                {
+                    chat_id = chatId,
+                    message_id = mensagemId,
+                    text = textoPtBr,
+                    reply_markup = new { inline_keyboard = teclado }
+                },
+                OpcoesJson,
+                cancellationToken).ConfigureAwait(false);
+
+            if (resposta.IsSuccessStatusCode)
+            {
+                return true;
+            }
+
+            var descricao = await LerDescricaoErroAsync(resposta, cancellationToken).ConfigureAwait(false);
+            if (descricao.Contains("message is not modified", StringComparison.OrdinalIgnoreCase))
+            {
+                // Mesmo conteúdo já exibido: a edição já está no estado desejado.
+                return true;
+            }
+
+            if (descricao.Contains("message to edit not found", StringComparison.OrdinalIgnoreCase)
+                || descricao.Contains("message to be edited not found", StringComparison.OrdinalIgnoreCase)
+                || descricao.Contains("MESSAGE_ID_INVALID", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new MensagemTelegramInexistenteException();
+            }
+
+            throw new InvalidOperationException(
+                $"Telegram recusou a edição da mensagem (HTTP {(int)resposta.StatusCode}): {SanitizadorLogSeguro.SanitizarTexto(descricao, 160)}");
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task FixarMensagemAsync(
+        string tokenBot,
+        long chatId,
+        long mensagemId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenBot);
+
+        await ExecutarComProtecaoSegredoAsync(async () =>
+        {
+            using var resposta = await _httpClient.PostAsJsonAsync(
+                $"/bot{tokenBot.Trim()}/pinChatMessage",
+                new { chat_id = chatId, message_id = mensagemId, disable_notification = true },
+                OpcoesJson,
+                cancellationToken).ConfigureAwait(false);
+
+            resposta.EnsureSuccessStatusCode();
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static object[][] MontarTeclado(IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline) =>
+        botoesInline
+            .Select(linha => linha
+                .Select(botao => (object)new { text = botao.TextoPtBr, callback_data = botao.DadosCallback })
+                .ToArray())
+            .ToArray();
+
+    private static async Task<string> LerDescricaoErroAsync(HttpResponseMessage resposta, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var corpo = await resposta.Content.ReadFromJsonAsync<RespostaErroTelegram>(OpcoesJson, cancellationToken)
+                .ConfigureAwait(false);
+            return corpo?.Description ?? string.Empty;
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
+    }
+
     public async Task ResponderCallbackAsync(
         string tokenBot,
         string callbackId,
@@ -258,7 +387,8 @@ public sealed class TransporteTelegramBotApi : ITransporteTelegram, IDisposable
                         CallbackId: null,
                         DadosCallback: null,
                         EnviadoEmUtc: enviadoEmUtc,
-                        DataMensagemOrigemUtc: enviadoEmUtc));
+                        DataMensagemOrigemUtc: enviadoEmUtc,
+                        MensagemId: item.Message.MessageId > 0 ? item.Message.MessageId : null));
                 }
                 else if (item.CallbackQuery is not null && item.CallbackQuery.From is not null)
                 {
@@ -281,7 +411,10 @@ public sealed class TransporteTelegramBotApi : ITransporteTelegram, IDisposable
                         CallbackId: item.CallbackQuery.Id,
                         DadosCallback: item.CallbackQuery.Data,
                         EnviadoEmUtc: null,
-                        DataMensagemOrigemUtc: dataMensagemOrigemUtc));
+                        DataMensagemOrigemUtc: dataMensagemOrigemUtc,
+                        MensagemId: item.CallbackQuery.Message is { MessageId: > 0 } mensagemClicada
+                            ? mensagemClicada.MessageId
+                            : null));
                 }
                 else
                 {
@@ -353,8 +486,14 @@ public sealed class TransporteTelegramBotApi : ITransporteTelegram, IDisposable
     private sealed record BotUserDto(long Id, string? Username, [property: JsonPropertyName("first_name")] string? FirstName);
     private sealed record ChatDto(long Id, string? Type);
     private sealed record UserDto(long Id, string? Username, [property: JsonPropertyName("first_name")] string? FirstName);
-    private sealed record MessageDto(long Date, ChatDto? Chat, UserDto? From, string? Text);
+    private sealed record MessageDto(
+        long Date,
+        ChatDto? Chat,
+        UserDto? From,
+        string? Text,
+        [property: JsonPropertyName("message_id")] long MessageId = 0);
     private sealed record CallbackQueryDto(string Id, UserDto? From, MessageDto? Message, string? Data);
+    private sealed record RespostaErroTelegram(string? Description);
     private sealed record UpdateDto(
         [property: JsonPropertyName("update_id")] long UpdateId,
         MessageDto? Message,

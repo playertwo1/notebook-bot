@@ -1892,6 +1892,15 @@ public sealed class N6AgendamentosProtegidosTests
     /// <summary>Decorator do transporte simulado que pode falhar no envio de mensagens simples (rede indisponível).</summary>
     private sealed class TransporteFalhavel(ITransporteTelegram interno) : ITransporteTelegram
     {
+        public Task<long> EnviarMensagemComBotoesRetornandoIdAsync(string tokenBot, long chatId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => interno.EnviarMensagemComBotoesRetornandoIdAsync(tokenBot, chatId, textoPtBr, botoesInline, cancellationToken);
+
+        public Task EditarMensagemComBotoesAsync(string tokenBot, long chatId, long mensagemId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => interno.EditarMensagemComBotoesAsync(tokenBot, chatId, mensagemId, textoPtBr, botoesInline, cancellationToken);
+
+        public Task FixarMensagemAsync(string tokenBot, long chatId, long mensagemId, CancellationToken cancellationToken = default)
+            => interno.FixarMensagemAsync(tokenBot, chatId, mensagemId, cancellationToken);
+
         public bool Falhar { get; set; }
         public int Tentativas { get; private set; }
 

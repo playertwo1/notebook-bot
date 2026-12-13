@@ -36,7 +36,8 @@ public sealed record AtualizacaoTelegram(
     string? CallbackId,
     string? DadosCallback,
     DateTimeOffset? EnviadoEmUtc,
-    DateTimeOffset? DataMensagemOrigemUtc = null);
+    DateTimeOffset? DataMensagemOrigemUtc = null,
+    long? MensagemId = null);
 
 public sealed record TentativaNaoAutorizadaTelegram(
     DateTimeOffset OcorridoEmUtc,
