@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Telemetria;
 
 namespace NotebookBot.Service.Telemetria;
@@ -14,17 +15,20 @@ public sealed partial class ColetorTelemetriaWorker : BackgroundService
     private readonly IRelogio _relogio;
     private readonly IAgregadorTelemetria _agregador;
     private readonly OpcoesColetaTelemetria _opcoes;
+    private readonly MotorAvisosTelemetria _motorAvisos;
 
     public ColetorTelemetriaWorker(
         ILogger<ColetorTelemetriaWorker> logger,
         IRelogio relogio,
         IAgregadorTelemetria agregador,
-        OpcoesColetaTelemetria opcoes)
+        OpcoesColetaTelemetria opcoes,
+        MotorAvisosTelemetria motorAvisos)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _agregador = agregador ?? throw new ArgumentNullException(nameof(agregador));
         _opcoes = opcoes ?? throw new ArgumentNullException(nameof(opcoes));
+        _motorAvisos = motorAvisos ?? throw new ArgumentNullException(nameof(motorAvisos));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -39,6 +43,15 @@ public sealed partial class ColetorTelemetriaWorker : BackgroundService
                 var snapshot = await _agregador.ColetarAgoraAsync(stoppingToken).ConfigureAwait(false);
                 var falhas = snapshot.DiagnosticosColetores.Count(d => d.Estado is EstadoColetor.Falha or EstadoColetor.Timeout);
                 LogColetaConcluida(_logger, snapshot.ColetadoEmUtc, falhas);
+
+                try
+                {
+                    await _motorAvisos.AvaliarSnapshotAsync(snapshot, stoppingToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LogErroAvaliacaoAvisos(_logger, _relogio.AgoraUtc, ex.GetType().Name);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -71,4 +84,7 @@ public sealed partial class ColetorTelemetriaWorker : BackgroundService
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Erro isolado no ciclo periódico de telemetria em {HorarioUtc:O}: {TipoExcecao}.")]
     private static partial void LogErroCicloColeta(ILogger logger, DateTimeOffset horarioUtc, string tipoExcecao);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Erro isolado na avaliação de avisos de telemetria em {HorarioUtc:O}: {TipoExcecao}.")]
+    private static partial void LogErroAvaliacaoAvisos(ILogger logger, DateTimeOffset horarioUtc, string tipoExcecao);
 }

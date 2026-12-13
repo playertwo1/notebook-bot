@@ -14,6 +14,7 @@ using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Telegram;
 using NotebookBot.Service.Aplicativos;
 using NotebookBot.Service.Automacoes;
+using NotebookBot.Service.Avisos;
 using NotebookBot.Service.Energia;
 using NotebookBot.Service.Historico;
 using NotebookBot.Service.Telemetria;
@@ -125,7 +126,9 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IRelogio>(),
                 aguardarAsync: null,
                 obterAlertaTrabalhoAtivoAsync: ct =>
-                    sp.GetRequiredService<GerenciadorAplicativosEAgentes>().GerarAlertaPreDesligamentoAsync(ct)));
+                    sp.GetRequiredService<GerenciadorAplicativosEAgentes>().GerarAlertaPreDesligamentoAsync(ct),
+                aoGerarResumoAsync: (resumo, ct) => sp.GetRequiredService<RelatoriosAvisos>().EmitirResumoAoDesligarAsync(resumo, ct),
+                aoIniciarContagemAsync: (contagem, ct) => sp.GetRequiredService<CicloVidaAvisos>().NotificarContagemIniciadaAsync(contagem, ct)));
         services.AddSingleton<IGerenciadorProcessos>(sp =>
         {
             var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
@@ -208,6 +211,32 @@ public static class ConfiguracaoServicoNotebookBot
                 () => TimeZoneInfo.Local,
                 () => sp.GetRequiredService<IAgregadorTelemetria>().UltimoSnapshot,
                 sp.GetRequiredService<OpcoesHistorico>()));
+        // N7.4: central de avisos, motor de telemetria, ciclo de vida e relatórios. Usa o histórico SQLite e o analítico
+        // registrados acima.
+        services.AddSingleton(sp => new RepositorioEstadoAvisos(diretorioDados, sp.GetRequiredService<IRelogio>()));
+        services.AddSingleton<IDestinoAvisosDono, DestinoAvisosDonoVinculado>();
+        services.AddSingleton(sp => new CentralAvisos(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<IDestinoAvisosDono>(),
+            sp.GetRequiredService<ITransporteTelegram>(),
+            sp.GetRequiredService<IRepositorioHistorico>()));
+        services.AddSingleton<ICentralAvisos>(sp => sp.GetRequiredService<CentralAvisos>());
+        services.AddSingleton(sp => new MotorAvisosTelemetria(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<ICentralAvisos>(),
+            sp.GetRequiredService<IRepositorioHistorico>(),
+            sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<OpcoesColetaTelemetria>().Limiares));
+        services.AddSingleton(sp => new CicloVidaAvisos(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<ICentralAvisos>()));
+        services.AddSingleton(sp => new RelatoriosAvisos(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<ICentralAvisos>(),
+            sp.GetRequiredService<IAnaliticoHistorico>()));
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();
@@ -222,6 +251,7 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddHostedService<MonitorModosEnergiaWorker>();
         services.AddHostedService<MonitorAplicativosAgentesWorker>();
         services.AddHostedService<MonitorAutomacoesWorker>();
+        services.AddHostedService<CicloVidaAvisosWorker>();
 
         return services;
     }

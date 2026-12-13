@@ -29,21 +29,29 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
     private readonly IRelogio _relogio;
     private readonly Func<TimeSpan, CancellationToken, Task> _aguardarAsync;
     private readonly Func<CancellationToken, Task<string>>? _obterAlertaTrabalhoAtivoAsync;
+    private readonly Func<ResumoPreDesligamento, CancellationToken, Task>? _aoGerarResumoAsync;
+    private readonly Func<ContagemEnergiaPendente, CancellationToken, Task>? _aoIniciarContagemAsync;
     private readonly object _trava = new();
 
     private ContagemEnergiaPendente? _contagemAtual;
     private CancellationTokenSource? _ctsContagemAtual;
 
+    /// <param name="aoGerarResumoAsync">Gancho de avisos (N7.4): recebe o resumo pré-desligamento (D4 item 26). Falhas são isoladas.</param>
+    /// <param name="aoIniciarContagemAsync">Gancho de avisos (N7.4): avisa desligamento/reinício agendado (D4 itens 2 e 3). Falhas são isoladas.</param>
     public GerenciadorAcoesEnergia(
         IControleEnergia controleEnergia,
         IRelogio relogio,
         Func<TimeSpan, CancellationToken, Task>? aguardarAsync = null,
-        Func<CancellationToken, Task<string>>? obterAlertaTrabalhoAtivoAsync = null)
+        Func<CancellationToken, Task<string>>? obterAlertaTrabalhoAtivoAsync = null,
+        Func<ResumoPreDesligamento, CancellationToken, Task>? aoGerarResumoAsync = null,
+        Func<ContagemEnergiaPendente, CancellationToken, Task>? aoIniciarContagemAsync = null)
     {
         _controleEnergia = controleEnergia ?? throw new ArgumentNullException(nameof(controleEnergia));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _aguardarAsync = aguardarAsync ?? Task.Delay;
         _obterAlertaTrabalhoAtivoAsync = obterAlertaTrabalhoAtivoAsync;
+        _aoGerarResumoAsync = aoGerarResumoAsync;
+        _aoIniciarContagemAsync = aoIniciarContagemAsync;
     }
 
     public event Action<ContagemEnergiaPendente, ResultadoOperacaoEnergia>? ContagemConcluida;
@@ -75,12 +83,26 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
             }
         }
 
-        return new ResumoPreDesligamento(
+        var resumo = new ResumoPreDesligamento(
             PerfilAtivo: perfilAtivo,
             ModoAutonomoAtivo: modoAutonomoAtivo,
             NaTomada: estado.NaTomada,
             NivelBateriaPercentual: estado.NivelBateriaPercentual,
             ObservacoesPtBr: obs);
+
+        if (_aoGerarResumoAsync is not null)
+        {
+            try
+            {
+                await _aoGerarResumoAsync(resumo, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // O resumo de avisos é informativo: falha nele não pode impedir a contagem de energia.
+            }
+        }
+
+        return resumo;
     }
 
     public async Task<(ResultadoOperacaoEnergia Resultado, ContagemEnergiaPendente? Contagem)> IniciarContagemRegressivaAsync(
@@ -122,6 +144,18 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         }
 
         _ = ExecutarAposPrazoNaoBloqueanteAsync(contagem.Id, cts.Token);
+
+        if (_aoIniciarContagemAsync is not null)
+        {
+            try
+            {
+                await _aoIniciarContagemAsync(contagem, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Aviso de desligamento/reinício é secundário: a contagem já está agendada.
+            }
+        }
 
         var nomeAcao = acao == TipoAcaoEnergiaCritica.Desligar ? "Desligamento" : "Reinicialização";
         return (

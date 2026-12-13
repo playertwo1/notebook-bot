@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telegram;
 
@@ -10,6 +11,7 @@ namespace NotebookBot.Service.Aplicativos;
 /// <summary>
 /// Worker periódico que executa restauração pós-reinício de aplicativos/grupos configurados,
 /// monitora quedas inesperadas, agentes sem resposta/aguardando intervenção e agendamentos individuais (N5.2, N5.4, N5.5, D5).
+/// Os alertas vão pela <see cref="ICentralAvisos"/> (N7.4) quando registrada; sem ela, seguem o envio direto legado.
 /// </summary>
 public sealed partial class MonitorAplicativosAgentesWorker : BackgroundService
 {
@@ -21,6 +23,9 @@ public sealed partial class MonitorAplicativosAgentesWorker : BackgroundService
     private readonly ICofreCredenciais _cofre;
     private readonly ITransporteTelegram _transporte;
     private readonly GerenciadorVinculoTelegram _gerenciadorVinculo;
+    private readonly ICentralAvisos? _central;
+    private readonly MotorAvisosTelemetria? _motorAvisos;
+    private readonly IGerenciadorProcessos? _processos;
 
     public MonitorAplicativosAgentesWorker(
         ILogger<MonitorAplicativosAgentesWorker> logger,
@@ -28,7 +33,10 @@ public sealed partial class MonitorAplicativosAgentesWorker : BackgroundService
         GerenciadorAplicativosEAgentes gerenciador,
         ICofreCredenciais cofre,
         ITransporteTelegram transporte,
-        GerenciadorVinculoTelegram gerenciadorVinculo)
+        GerenciadorVinculoTelegram gerenciadorVinculo,
+        ICentralAvisos? central = null,
+        MotorAvisosTelemetria? motorAvisos = null,
+        IGerenciadorProcessos? processos = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
@@ -36,6 +44,9 @@ public sealed partial class MonitorAplicativosAgentesWorker : BackgroundService
         _cofre = cofre ?? throw new ArgumentNullException(nameof(cofre));
         _transporte = transporte ?? throw new ArgumentNullException(nameof(transporte));
         _gerenciadorVinculo = gerenciadorVinculo ?? throw new ArgumentNullException(nameof(gerenciadorVinculo));
+        _central = central;
+        _motorAvisos = motorAvisos;
+        _processos = processos;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -69,7 +80,7 @@ public sealed partial class MonitorAplicativosAgentesWorker : BackgroundService
         {
             foreach (var alerta in _gerenciador.MarcarAgendamentosInterrompidos())
             {
-                await NotificarProprietarioAsync(alerta.MensagemPtBr, cancellationToken).ConfigureAwait(false);
+                await NotificarAlertaAsync(alerta, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -89,7 +100,7 @@ public sealed partial class MonitorAplicativosAgentesWorker : BackgroundService
             var resultado = await _gerenciador.RestaurarNoBootAtualAsync(cancellationToken).ConfigureAwait(false);
             if (resultado.Estado == EstadoRestauracaoBoot.Concluida && resultado.Resultado is not null)
             {
-                await NotificarProprietarioAsync(resultado.Resultado.MensagemPtBr, cancellationToken).ConfigureAwait(false);
+                await NotificarMensagemAsync(resultado.Resultado.MensagemPtBr, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -107,13 +118,65 @@ public sealed partial class MonitorAplicativosAgentesWorker : BackgroundService
             var alertas = await _gerenciador.ExecutarCicloMonitoramentoERecuperacaoAsync(cancellationToken).ConfigureAwait(false);
             foreach (var alerta in alertas)
             {
-                await NotificarProprietarioAsync(alerta.MensagemPtBr, cancellationToken).ConfigureAwait(false);
+                await NotificarAlertaAsync(alerta, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Falha no ciclo de monitoramento de aplicativos e agentes em {InstanteUtc}.", _relogio.AgoraUtc);
         }
+
+        await AvaliarConsumoAplicativosAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task AvaliarConsumoAplicativosAsync(CancellationToken cancellationToken)
+    {
+        if (_motorAvisos is null || _processos is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var processos = await _processos.ListarProcessosAutorizadosAsync(cancellationToken).ConfigureAwait(false);
+            await _motorAvisos.AvaliarAplicativosAsync(processos, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Falha ao avaliar consumo de aplicativos em {InstanteUtc}.", _relogio.AgoraUtc);
+        }
+    }
+
+    private async Task NotificarAlertaAsync(AlertaMonitoramentoAplicativo alerta, CancellationToken cancellationToken)
+    {
+        if (_central is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(alerta.MensagemPtBr))
+            {
+                await _central.EmitirAsync(ClassificadorAlertasAvisos.Classificar(alerta), cancellationToken).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        await NotificarProprietarioAsync(alerta.MensagemPtBr, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task NotificarMensagemAsync(string mensagem, CancellationToken cancellationToken)
+    {
+        if (_central is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(mensagem))
+            {
+                await _central.EmitirAsync(
+                    ClassificadorAlertasAvisos.ClassificarAutomacao(mensagem, _relogio.AgoraUtc.ToUniversalTime()),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        await NotificarProprietarioAsync(mensagem, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task NotificarProprietarioAsync(string mensagem, CancellationToken cancellationToken)
