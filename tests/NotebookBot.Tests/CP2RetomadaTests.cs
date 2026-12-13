@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telegram;
@@ -743,6 +744,8 @@ public sealed partial class CP2RetomadaTests : IDisposable
             var atraso = atrasoBackoff ?? TimeSpan.FromMilliseconds(30);
             services.AddSingleton<IRelogio>(relogio);
             services.AddSingleton(handlerHttpFake);
+            // Avisos N7 fora destes testes: não disputam o sendMessage observado nem leem a máquina real.
+            services.AddSingleton<ICentralAvisos>(new CentralAvisosDescartavelTeste());
             services.AddSingleton(new OpcoesPollingTelegram
             {
                 TimeoutLongPolling = TimeSpan.FromSeconds(2),

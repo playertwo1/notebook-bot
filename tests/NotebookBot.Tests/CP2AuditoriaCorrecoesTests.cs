@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telegram;
@@ -290,7 +291,9 @@ public sealed partial class CP2AuditoriaCorrecoesTests : IDisposable
 
             var mensagens = await AguardarCondicaoAsync(
                 () => Task.FromResult(httpFake.ObterMensagensEnviadas()),
-                lista => lista.Any(m => m.Token == TokenBot1Rotacionado),
+                // Espera a resposta específica: desde a N7 o serviço também envia o aviso de início ao dono.
+                lista => lista.Any(m => m.Token == TokenBot1Rotacionado
+                    && m.Texto.Contains("Conexão ativa", StringComparison.Ordinal)),
                 cts.Token);
 
             Assert.Contains(mensagens, m =>
@@ -773,6 +776,8 @@ public sealed partial class CP2AuditoriaCorrecoesTests : IDisposable
         {
             services.AddSingleton<IRelogio>(relogio);
             services.AddSingleton(handlerHttpFake);
+            // Avisos N7 fora destes testes: não disputam o sendMessage observado nem leem a máquina real.
+            services.AddSingleton<ICentralAvisos>(new CentralAvisosDescartavelTeste());
             services.AddSingleton(new OpcoesPollingTelegram
             {
                 TimeoutLongPolling = TimeSpan.FromSeconds(2),
