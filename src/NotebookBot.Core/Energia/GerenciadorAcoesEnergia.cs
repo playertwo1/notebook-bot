@@ -1,3 +1,5 @@
+using NotebookBot.Core.Painel;
+
 namespace NotebookBot.Core.Energia;
 
 public sealed record ResumoPreDesligamento(
@@ -32,6 +34,7 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
     private readonly Func<ContagemEnergiaPendente, CancellationToken, Task>? _aoExecutarContagemAsync;
     private readonly object _trava = new();
 
+    private readonly ISinalPainel? _sinalPainel;
     private ContagemEnergiaPendente? _contagemAtual;
     private CancellationTokenSource? _ctsContagemAtual;
 
@@ -44,13 +47,15 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         IRelogio relogio,
         Func<TimeSpan, CancellationToken, Task>? aguardarAsync = null,
         Func<CancellationToken, Task<string>>? obterAlertaTrabalhoAtivoAsync = null,
-        Func<ContagemEnergiaPendente, CancellationToken, Task>? aoExecutarContagemAsync = null)
+        Func<ContagemEnergiaPendente, CancellationToken, Task>? aoExecutarContagemAsync = null,
+        ISinalPainel? sinalPainel = null)
     {
         _controleEnergia = controleEnergia ?? throw new ArgumentNullException(nameof(controleEnergia));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _aguardarAsync = aguardarAsync ?? Task.Delay;
         _obterAlertaTrabalhoAtivoAsync = obterAlertaTrabalhoAtivoAsync;
         _aoExecutarContagemAsync = aoExecutarContagemAsync;
+        _sinalPainel = sinalPainel;
     }
 
     public event Action<ContagemEnergiaPendente, ResultadoOperacaoEnergia>? ContagemConcluida;
@@ -131,6 +136,7 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         }
 
         _ = ExecutarAposPrazoNaoBloqueanteAsync(contagem.Id, cts.Token);
+        _sinalPainel?.Sinalizar($"Contagem de {acao} iniciada.");
 
         var nomeAcao = acao == TipoAcaoEnergiaCritica.Desligar ? "Desligamento" : "Reinicialização";
         return (
@@ -169,6 +175,7 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         {
         }
 
+        _sinalPainel?.Sinalizar($"Contagem de {cancelada.Acao} cancelada.");
         return ResultadoOperacaoEnergia.Ok($"Contagem regressiva de '{cancelada.Acao}' cancelada com segurança.");
     }
 
@@ -269,6 +276,7 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
             : await _controleEnergia.ReiniciarAsync(cancellationToken).ConfigureAwait(false);
 
         ContagemConcluida?.Invoke(alvo, resultado);
+        _sinalPainel?.Sinalizar($"Contagem de {alvo.Acao} concluída.");
         return resultado;
     }
 

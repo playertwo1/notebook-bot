@@ -1,6 +1,7 @@
 using System.IO;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Tray;
 
@@ -51,6 +52,9 @@ public sealed class GerenciadorConexaoIpcBandeja : IAsyncDisposable
     }
 
     public event Action<EstadoConexaoIpcBandeja>? EstadoAlterado;
+
+    /// <summary>PainelInvalidado vindo do serviço pelo cliente conectado.</summary>
+    public event Action? PainelInvalidado;
 
     public EstadoConexaoIpcBandeja EstadoAtual => _estadoAtual;
     public int TentativasReconexao => Volatile.Read(ref _tentativasReconexao);
@@ -155,6 +159,20 @@ public sealed class GerenciadorConexaoIpcBandeja : IAsyncDisposable
         var estado = await cliente.SolicitarEstadoServicoAsync(cancellationToken).ConfigureAwait(false);
         UltimoEstadoServico = estado;
         return estado;
+    }
+
+    public async Task<PainelServicoIpc> ObterPainelAsync(CancellationToken cancellationToken)
+    {
+        var cliente = ObterClienteAtivo();
+        return await cliente.ObterPainelAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ResultadoAcaoPainelIpc> ExecutarAcaoPainelAsync(
+        SolicitacaoAcaoPainelIpc solicitacao,
+        CancellationToken cancellationToken)
+    {
+        var cliente = ObterClienteAtivo();
+        return await cliente.ExecutarAcaoPainelAsync(solicitacao, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<StatusVinculoIpc> AtualizarStatusVinculoAsync(CancellationToken cancellationToken)
@@ -263,10 +281,13 @@ public sealed class GerenciadorConexaoIpcBandeja : IAsyncDisposable
         {
             _clienteAtivo = cliente;
         }
+
+        cliente.PainelInvalidado += AoReceberPainelInvalidado;
     }
 
     private void LimparClienteAtivo(ClienteIpcNamedPipe cliente)
     {
+        cliente.PainelInvalidado -= AoReceberPainelInvalidado;
         lock (_travaCliente)
         {
             if (ReferenceEquals(_clienteAtivo, cliente))
@@ -274,6 +295,11 @@ public sealed class GerenciadorConexaoIpcBandeja : IAsyncDisposable
                 _clienteAtivo = null;
             }
         }
+    }
+
+    private void AoReceberPainelInvalidado()
+    {
+        PainelInvalidado?.Invoke();
     }
 
     private void AoGerarEventoSessao(EventoSessaoIpc evento)

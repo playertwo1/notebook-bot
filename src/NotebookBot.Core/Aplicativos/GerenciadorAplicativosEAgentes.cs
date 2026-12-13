@@ -1,4 +1,5 @@
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Core.Aplicativos;
 
@@ -7,7 +8,7 @@ namespace NotebookBot.Core.Aplicativos;
 /// políticas de inicialização/restauração, recuperação pós-falha, agendamentos individuais,
 /// monitoramento de agentes/OpenUsage e bloqueios de segurança de trabalho ativo (N5.1–N5.6, D5).
 /// </summary>
-public sealed class GerenciadorAplicativosEAgentes
+public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
 {
     public static readonly TimeSpan ValidadeConfirmacaoPadrao = AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao;
     public const int MaximoTentativasRecuperacao = 3;

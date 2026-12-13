@@ -2,6 +2,7 @@ using System.Globalization;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Core.Automacoes;
 
@@ -13,7 +14,7 @@ namespace NotebookBot.Core.Automacoes;
 /// Toda transição de estado é condicional (compare-and-set sob a trava do repositório): se o estado mudou no meio
 /// (ex.: cancelamento durante a espera do detector), a transição não ocorre e nada é executado.
 /// </summary>
-public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfirmados
+public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfirmados, IFonteAgendamentosPainel
 {
     /// <summary>Atraso máximo (serviço parado/notebook suspenso) para ainda executar sem perguntar (item 8).</summary>
     public static readonly TimeSpan ToleranciaAtraso = TimeSpan.FromMinutes(5);
@@ -56,6 +57,7 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
     private readonly SemaphoreSlim _ciclo = new(1, 1);
     private readonly Dictionary<string, PropostaAgendamento> _propostas = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Guid, ResultadoOperacaoEnergia> _resultadosContagem = [];
+    private readonly ISinalPainel? _sinalPainel;
 
     public GerenciadorAgendamentosProtegidos(
         IRepositorioAgendamentosProtegidos repositorio,
@@ -68,8 +70,10 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
         Func<bool>? obterModoAutonomoAtivo = null,
         TimeZoneInfo? fusoLocal = null,
         IProvedorInicioSistema? provedorBoot = null,
-        Func<TimeZoneInfo>? obterFuso = null)
+        Func<TimeZoneInfo>? obterFuso = null,
+        ISinalPainel? sinalPainel = null)
     {
+        _sinalPainel = sinalPainel;
         _repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _detector = detector ?? throw new ArgumentNullException(nameof(detector));
@@ -395,6 +399,7 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
             });
         }
 
+        _sinalPainel?.Sinalizar($"Agendamento {criado.IdCurto} criado.");
         return ResultadoAgendamentoProtegido.Ok(
             $"Agendamento {criado.IdCurto} criado: {Resumir(s)} Cancele com /cancelaragendamento {criado.IdCurto}.",
             criado);
@@ -533,6 +538,11 @@ public sealed class GerenciadorAgendamentosProtegidos : IFonteAgendamentosConfir
                 alvo.Id,
                 a => a.Estado != EstadoAgendamentoProtegido.Disparando,
                 a => ComTransicao(a, EstadoAgendamentoProtegido.Cancelado, "Cancelado pelo dono.", agora));
+        }
+
+        if (atualizado is not null)
+        {
+            _sinalPainel?.Sinalizar($"Agendamento {alvo.IdCurto} cancelado.");
         }
 
         return atualizado is null

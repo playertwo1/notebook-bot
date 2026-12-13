@@ -2,7 +2,9 @@ using Microsoft.Extensions.DependencyInjection;
 using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 using NotebookBot.Core.Seguranca;
+using NotebookBot.Tray.Painel;
 
 namespace NotebookBot.Tray;
 
@@ -56,6 +58,7 @@ public static class ConfiguracaoBandejaNotebookBot
             sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<ConfiguradorCaminhosExecutaveisLocais>()));
         services.AddSingleton<GerenciadorConexaoIpcBandeja>();
+        services.AddSingleton<IClientePainelBandeja, ClientePainelBandejaIpc>();
         services.AddTransient<MainWindow>();
 
         return services;

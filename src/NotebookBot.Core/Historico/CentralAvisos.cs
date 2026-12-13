@@ -1,4 +1,5 @@
 using System.Net;
+using NotebookBot.Core.Painel;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telegram;
 
@@ -54,6 +55,7 @@ public sealed class CentralAvisos : ICentralAvisos
     private readonly ITransporteTelegram _transporte;
     private readonly IRepositorioHistorico _historico;
     private readonly Action<string>? _registrarLog;
+    private readonly ISinalPainel? _sinalPainel;
     private readonly SemaphoreSlim _trava = new(1, 1);
     private readonly HashSet<Guid> _emVoo = [];
 
@@ -63,8 +65,10 @@ public sealed class CentralAvisos : ICentralAvisos
         IDestinoAvisosDono destino,
         ITransporteTelegram transporte,
         IRepositorioHistorico historico,
-        Action<string>? registrarLog = null)
+        Action<string>? registrarLog = null,
+        ISinalPainel? sinalPainel = null)
     {
+        _sinalPainel = sinalPainel;
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
         _destino = destino ?? throw new ArgumentNullException(nameof(destino));
@@ -161,6 +165,10 @@ public sealed class CentralAvisos : ICentralAvisos
 
         var resultado = await TentarEnviarAsync(item, item.MensagemPtBr, cancellationToken).ConfigureAwait(false);
         await RegistrarHistoricoAsync(aviso, cancellationToken).ConfigureAwait(false);
+        if (severidade != SeveridadeAviso.Informativo)
+        {
+            _sinalPainel?.Sinalizar($"Aviso {CatalogoAvisos.NomePtBr(aviso.Tipo)}.");
+        }
 
         return resultado.Desfecho switch
         {

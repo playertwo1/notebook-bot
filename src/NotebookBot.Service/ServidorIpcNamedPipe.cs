@@ -5,7 +5,9 @@ using System.Security.Principal;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Painel;
 using NotebookBot.Core.Telegram;
+using NotebookBot.Service.Painel;
 
 namespace NotebookBot.Service;
 
@@ -19,7 +21,14 @@ public sealed partial class ServidorIpcNamedPipe
     private readonly IResolvedorIdentidadePipe _resolvedorIdentidade;
     private readonly ILogger<ServidorIpcNamedPipe> _logger;
     private readonly GerenciadorVinculoTelegram? _gerenciadorVinculo;
+    private readonly MontadorPainelServico? _montadorPainel;
+    private readonly ProcessadorAcoesPainel? _processadorPainel;
     private readonly object _travaSessao = new();
+    private readonly object _travaPainel = new();
+    private static readonly TimeSpan IntervaloDebounceInvalidacaoPainel = TimeSpan.FromSeconds(2);
+    private bool _invalidacaoPainelAgendada;
+    private string _motivoInvalidacaoPainel = string.Empty;
+    private CancellationToken _tokenExecucao = CancellationToken.None;
     private readonly ConcurrentDictionary<long, Task> _clientesAtivos = new();
     private TaskCompletionSource<bool> _servidorProntoTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource<bool> _sessaoConectadaTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,13 +44,22 @@ public sealed partial class ServidorIpcNamedPipe
         IRelogio relogio,
         IResolvedorIdentidadePipe resolvedorIdentidade,
         ILogger<ServidorIpcNamedPipe> logger,
-        GerenciadorVinculoTelegram? gerenciadorVinculo = null)
+        GerenciadorVinculoTelegram? gerenciadorVinculo = null,
+        MontadorPainelServico? montadorPainel = null,
+        ProcessadorAcoesPainel? processadorPainel = null,
+        ISinalPainel? sinalPainel = null)
     {
         _opcoes = opcoes ?? throw new ArgumentNullException(nameof(opcoes));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _resolvedorIdentidade = resolvedorIdentidade ?? throw new ArgumentNullException(nameof(resolvedorIdentidade));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _gerenciadorVinculo = gerenciadorVinculo;
+        _montadorPainel = montadorPainel;
+        _processadorPainel = processadorPainel;
+        if (sinalPainel is not null)
+        {
+            sinalPainel.Sinalizado += AoSinalizarPainel;
+        }
     }
 
     public EstadoOperacionalServico EstadoOperacional => _estadoOperacional;
@@ -83,6 +101,7 @@ public sealed partial class ServidorIpcNamedPipe
         string nomePipe;
         SecurityIdentifier sidProprietario;
         SecurityIdentifier sidCriador;
+        _tokenExecucao = stoppingToken;
 
         try
         {
@@ -686,6 +705,39 @@ public sealed partial class ServidorIpcNamedPipe
                 break;
             }
 
+            case TipoMensagemIpc.SolicitarPainel:
+            {
+                if (_montadorPainel is null)
+                {
+                    await EnviarErroPainelIndisponivelAsync(canal, envelope.CorrelacaoId, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                var painel = await _montadorPainel.MontarAsync(cancellationToken).ConfigureAwait(false);
+                var resposta = EnquadramentoIpc.CriarEnvelope(
+                    TipoMensagemIpc.Painel,
+                    painel,
+                    _relogio.AgoraUtc,
+                    correlacaoId: envelope.CorrelacaoId);
+                await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+                break;
+            }
+
+            case TipoMensagemIpc.SolicitarAcaoPainel:
+            {
+                var solicitacao = EnquadramentoIpc.DesserializarPayload<SolicitacaoAcaoPainelIpc>(envelope);
+                var resultado = _processadorPainel is null
+                    ? new ResultadoAcaoPainelIpc(solicitacao.IdSolicitacao, false, "Controle do painel indisponível neste serviço.")
+                    : await _processadorPainel.ProcessarAsync(solicitacao, cancellationToken).ConfigureAwait(false);
+                var resposta = EnquadramentoIpc.CriarEnvelope(
+                    TipoMensagemIpc.ResultadoAcaoPainel,
+                    resultado,
+                    _relogio.AgoraUtc,
+                    correlacaoId: envelope.CorrelacaoId);
+                await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+                break;
+            }
+
             default:
             {
                 var erro = EnquadramentoIpc.CriarEnvelope(
@@ -696,6 +748,88 @@ public sealed partial class ServidorIpcNamedPipe
                 await canal.EnviarAsync(erro, cancellationToken).ConfigureAwait(false);
                 break;
             }
+        }
+    }
+
+    private async Task EnviarErroPainelIndisponivelAsync(
+        CanalBidirecionalIpc canal,
+        Guid correlacaoId,
+        CancellationToken cancellationToken)
+    {
+        var erro = EnquadramentoIpc.CriarEnvelope(
+            TipoMensagemIpc.ErroProtocolo,
+            new ErroProtocoloIpc("painel_indisponivel", "Painel do serviço não configurado neste servidor."),
+            _relogio.AgoraUtc,
+            correlacaoId: correlacaoId);
+        await canal.EnviarAsync(erro, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Rajada de sinais dentro da janela de debounce vira um único PainelInvalidado, enviado ao fim da janela.
+    /// Nunca dispara por timer: só quando um produtor sinaliza mudança.
+    /// </summary>
+    private void AoSinalizarPainel(string motivoPtBr)
+    {
+        lock (_travaPainel)
+        {
+            _motivoInvalidacaoPainel = motivoPtBr;
+            if (_invalidacaoPainelAgendada)
+            {
+                return;
+            }
+
+            _invalidacaoPainelAgendada = true;
+        }
+
+        _ = EnviarPainelInvalidadoAposDebounceAsync(_tokenExecucao);
+    }
+
+    private async Task EnviarPainelInvalidadoAposDebounceAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(IntervaloDebounceInvalidacaoPainel, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_travaPainel)
+            {
+                _invalidacaoPainelAgendada = false;
+            }
+
+            return;
+        }
+
+        string motivo;
+        lock (_travaPainel)
+        {
+            _invalidacaoPainelAgendada = false;
+            motivo = _motivoInvalidacaoPainel;
+        }
+
+        CanalBidirecionalIpc? canal;
+        lock (_travaSessao)
+        {
+            canal = _canalAtivo;
+        }
+
+        if (canal is not { EstaAtivo: true })
+        {
+            return;
+        }
+
+        var envelope = EnquadramentoIpc.CriarEnvelope(
+            TipoMensagemIpc.PainelInvalidado,
+            new PainelInvalidadoIpc(SanitizadorLogSeguro.SanitizarTexto(motivo, 200), _relogio.AgoraUtc),
+            _relogio.AgoraUtc);
+
+        try
+        {
+            await canal.EnviarAsync(envelope, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // Cliente caiu no meio do envio: ele busca o painel ao reconectar.
         }
     }
 
