@@ -4,16 +4,20 @@ using System.Windows;
 namespace NotebookBot.Tray;
 
 /// <summary>
-/// Janela mínima do painel da bandeja do Notebook Bot em pt-BR (D19, D23).
+/// Janela do painel da bandeja do Notebook Bot em pt-BR com confirmação local explícita de vínculo Telegram (D19, D23, N2.3).
 /// </summary>
 public partial class MainWindow : Window
 {
     private readonly PainelBandejaViewModel _viewModel;
+    private readonly GerenciadorConexaoIpcBandeja _gerenciadorIpc;
     private bool _encerrando;
 
-    public MainWindow(PainelBandejaViewModel viewModel)
+    public MainWindow(
+        PainelBandejaViewModel viewModel,
+        GerenciadorConexaoIpcBandeja gerenciadorIpc)
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+        _gerenciadorIpc = gerenciadorIpc ?? throw new ArgumentNullException(nameof(gerenciadorIpc));
         InitializeComponent();
         DataContext = _viewModel;
     }
@@ -40,5 +44,76 @@ public partial class MainWindow : Window
     {
         _viewModel.PainelVisivel = false;
         Hide();
+    }
+
+    private async void AoGerarDesafioVinculoClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await _gerenciadorIpc.GerarDesafioVinculoAsync(ehTrocaProprietario: false, cts.Token).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
+        {
+            // Estado exibido pelo ViewModel / indisponibilidade momentânea do serviço.
+        }
+    }
+
+    private async void AoConfirmarVinculoClick(object sender, RoutedEventArgs e)
+    {
+        var pendente = _viewModel.SolicitacaoPendente;
+        if (pendente is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await _gerenciadorIpc.ConfirmarVinculoAsync(pendente.SolicitacaoId, pendente.UserId, cts.Token).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or System.IO.IOException)
+        {
+            // Indisponibilidade momentânea do serviço; token já foi limpo do campo visual.
+        }
+    }
+
+    private async void AoRejeitarVinculoClick(object sender, RoutedEventArgs e)
+    {
+        var pendente = _viewModel.SolicitacaoPendente;
+        if (pendente is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await _gerenciadorIpc.RejeitarVinculoAsync(pendente.SolicitacaoId, cts.Token).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or System.IO.IOException)
+        {
+            // Indisponibilidade momentânea do serviço; token já foi limpo do campo visual.
+        }
+    }
+
+    private async void AoRotacionarTokenClick(object sender, RoutedEventArgs e)
+    {
+        var token = CaixaTokenBot.Password;
+        CaixaTokenBot.Clear();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return;
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await _gerenciadorIpc.RotacionarTokenAsync(token, cts.Token).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or System.IO.IOException)
+        {
+            // Indisponibilidade momentânea do serviço; token já foi limpo do campo visual.
+        }
     }
 }

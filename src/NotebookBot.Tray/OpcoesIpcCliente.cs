@@ -12,6 +12,7 @@ public sealed class OpcoesIpcCliente
     public string NomeServidor { get; set; } = ProtocoloIpc.ServidorLocalObrigatorio;
     public string NomePipe { get; set; } = ProtocoloIpc.NomePipePadrao;
     public string? SidServidorEsperado { get; set; }
+    public string? CaminhoDiretorioDados { get; set; }
     public string OrigemCliente { get; set; } = IdentidadeProduto.NomeProduto;
     public int TamanhoMaximoMensagemBytes { get; set; } = ProtocoloIpc.TamanhoMaximoMensagemPadraoBytes;
     public PoliticaTimeoutIpc PoliticaTimeout { get; set; } = PoliticaTimeoutIpc.Padrao;

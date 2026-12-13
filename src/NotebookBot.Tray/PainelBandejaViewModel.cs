@@ -2,11 +2,12 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Telegram;
 
 namespace NotebookBot.Tray;
 
 /// <summary>
-/// Modelo de visão da bandeja e painel do Notebook Bot em pt-BR (D19, D23, N1.4, N1.5).
+/// Modelo de visão da bandeja e painel do Notebook Bot em pt-BR (D19, D23, N1.4, N1.5, N2.3).
 /// </summary>
 public sealed class PainelBandejaViewModel : INotifyPropertyChanged
 {
@@ -16,6 +17,10 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
     private EstadoConexaoIpcBandeja _estadoConexaoIpc = EstadoConexaoIpcBandeja.Desconectado;
     private string _textoEstadoConexao = "Desconectado do serviço local";
     private string _resumoUltimoEventoSessao = "Nenhuma ação de sessão simulada recebida.";
+    private string _estadoVinculoTelegram = "Telegram não vinculado localmente.";
+    private string _codigoDesafioTemporario = string.Empty;
+    private string _mensagemOperacaoVinculo = string.Empty;
+    private SolicitacaoVinculoPendente? _solicitacaoPendente;
     private DateTimeOffset _ultimaAtualizacaoUtc;
     private bool _painelVisivel;
 
@@ -117,6 +122,76 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
         }
     }
 
+    public string EstadoVinculoTelegram
+    {
+        get => _estadoVinculoTelegram;
+        private set
+        {
+            if (_estadoVinculoTelegram == value)
+            {
+                return;
+            }
+
+            _estadoVinculoTelegram = value;
+            NotificarPropriedade();
+        }
+    }
+
+    public string CodigoDesafioTemporario
+    {
+        get => _codigoDesafioTemporario;
+        private set
+        {
+            if (_codigoDesafioTemporario == value)
+            {
+                return;
+            }
+
+            _codigoDesafioTemporario = value;
+            NotificarPropriedade();
+        }
+    }
+
+    public string MensagemOperacaoVinculo
+    {
+        get => _mensagemOperacaoVinculo;
+        private set
+        {
+            if (_mensagemOperacaoVinculo == value)
+            {
+                return;
+            }
+
+            _mensagemOperacaoVinculo = value;
+            NotificarPropriedade();
+        }
+    }
+
+    public SolicitacaoVinculoPendente? SolicitacaoPendente
+    {
+        get => _solicitacaoPendente;
+        private set
+        {
+            if (Equals(_solicitacaoPendente, value))
+            {
+                return;
+            }
+
+            _solicitacaoPendente = value;
+            NotificarPropriedade();
+            NotificarPropriedade(nameof(PossuiSolicitacaoPendente));
+            NotificarPropriedade(nameof(TextoSolicitacaoPendente));
+        }
+    }
+
+    public bool PossuiSolicitacaoPendente => _solicitacaoPendente is not null;
+
+    public string TextoSolicitacaoPendente => _solicitacaoPendente is null
+        ? "Nenhuma solicitação de vínculo pendente."
+        : $"Confirmar vínculo do ID {_solicitacaoPendente.UserId}" +
+          (string.IsNullOrWhiteSpace(_solicitacaoPendente.Username) ? string.Empty : $" (@{_solicitacaoPendente.Username})") +
+          (_solicitacaoPendente.EhTrocaProprietario ? " [Troca de proprietário]" : string.Empty);
+
     public void AtualizarEstadoIpc(EstadoConexaoIpcBandeja estado, string descricaoPtBr)
     {
         var textoRotulo = estado switch
@@ -147,6 +222,65 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
         ExecutarNoContextoUi(() =>
         {
             ResumoUltimoEventoSessao = SanitizadorLogSeguro.SanitizarTexto(evento.ResumoSeguro);
+            _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
+            NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
+        });
+    }
+
+    public void AtualizarStatusVinculo(StatusVinculoIpc status)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+
+        ExecutarNoContextoUi(() =>
+        {
+            EstadoVinculoTelegram = status.PossuiProprietarioVinculado
+                ? $"Proprietário vinculado: ID {status.ProprietarioUserId} (sessão v{status.VersaoSessao})"
+                : "Telegram aguardando vínculo local seguro.";
+
+            SolicitacaoPendente = status.SolicitacaoPendente;
+            if (!status.PossuiDesafioAtivo)
+            {
+                CodigoDesafioTemporario = string.Empty;
+            }
+
+            _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
+            NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
+        });
+    }
+
+    public void RegistrarDesafioGerado(DesafioVinculoGeradoIpc desafio)
+    {
+        ArgumentNullException.ThrowIfNull(desafio);
+
+        ExecutarNoContextoUi(() =>
+        {
+            CodigoDesafioTemporario = desafio.CodigoTemporario;
+            MensagemOperacaoVinculo = $"Código temporário gerado (expira em 5 min: {desafio.ExpiraEmUtc:HH:mm:ss} UTC).";
+            SolicitacaoPendente = null;
+            _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
+            NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
+        });
+    }
+
+    public void RegistrarResultadoOperacaoVinculo(ResultadoOperacaoVinculoIpc resultado)
+    {
+        ArgumentNullException.ThrowIfNull(resultado);
+
+        ExecutarNoContextoUi(() =>
+        {
+            MensagemOperacaoVinculo = SanitizadorLogSeguro.SanitizarTexto(resultado.MensagemSeguraPtBr);
+            if (resultado.StatusAtualizado is not null)
+            {
+                EstadoVinculoTelegram = resultado.StatusAtualizado.PossuiProprietarioVinculado
+                    ? $"Proprietário vinculado: ID {resultado.StatusAtualizado.ProprietarioUserId} (sessão v{resultado.StatusAtualizado.VersaoSessao})"
+                    : "Telegram aguardando vínculo local seguro.";
+                SolicitacaoPendente = resultado.StatusAtualizado.SolicitacaoPendente;
+                if (resultado.Sucesso && resultado.StatusAtualizado.PossuiProprietarioVinculado)
+                {
+                    CodigoDesafioTemporario = string.Empty;
+                }
+            }
+
             _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
             NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
         });

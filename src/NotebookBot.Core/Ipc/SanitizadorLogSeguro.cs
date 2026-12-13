@@ -56,7 +56,7 @@ public static partial class SanitizadorLogSeguro
         return $"S-...-{sufixoVisivel}";
     }
 
-    [GeneratedRegex(@"\b\d{5,}:[A-Za-z0-9_-]{10,}\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:(?<=bot)|(?<![A-Za-z0-9]))\d{5,}:[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])", RegexOptions.CultureInvariant)]
     private static partial Regex PadraoTokenBotTelegram();
 
     [GeneratedRegex(@"Bearer\s+[A-Za-z0-9\-._~+/]+=*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

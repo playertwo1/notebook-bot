@@ -5,11 +5,12 @@ using System.Security.Principal;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Telegram;
 
 namespace NotebookBot.Service;
 
 /// <summary>
-/// Servidor Named Pipe local autenticado e bidirecional do NotebookBot.Service (N1.3, N1.5, D13).
+/// Servidor Named Pipe local autenticado e bidirecional do NotebookBot.Service (N1.3, N1.5, N2.3, D13).
 /// </summary>
 public sealed partial class ServidorIpcNamedPipe
 {
@@ -17,6 +18,7 @@ public sealed partial class ServidorIpcNamedPipe
     private readonly IRelogio _relogio;
     private readonly IResolvedorIdentidadePipe _resolvedorIdentidade;
     private readonly ILogger<ServidorIpcNamedPipe> _logger;
+    private readonly GerenciadorVinculoTelegram? _gerenciadorVinculo;
     private readonly object _travaSessao = new();
     private readonly ConcurrentDictionary<long, Task> _clientesAtivos = new();
     private TaskCompletionSource<bool> _servidorProntoTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -32,12 +34,14 @@ public sealed partial class ServidorIpcNamedPipe
         OpcoesIpcServidor opcoes,
         IRelogio relogio,
         IResolvedorIdentidadePipe resolvedorIdentidade,
-        ILogger<ServidorIpcNamedPipe> logger)
+        ILogger<ServidorIpcNamedPipe> logger,
+        GerenciadorVinculoTelegram? gerenciadorVinculo = null)
     {
         _opcoes = opcoes ?? throw new ArgumentNullException(nameof(opcoes));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _resolvedorIdentidade = resolvedorIdentidade ?? throw new ArgumentNullException(nameof(resolvedorIdentidade));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _gerenciadorVinculo = gerenciadorVinculo;
     }
 
     public EstadoOperacionalServico EstadoOperacional => _estadoOperacional;
@@ -304,6 +308,7 @@ public sealed partial class ServidorIpcNamedPipe
         CancellationToken stoppingToken)
     {
         CanalBidirecionalIpc? canal = null;
+        byte[]? chaveTransitoSessao = null;
 
         try
         {
@@ -400,13 +405,34 @@ public sealed partial class ServidorIpcNamedPipe
                 return;
             }
 
+            string? chavePublicaServidorBase64 = null;
+            if (!string.IsNullOrWhiteSpace(handshake.ChavePublicaEcdhBase64))
+            {
+                try
+                {
+                    using var ecdhServidor = CriptografiaTransitoIpc.CriarParChavesEfemero();
+                    chaveTransitoSessao = CriptografiaTransitoIpc.DerivarChaveSessao(
+                        ecdhServidor,
+                        handshake.ChavePublicaEcdhBase64,
+                        handshake.SessaoClienteId);
+                    chavePublicaServidorBase64 = CriptografiaTransitoIpc.ExportarChavePublicaBase64(ecdhServidor);
+                }
+                catch (InvalidDataException ex)
+                {
+                    Interlocked.Increment(ref _totalConexoesRejeitadas);
+                    LogClienteRejeitado(_logger, "chave_transito_invalida", SanitizadorLogSeguro.SanitizarTexto(ex.Message));
+                    return;
+                }
+            }
+
             var respostaAceite = EnquadramentoIpc.CriarEnvelope(
                 TipoMensagemIpc.RespostaHandshake,
                 new RespostaHandshakeIpc(
                     Aceito: true,
                     VersaoNegociada: ProtocoloIpc.VersaoAtual,
                     CodigoResultado: "ok",
-                    MensagemSegura: "Sessão local autenticada."),
+                    MensagemSegura: "Sessão local autenticada.",
+                    ChavePublicaEcdhBase64: chavePublicaServidorBase64),
                 _relogio.AgoraUtc,
                 correlacaoId: envelopeHandshake.CorrelacaoId);
 
@@ -417,11 +443,12 @@ public sealed partial class ServidorIpcNamedPipe
                 _opcoes.PoliticaTimeout.TimeoutHandshake,
                 stoppingToken).ConfigureAwait(false);
 
+            var chaveSessaoCapturada = chaveTransitoSessao;
             canal = new CanalBidirecionalIpc(
                 pipeServer,
                 _opcoes.TamanhoMaximoMensagemBytes,
                 _opcoes.PoliticaTimeout,
-                (envelope, ct) => TratarMensagemClienteAsync(canal!, envelope, ct));
+                (envelope, ct) => TratarMensagemClienteAsync(canal!, envelope, chaveSessaoCapturada, ct));
 
             await AtivarSessaoAsync(canal).ConfigureAwait(false);
 
@@ -442,6 +469,7 @@ public sealed partial class ServidorIpcNamedPipe
         }
         finally
         {
+            CriptografiaTransitoIpc.ZerarChave(ref chaveTransitoSessao);
             try
             {
                 if (canal is not null)
@@ -460,6 +488,7 @@ public sealed partial class ServidorIpcNamedPipe
     private async Task TratarMensagemClienteAsync(
         CanalBidirecionalIpc canal,
         EnvelopeIpc envelope,
+        byte[]? chaveTransitoSessao,
         CancellationToken cancellationToken)
     {
         if (!ProtocoloIpc.EhVersaoCompativel(envelope.VersaoProtocolo))
@@ -513,6 +542,150 @@ public sealed partial class ServidorIpcNamedPipe
                 break;
             }
 
+            case TipoMensagemIpc.SolicitarStatusVinculo:
+            {
+                if (_gerenciadorVinculo is null)
+                {
+                    await EnviarErroVinculoIndisponivelAsync(canal, envelope.CorrelacaoId, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                var status = await _gerenciadorVinculo.ObterStatusAsync(cancellationToken).ConfigureAwait(false);
+                var resposta = EnquadramentoIpc.CriarEnvelope(
+                    TipoMensagemIpc.StatusVinculo,
+                    MapearStatusVinculoIpc(status),
+                    _relogio.AgoraUtc,
+                    correlacaoId: envelope.CorrelacaoId);
+                await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+                break;
+            }
+
+            case TipoMensagemIpc.GerarDesafioVinculo:
+            {
+                if (_gerenciadorVinculo is null)
+                {
+                    await EnviarErroVinculoIndisponivelAsync(canal, envelope.CorrelacaoId, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                var pedido = EnquadramentoIpc.DesserializarPayload<GerarDesafioVinculoIpc>(envelope);
+                var desafio = _gerenciadorVinculo.GerarDesafioLocal(pedido.EhTrocaProprietario);
+                var resposta = EnquadramentoIpc.CriarEnvelope(
+                    TipoMensagemIpc.DesafioVinculoGerado,
+                    new DesafioVinculoGeradoIpc(
+                        desafio.CodigoTemporario,
+                        desafio.CriadoEmUtc,
+                        desafio.ExpiraEmUtc,
+                        desafio.EhTrocaProprietario),
+                    _relogio.AgoraUtc,
+                    correlacaoId: envelope.CorrelacaoId);
+                await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+                break;
+            }
+
+            case TipoMensagemIpc.ConfirmarVinculo:
+            {
+                if (_gerenciadorVinculo is null)
+                {
+                    await EnviarErroVinculoIndisponivelAsync(canal, envelope.CorrelacaoId, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                var pedido = EnquadramentoIpc.DesserializarPayload<ConfirmarVinculoIpc>(envelope);
+                var (sucesso, mensagem, _) = await _gerenciadorVinculo
+                    .ConfirmarVinculoLocalAsync(pedido.SolicitacaoId, pedido.UserIdEsperado, cancellationToken)
+                    .ConfigureAwait(false);
+                var statusAtual = await _gerenciadorVinculo.ObterStatusAsync(cancellationToken).ConfigureAwait(false);
+                var resposta = EnquadramentoIpc.CriarEnvelope(
+                    TipoMensagemIpc.ResultadoOperacaoVinculo,
+                    new ResultadoOperacaoVinculoIpc(sucesso, SanitizadorLogSeguro.SanitizarTexto(mensagem), MapearStatusVinculoIpc(statusAtual)),
+                    _relogio.AgoraUtc,
+                    correlacaoId: envelope.CorrelacaoId);
+                await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+                break;
+            }
+
+            case TipoMensagemIpc.RejeitarVinculo:
+            {
+                if (_gerenciadorVinculo is null)
+                {
+                    await EnviarErroVinculoIndisponivelAsync(canal, envelope.CorrelacaoId, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                var pedido = EnquadramentoIpc.DesserializarPayload<RejeitarVinculoIpc>(envelope);
+                var (sucesso, mensagem) = _gerenciadorVinculo.RejeitarVinculoLocal(pedido.SolicitacaoId);
+                var statusAtual = await _gerenciadorVinculo.ObterStatusAsync(cancellationToken).ConfigureAwait(false);
+                var resposta = EnquadramentoIpc.CriarEnvelope(
+                    TipoMensagemIpc.ResultadoOperacaoVinculo,
+                    new ResultadoOperacaoVinculoIpc(sucesso, SanitizadorLogSeguro.SanitizarTexto(mensagem), MapearStatusVinculoIpc(statusAtual)),
+                    _relogio.AgoraUtc,
+                    correlacaoId: envelope.CorrelacaoId);
+                await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+                break;
+            }
+
+            case TipoMensagemIpc.RotacionarToken:
+            {
+                if (_gerenciadorVinculo is null)
+                {
+                    await EnviarErroVinculoIndisponivelAsync(canal, envelope.CorrelacaoId, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                if (chaveTransitoSessao is null)
+                {
+                    var erroChave = EnquadramentoIpc.CriarEnvelope(
+                        TipoMensagemIpc.ErroProtocolo,
+                        new ErroProtocoloIpc(
+                            "chave_transporte_ausente",
+                            "Rotação de token exige proteção criptográfica efêmera em trânsito."),
+                        _relogio.AgoraUtc,
+                        correlacaoId: envelope.CorrelacaoId);
+                    await canal.EnviarAsync(erroChave, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                var pedido = EnquadramentoIpc.DesserializarPayload<RotacionarTokenIpc>(envelope);
+                string tokenDecifrado;
+                try
+                {
+                    tokenDecifrado = CriptografiaTransitoIpc.DecifrarSegredo(
+                        chaveTransitoSessao,
+                        pedido.NonceBase64,
+                        pedido.TokenCifradoBase64,
+                        pedido.TagAutenticacaoBase64,
+                        envelope.CorrelacaoId);
+                }
+                catch (InvalidDataException ex)
+                {
+                    var erroCripto = EnquadramentoIpc.CriarEnvelope(
+                        TipoMensagemIpc.ErroProtocolo,
+                        new ErroProtocoloIpc(
+                            "segredo_transito_invalido",
+                            SanitizadorLogSeguro.SanitizarTexto(ex.Message)),
+                        _relogio.AgoraUtc,
+                        correlacaoId: envelope.CorrelacaoId);
+                    await canal.EnviarAsync(erroCripto, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                var resultado = await _gerenciadorVinculo
+                    .RotacionarTokenLocalAsync(tokenDecifrado, cancellationToken)
+                    .ConfigureAwait(false);
+                var statusAtual = await _gerenciadorVinculo.ObterStatusAsync(cancellationToken).ConfigureAwait(false);
+                var resposta = EnquadramentoIpc.CriarEnvelope(
+                    TipoMensagemIpc.ResultadoOperacaoVinculo,
+                    new ResultadoOperacaoVinculoIpc(
+                        resultado.Sucesso,
+                        SanitizadorLogSeguro.SanitizarTexto(resultado.MensagemSeguraPtBr),
+                        MapearStatusVinculoIpc(statusAtual)),
+                    _relogio.AgoraUtc,
+                    correlacaoId: envelope.CorrelacaoId);
+                await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+                break;
+            }
+
             default:
             {
                 var erro = EnquadramentoIpc.CriarEnvelope(
@@ -524,6 +697,34 @@ public sealed partial class ServidorIpcNamedPipe
                 break;
             }
         }
+    }
+
+    private async Task EnviarErroVinculoIndisponivelAsync(
+        CanalBidirecionalIpc canal,
+        Guid correlacaoId,
+        CancellationToken cancellationToken)
+    {
+        var erro = EnquadramentoIpc.CriarEnvelope(
+            TipoMensagemIpc.ErroProtocolo,
+            new ErroProtocoloIpc("vinculo_indisponivel", "Gerenciador de vínculo Telegram não configurado neste servidor."),
+            _relogio.AgoraUtc,
+            correlacaoId: correlacaoId);
+        await canal.EnviarAsync(erro, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static StatusVinculoIpc MapearStatusVinculoIpc(StatusVinculoTelegram status)
+    {
+        return new StatusVinculoIpc(
+            PossuiTokenConfigurado: status.PossuiTokenConfigurado,
+            BotId: status.BotId,
+            BotUsername: status.BotUsername,
+            PossuiProprietarioVinculado: status.PossuiProprietarioVinculado,
+            ProprietarioUserId: status.ProprietarioUserId,
+            ProprietarioUsername: status.ProprietarioUsername,
+            VersaoSessao: status.VersaoSessao,
+            PossuiDesafioAtivo: status.PossuiDesafioAtivo,
+            DesafioExpiraEmUtc: status.DesafioExpiraEmUtc,
+            SolicitacaoPendente: status.SolicitacaoPendente);
     }
 
     private bool ClienteAutorizado(string sidCliente, SecurityIdentifier sidProprietario)

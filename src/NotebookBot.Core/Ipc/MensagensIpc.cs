@@ -12,7 +12,15 @@ public enum TipoMensagemIpc
     EstadoServico = 6,
     ComandoSessao = 7,
     EventoSessao = 8,
-    ErroProtocolo = 9
+    ErroProtocolo = 9,
+    SolicitarStatusVinculo = 10,
+    StatusVinculo = 11,
+    GerarDesafioVinculo = 12,
+    DesafioVinculoGerado = 13,
+    ConfirmarVinculo = 14,
+    RejeitarVinculo = 15,
+    RotacionarToken = 16,
+    ResultadoOperacaoVinculo = 17
 }
 
 public enum EstadoOperacionalServico
@@ -66,19 +74,25 @@ public sealed record EnvelopeIpc(
     TipoMensagemIpc Tipo,
     Guid CorrelacaoId,
     DateTimeOffset EnviadoEmUtc,
-    JsonElement Payload);
+    JsonElement Payload)
+{
+    public override string ToString() =>
+        $"EnvelopeIpc(Versao={VersaoProtocolo}, Tipo={Tipo}, CorrelacaoId={CorrelacaoId})";
+}
 
 public sealed record HandshakeIpc(
     int VersaoMinimaSuportada,
     int VersaoMaximaSuportada,
     string OrigemCliente,
-    Guid SessaoClienteId);
+    Guid SessaoClienteId,
+    string? ChavePublicaEcdhBase64 = null);
 
 public sealed record RespostaHandshakeIpc(
     bool Aceito,
     int VersaoNegociada,
     string CodigoResultado,
-    string MensagemSegura);
+    string MensagemSegura,
+    string? ChavePublicaEcdhBase64 = null);
 
 public sealed record PingIpc(
     long Sequencia,
@@ -164,3 +178,52 @@ public interface IDespachanteAcoesSessao
 {
     Task<EventoSessaoIpc> DespacharAsync(ComandoSessaoIpc comando, CancellationToken cancellationToken);
 }
+
+public sealed record SolicitarStatusVinculoIpc(
+    DateTimeOffset SolicitadoEmUtc);
+
+public sealed record StatusVinculoIpc(
+    bool PossuiTokenConfigurado,
+    long? BotId,
+    string? BotUsername,
+    bool PossuiProprietarioVinculado,
+    long? ProprietarioUserId,
+    string? ProprietarioUsername,
+    long VersaoSessao,
+    bool PossuiDesafioAtivo,
+    DateTimeOffset? DesafioExpiraEmUtc,
+    NotebookBot.Core.Telegram.SolicitacaoVinculoPendente? SolicitacaoPendente);
+
+public sealed record GerarDesafioVinculoIpc(
+    bool EhTrocaProprietario,
+    DateTimeOffset SolicitadoEmUtc);
+
+public sealed record DesafioVinculoGeradoIpc(
+    string CodigoTemporario,
+    DateTimeOffset CriadoEmUtc,
+    DateTimeOffset ExpiraEmUtc,
+    bool EhTrocaProprietario)
+{
+    public override string ToString() =>
+        $"DesafioVinculoGeradoIpc(ExpiraEmUtc={ExpiraEmUtc:O}, EhTrocaProprietario={EhTrocaProprietario})";
+}
+
+public sealed record ConfirmarVinculoIpc(
+    Guid SolicitacaoId,
+    long UserIdEsperado);
+
+public sealed record RejeitarVinculoIpc(
+    Guid SolicitacaoId);
+
+public sealed record RotacionarTokenIpc(
+    string NonceBase64,
+    string TokenCifradoBase64,
+    string TagAutenticacaoBase64)
+{
+    public override string ToString() => "RotacionarTokenIpc([protegido])";
+}
+
+public sealed record ResultadoOperacaoVinculoIpc(
+    bool Sucesso,
+    string MensagemSeguraPtBr,
+    StatusVinculoIpc? StatusAtualizado);

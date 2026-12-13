@@ -1,11 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Seguranca;
 
 namespace NotebookBot.Tray;
 
 /// <summary>
-/// Configuração isolada de dependências da bandeja WPF, sem referência ao projeto Service (D13, N1.4, N1.5).
+/// Configuração isolada de dependências da bandeja WPF, sem referência ao projeto Service (D13, N1.4, N1.5, N2.2).
 /// </summary>
 public static class ConfiguracaoBandejaNotebookBot
 {
@@ -24,7 +25,22 @@ public static class ConfiguracaoBandejaNotebookBot
         var opcoesIpc = new OpcoesIpcCliente();
         configurarIpc(opcoesIpc);
 
+        var diretorioDados = string.IsNullOrWhiteSpace(opcoesIpc.CaminhoDiretorioDados)
+            ? RepositorioConfiguracaoSegura.ObterDiretorioDadosBandejaPadrao()
+            : opcoesIpc.CaminhoDiretorioDados;
+
+        var repositorioBandeja = new RepositorioConfiguracaoSegura(diretorioDados);
+        if (string.IsNullOrWhiteSpace(opcoesIpc.SidServidorEsperado))
+        {
+            var configuracaoPersistida = repositorioBandeja.CarregarSeExistir();
+            if (!string.IsNullOrWhiteSpace(configuracaoPersistida?.SidServidorEsperado))
+            {
+                opcoesIpc.SidServidorEsperado = configuracaoPersistida.SidServidorEsperado;
+            }
+        }
+
         services.AddSingleton(opcoesIpc);
+        services.AddSingleton(repositorioBandeja);
         services.AddSingleton(DefinicaoInicializacaoBandeja.Padrao);
         services.AddSingleton<IRelogio, RelogioSistema>();
         services.AddSingleton<AvaliadorExpiracaoComandos>();

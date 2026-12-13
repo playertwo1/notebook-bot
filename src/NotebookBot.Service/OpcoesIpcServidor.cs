@@ -11,6 +11,7 @@ public sealed class OpcoesIpcServidor
     public string NomePipe { get; set; } = ProtocoloIpc.NomePipePadrao;
     public string? SidProprietarioAutorizado { get; set; }
     public string? SidCriadorServidor { get; set; }
+    public string? CaminhoDiretorioDados { get; set; }
     public bool PermitirLocalSystemComoCliente { get; set; }
     public int TamanhoMaximoMensagemBytes { get; set; } = ProtocoloIpc.TamanhoMaximoMensagemPadraoBytes;
     public PoliticaTimeoutIpc PoliticaTimeout { get; set; } = PoliticaTimeoutIpc.Padrao;

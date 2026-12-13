@@ -157,6 +157,55 @@ public sealed class GerenciadorConexaoIpcBandeja : IAsyncDisposable
         return estado;
     }
 
+    public async Task<StatusVinculoIpc> AtualizarStatusVinculoAsync(CancellationToken cancellationToken)
+    {
+        var cliente = ObterClienteAtivo();
+        var status = await cliente.SolicitarStatusVinculoAsync(cancellationToken).ConfigureAwait(false);
+        _viewModel.AtualizarStatusVinculo(status);
+        return status;
+    }
+
+    public async Task<DesafioVinculoGeradoIpc> GerarDesafioVinculoAsync(
+        bool ehTrocaProprietario,
+        CancellationToken cancellationToken)
+    {
+        var cliente = ObterClienteAtivo();
+        var desafio = await cliente.GerarDesafioVinculoAsync(ehTrocaProprietario, cancellationToken).ConfigureAwait(false);
+        _viewModel.RegistrarDesafioGerado(desafio);
+        return desafio;
+    }
+
+    public async Task<ResultadoOperacaoVinculoIpc> ConfirmarVinculoAsync(
+        Guid solicitacaoId,
+        long userIdEsperado,
+        CancellationToken cancellationToken)
+    {
+        var cliente = ObterClienteAtivo();
+        var resultado = await cliente.ConfirmarVinculoAsync(solicitacaoId, userIdEsperado, cancellationToken).ConfigureAwait(false);
+        _viewModel.RegistrarResultadoOperacaoVinculo(resultado);
+        return resultado;
+    }
+
+    public async Task<ResultadoOperacaoVinculoIpc> RejeitarVinculoAsync(
+        Guid solicitacaoId,
+        CancellationToken cancellationToken)
+    {
+        var cliente = ObterClienteAtivo();
+        var resultado = await cliente.RejeitarVinculoAsync(solicitacaoId, cancellationToken).ConfigureAwait(false);
+        _viewModel.RegistrarResultadoOperacaoVinculo(resultado);
+        return resultado;
+    }
+
+    public async Task<ResultadoOperacaoVinculoIpc> RotacionarTokenAsync(
+        string novoTokenBot,
+        CancellationToken cancellationToken)
+    {
+        var cliente = ObterClienteAtivo();
+        var resultado = await cliente.RotacionarTokenAsync(novoTokenBot, cancellationToken).ConfigureAwait(false);
+        _viewModel.RegistrarResultadoOperacaoVinculo(resultado);
+        return resultado;
+    }
+
     private async Task MonitorarSessaoConectadaAsync(ClienteIpcNamedPipe cliente, CancellationToken cancellationToken)
     {
         var tarefaLeitura = cliente.AguardarDesconexaoAsync(cancellationToken);

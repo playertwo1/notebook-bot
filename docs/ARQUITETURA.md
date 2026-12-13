@@ -1,6 +1,6 @@
 # Arquitetura — Notebook Bot
 
-**Estado:** especificação arquitetural ativa (13/12/2026). A fundação **[N0 — Fundação](roadmap/windows/N0-FUNDACAO.md)** foi **concluída em 13/12/2026 (CP0 aprovado)** com os quatro projetos `.NET 10` (`NotebookBot.Core`, `NotebookBot.Service`, `NotebookBot.Tray`, `NotebookBot.Tests`), build `Release` limpo e `10/10` testes aprovados; **[N1 — Serviço, Bandeja e IPC](roadmap/windows/N1-SERVICO-BANDEJA-IPC.md)** está **em andamento (CP1 pendente)**, ainda sem instalação de serviço Windows ou UI real operacional.
+**Estado:** especificação arquitetural ativa (13/12/2026). A fundação **[N0 — Fundação](roadmap/windows/N0-FUNDACAO.md)** foi **concluída em 13/12/2026 (CP0 aprovado)** (`10/10` testes) e **[N1 — Serviço, Bandeja e IPC](roadmap/windows/N1-SERVICO-BANDEJA-IPC.md)** foi **concluída no escopo automatizado em 13/12/2026 (CP1 aceito, `45/45` testes em `TestResults/CP1-revisao.trx`)**, sem instalação física do serviço Windows ou abertura de UI real neste host; **[N2 — Vínculo e Telegram](roadmap/windows/N2-VINCULO-TELEGRAM.md)** está **em andamento (CP2 pendente)**.
 
 **Fonte de verdade de requisitos:** [Questionário 2026-12-13](questionario/2026-12-13-notebook-bot.md) (`D1–D26`) · **Referências visuais:** [Galeria de 40 telas](referencias/telas/index.html) (**D26**).
 

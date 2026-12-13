@@ -35,6 +35,7 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
     private readonly Guid _sessaoClienteId = Guid.NewGuid();
     private NamedPipeClientStream? _pipeClient;
     private CanalBidirecionalIpc? _canal;
+    private byte[]? _chaveTransitoSessao;
     private Task? _tarefaLeitura;
     private long _sequenciaPing;
     private int _disposed;
@@ -96,13 +97,17 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
                     $"Servidor IPC impostor rejeitado: SID '{SanitizadorLogSeguro.MascararSid(identidadeServidor.SidUsuario)}' não corresponde ao esperado.");
             }
 
+            using var ecdhCliente = CriptografiaTransitoIpc.CriarParChavesEfemero();
+            var chavePublicaCliente = CriptografiaTransitoIpc.ExportarChavePublicaBase64(ecdhCliente);
+
             var handshake = EnquadramentoIpc.CriarEnvelope(
                 TipoMensagemIpc.Handshake,
                 new HandshakeIpc(
                     VersaoMinimaSuportada: ProtocoloIpc.VersaoMinimaSuportada,
                     VersaoMaximaSuportada: ProtocoloIpc.VersaoAtual,
                     OrigemCliente: SanitizadorLogSeguro.SanitizarTexto(_opcoes.OrigemCliente, 64),
-                    SessaoClienteId: _sessaoClienteId),
+                    SessaoClienteId: _sessaoClienteId,
+                    ChavePublicaEcdhBase64: chavePublicaCliente),
                 _relogio.AgoraUtc);
 
             await EnquadramentoIpc.EscreverEnvelopeAsync(
@@ -156,7 +161,17 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
                     $"Versão negociada pelo servidor ({respostaHandshake.VersaoNegociada}) não é compatível.");
             }
 
+            byte[]? chaveTransito = null;
+            if (!string.IsNullOrWhiteSpace(respostaHandshake.ChavePublicaEcdhBase64))
+            {
+                chaveTransito = CriptografiaTransitoIpc.DerivarChaveSessao(
+                    ecdhCliente,
+                    respostaHandshake.ChavePublicaEcdhBase64,
+                    _sessaoClienteId);
+            }
+
             VersaoNegociada = respostaHandshake.VersaoNegociada;
+            _chaveTransitoSessao = chaveTransito;
             _pipeClient = pipeClient;
             _canal = new CanalBidirecionalIpc(
                 pipeClient,
@@ -167,6 +182,7 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
         }
         catch
         {
+            CriptografiaTransitoIpc.ZerarChave(ref _chaveTransitoSessao);
             var canal = Interlocked.Exchange(ref _canal, null);
             Interlocked.Exchange(ref _pipeClient, null);
             _tarefaLeitura = null;
@@ -240,6 +256,123 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
         return EnquadramentoIpc.DesserializarPayload<EstadoServicoIpc>(resposta);
     }
 
+    public async Task<StatusVinculoIpc> SolicitarStatusVinculoAsync(CancellationToken cancellationToken)
+    {
+        return await EnviarRequisicaoTipadaAsync<SolicitarStatusVinculoIpc, StatusVinculoIpc>(
+            TipoMensagemIpc.SolicitarStatusVinculo,
+            new SolicitarStatusVinculoIpc(_relogio.AgoraUtc),
+            TipoMensagemIpc.StatusVinculo,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<DesafioVinculoGeradoIpc> GerarDesafioVinculoAsync(
+        bool ehTrocaProprietario,
+        CancellationToken cancellationToken)
+    {
+        return await EnviarRequisicaoTipadaAsync<GerarDesafioVinculoIpc, DesafioVinculoGeradoIpc>(
+            TipoMensagemIpc.GerarDesafioVinculo,
+            new GerarDesafioVinculoIpc(ehTrocaProprietario, _relogio.AgoraUtc),
+            TipoMensagemIpc.DesafioVinculoGerado,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ResultadoOperacaoVinculoIpc> ConfirmarVinculoAsync(
+        Guid solicitacaoId,
+        long userIdEsperado,
+        CancellationToken cancellationToken)
+    {
+        return await EnviarRequisicaoTipadaAsync<ConfirmarVinculoIpc, ResultadoOperacaoVinculoIpc>(
+            TipoMensagemIpc.ConfirmarVinculo,
+            new ConfirmarVinculoIpc(solicitacaoId, userIdEsperado),
+            TipoMensagemIpc.ResultadoOperacaoVinculo,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ResultadoOperacaoVinculoIpc> RejeitarVinculoAsync(
+        Guid solicitacaoId,
+        CancellationToken cancellationToken)
+    {
+        return await EnviarRequisicaoTipadaAsync<RejeitarVinculoIpc, ResultadoOperacaoVinculoIpc>(
+            TipoMensagemIpc.RejeitarVinculo,
+            new RejeitarVinculoIpc(solicitacaoId),
+            TipoMensagemIpc.ResultadoOperacaoVinculo,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ResultadoOperacaoVinculoIpc> RotacionarTokenAsync(
+        string novoTokenBot,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(novoTokenBot))
+        {
+            throw new ArgumentException("O token do bot Telegram não pode estar vazio.", nameof(novoTokenBot));
+        }
+
+        var canal = ObterCanalAtivo();
+        var chaveTransito = _chaveTransitoSessao;
+        if (chaveTransito is null)
+        {
+            throw new InvalidOperationException("Canal IPC não negociou chave efêmera de proteção em trânsito.");
+        }
+
+        var correlacaoId = Guid.NewGuid();
+        var (nonceBase64, tokenCifradoBase64, tagBase64) = CriptografiaTransitoIpc.CifrarSegredo(
+            chaveTransito,
+            novoTokenBot.Trim(),
+            correlacaoId);
+
+        var requisicao = EnquadramentoIpc.CriarEnvelope(
+            TipoMensagemIpc.RotacionarToken,
+            new RotacionarTokenIpc(nonceBase64, tokenCifradoBase64, tagBase64),
+            _relogio.AgoraUtc,
+            correlacaoId: correlacaoId);
+
+        var resposta = await canal.EnviarEReceberAsync(
+            requisicao,
+            _opcoes.PoliticaTimeout.TimeoutLeituraEscrita,
+            cancellationToken).ConfigureAwait(false);
+
+        if (resposta.Tipo == TipoMensagemIpc.ErroProtocolo)
+        {
+            var erro = EnquadramentoIpc.DesserializarPayload<ErroProtocoloIpc>(resposta);
+            throw new InvalidOperationException(SanitizadorLogSeguro.SanitizarTexto(erro.MensagemSegura));
+        }
+
+        if (resposta.Tipo != TipoMensagemIpc.ResultadoOperacaoVinculo)
+        {
+            throw new InvalidDataException($"Resposta inesperada para operação IPC {TipoMensagemIpc.RotacionarToken}.");
+        }
+
+        return EnquadramentoIpc.DesserializarPayload<ResultadoOperacaoVinculoIpc>(resposta);
+    }
+
+    private async Task<TResposta> EnviarRequisicaoTipadaAsync<TRequisicao, TResposta>(
+        TipoMensagemIpc tipoRequisicao,
+        TRequisicao payload,
+        TipoMensagemIpc tipoRespostaEsperado,
+        CancellationToken cancellationToken)
+    {
+        var canal = ObterCanalAtivo();
+        var requisicao = EnquadramentoIpc.CriarEnvelope(tipoRequisicao, payload, _relogio.AgoraUtc);
+        var resposta = await canal.EnviarEReceberAsync(
+            requisicao,
+            _opcoes.PoliticaTimeout.TimeoutLeituraEscrita,
+            cancellationToken).ConfigureAwait(false);
+
+        if (resposta.Tipo == TipoMensagemIpc.ErroProtocolo)
+        {
+            var erro = EnquadramentoIpc.DesserializarPayload<ErroProtocoloIpc>(resposta);
+            throw new InvalidOperationException(SanitizadorLogSeguro.SanitizarTexto(erro.MensagemSegura));
+        }
+
+        if (resposta.Tipo != tipoRespostaEsperado)
+        {
+            throw new InvalidDataException($"Resposta inesperada para operação IPC {tipoRequisicao}.");
+        }
+
+        return EnquadramentoIpc.DesserializarPayload<TResposta>(resposta);
+    }
+
     public async Task EnviarEventoSessaoAsync(EventoSessaoIpc evento, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(evento);
@@ -304,6 +437,7 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
             return;
         }
 
+        CriptografiaTransitoIpc.ZerarChave(ref _chaveTransitoSessao);
         var canal = Interlocked.Exchange(ref _canal, null);
         var pipeClient = Interlocked.Exchange(ref _pipeClient, null);
         _tarefaLeitura = null;

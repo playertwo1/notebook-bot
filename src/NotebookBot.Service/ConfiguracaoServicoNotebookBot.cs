@@ -1,13 +1,16 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Seguranca;
+using NotebookBot.Core.Telegram;
 
 namespace NotebookBot.Service;
 
 /// <summary>
-/// Configuração isolada de injeção de dependência e inicialização do NotebookBot.Service (D13, N1.2).
+/// Configuração isolada de injeção de dependência e inicialização do NotebookBot.Service (D13, N1.2, N2.2).
 /// </summary>
 public static class ConfiguracaoServicoNotebookBot
 {
@@ -26,13 +29,58 @@ public static class ConfiguracaoServicoNotebookBot
         var opcoesIpc = new OpcoesIpcServidor();
         configurarIpc(opcoesIpc);
 
+        var diretorioDados = string.IsNullOrWhiteSpace(opcoesIpc.CaminhoDiretorioDados)
+            ? RepositorioConfiguracaoSegura.ObterDiretorioDadosServicoPadrao()
+            : opcoesIpc.CaminhoDiretorioDados;
+
+        var repositorioSeguranca = new RepositorioConfiguracaoSegura(diretorioDados);
+        if (string.IsNullOrWhiteSpace(opcoesIpc.SidProprietarioAutorizado))
+        {
+            var configuracaoPersistida = repositorioSeguranca.CarregarSeExistir();
+            if (!string.IsNullOrWhiteSpace(configuracaoPersistida?.SidProprietarioAutorizado))
+            {
+                opcoesIpc.SidProprietarioAutorizado = configuracaoPersistida.SidProprietarioAutorizado;
+            }
+        }
+
         services.AddSingleton(opcoesIpc);
+        services.AddSingleton(OpcoesPollingTelegram.Padrao);
         services.AddSingleton(ConfiguracaoInstalacaoServicoWindows.Padrao);
+        services.AddSingleton(repositorioSeguranca);
+        services.AddSingleton(new RepositorioOffsetsTelegram(diretorioDados));
+        services.AddSingleton<IRepositorioOffsetsTelegram>(sp => sp.GetRequiredService<RepositorioOffsetsTelegram>());
+        services.AddSingleton(new RepositorioControleUpdatesTelegram(diretorioDados));
+        services.AddSingleton<IRepositorioControleUpdatesTelegram>(sp => sp.GetRequiredService<RepositorioControleUpdatesTelegram>());
+        services.AddSingleton<ICofreCredenciais>(_ =>
+            new CofreCredenciaisDpapi(diretorioDados, DataProtectionScope.LocalMachine));
+        services.AddSingleton<ITransporteTelegram>(sp =>
+        {
+            var httpClient = sp.GetService<HttpClient>();
+            if (httpClient is not null)
+            {
+                return new TransporteTelegramBotApi(httpClient, possuiHttpClientProprio: false);
+            }
+
+            var httpHandler = sp.GetService<HttpMessageHandler>();
+            if (httpHandler is not null)
+            {
+                return new TransporteTelegramBotApi(
+                    new HttpClient(httpHandler) { BaseAddress = new Uri("https://api.telegram.org/") },
+                    possuiHttpClientProprio: true);
+            }
+
+            return new TransporteTelegramBotApi();
+        });
         services.AddSingleton<IRelogio, RelogioSistema>();
         services.AddSingleton<AvaliadorExpiracaoComandos>();
+        services.AddSingleton<GerenciadorConfirmacoesCallback>();
+        services.AddSingleton<RoteadorComandosTelegram>();
+        services.AddSingleton<GerenciadorVinculoTelegram>();
+        services.AddSingleton<GatewayTelegram>();
         services.AddSingleton<IResolvedorIdentidadePipe, ResolvedorIdentidadePipeWindows>();
         services.AddSingleton<ServidorIpcNamedPipe>();
         services.AddHostedService<NotebookBotWorker>();
+        services.AddHostedService<TelegramPollingWorker>();
 
         return services;
     }

@@ -2,7 +2,7 @@
 
 Aplicativo Windows e bot privado no Telegram em português brasileiro para acompanhar e controlar um notebook pessoal à distância (Samsung Galaxy Book6 Pro como referência de alvo), mantendo aplicativos e agentes em execução com a tela apagada.
 
-> **Estado atual (13/12/2026):** a fase **[N0 — Fundação](docs/roadmap/windows/N0-FUNDACAO.md)** foi **concluída em 13/12/2026 (CP0 aprovado)** com solução `.NET 10`, projetos isolados (`Core`, `Service`, `Tray`, `Tests`), build `Release` limpo (`0` erros, `0` avisos) e `10/10` testes determinísticos aprovados em `TestResults/CP0.trx`. A fase **[N1 — Serviço, Bandeja e IPC](docs/roadmap/windows/N1-SERVICO-BANDEJA-IPC.md)** está **em andamento (CP1 pendente)**, ainda sem implementação do IPC/serviço, sem instalação real de serviço e sem UI real em execução; as fases **N2–N9** seguem **não iniciadas**.
+> **Estado atual (13/12/2026):** a fase **[N0 — Fundação](docs/roadmap/windows/N0-FUNDACAO.md)** foi **concluída em 13/12/2026 (CP0 aprovado)** (`10/10` testes em `TestResults/CP0.trx`) e a fase **[N1 — Serviço, Bandeja e IPC](docs/roadmap/windows/N1-SERVICO-BANDEJA-IPC.md)** foi **concluída no escopo automatizado em 13/12/2026 (CP1 aceito; `45/45` testes em `TestResults/CP1-revisao.trx`)**, mantendo pendentes as verificações físicas/instalação real do serviço Windows e abertura real de UI. A fase **[N2 — Vínculo e Telegram](docs/roadmap/windows/N2-VINCULO-TELEGRAM.md)** está **em andamento (CP2 pendente)**; as fases **N3–N9** seguem **não iniciadas**.
 
 ## Fora de escopo (D17)
 
@@ -12,9 +12,9 @@ Aplicativo Windows e bot privado no Telegram em português brasileiro para acomp
 
 | Documento | Finalidade | Estado |
 |---|---|---|
-| [ROADMAP.md](ROADMAP.md) | Índice raiz de etapas do projeto | Ativo (N0 concluída; N1 em andamento, CP1 pendente) |
+| [ROADMAP.md](ROADMAP.md) | Índice raiz de etapas do projeto | Ativo (N0–N1 concluídas no escopo automatizado; N2 em andamento, CP2 pendente) |
 | [docs/roadmap/WINDOWS.md](docs/roadmap/WINDOWS.md) | Índice curto da etapa Windows (`N0`–`N9`) | Ativo |
-| [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Arquitetura-alvo, componentes, contratos, segurança e mapa `D1–D26` | Ativo (N0 concluída; N1 em andamento) |
+| [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Arquitetura-alvo, componentes, contratos, segurança e mapa `D1–D26` | Ativo (N0–N1 concluídas no escopo automatizado; N2 em andamento) |
 | [docs/questionario/2026-12-13-notebook-bot.md](docs/questionario/2026-12-13-notebook-bot.md) | Decisões fechadas (`D1–D26`) e itens em aberto | Fonte de verdade de escopo |
 | [docs/referencias/telas/index.html](docs/referencias/telas/index.html) | Galeria visual aprovada em 13/12/2026 (40 telas, valores ilustrativos) | Aprovação visual (**D26**); código pendente |
 
@@ -23,8 +23,8 @@ Aplicativo Windows e bot privado no Telegram em português brasileiro para acomp
 | Fase | Escopo resumido | Checkpoint | Estado | Documento |
 |---|---|---|---|---|
 | **N0** | Fundação `.NET 10` Windows C# (`Core`, `Worker`, `WPF` bandeja, `xUnit`, build `Release` e regra `D20`) | CP0 | Concluída (13/12/2026) | [N0-FUNDACAO.md](docs/roadmap/windows/N0-FUNDACAO.md) |
-| **N1** | Serviço Windows automático e bandeja com IPC local seguro | CP1 | Em andamento (CP1 pendente; sem instalação ou UI real) | [N1-SERVICO-BANDEJA-IPC.md](docs/roadmap/windows/N1-SERVICO-BANDEJA-IPC.md) |
-| **N2** | Vínculo local seguro, proteção DPAPI e canal Telegram privado | CP2 | Não iniciada | [N2-VINCULO-TELEGRAM.md](docs/roadmap/windows/N2-VINCULO-TELEGRAM.md) |
+| **N1** | Serviço Windows automático e bandeja com IPC local seguro | CP1 | Concluída no escopo automatizado (13/12/2026; 45/45 TRX; sem instalação ou UI real) | [N1-SERVICO-BANDEJA-IPC.md](docs/roadmap/windows/N1-SERVICO-BANDEJA-IPC.md) |
+| **N2** | Vínculo local seguro, proteção DPAPI e canal Telegram privado | CP2 | Em andamento (CP2 pendente) | [N2-VINCULO-TELEGRAM.md](docs/roadmap/windows/N2-VINCULO-TELEGRAM.md) |
 | **N3** | Sensores locais, bateria, rede e telemetria | CP3 | Não iniciada | [N3-SENSORES.md](docs/roadmap/windows/N3-SENSORES.md) |
 | **N4** | Tela, tampa, modos (`/autonomo`, `/transporte`) e perfis de energia | CP4 | Não iniciada | [N4-ENERGIA-TAMPA-PERFIS.md](docs/roadmap/windows/N4-ENERGIA-TAMPA-PERFIS.md) |
 | **N5** | Gerenciamento de aplicativos autorizados e agentes | CP5 | Não iniciada | [N5-APPS-AGENTES.md](docs/roadmap/windows/N5-APPS-AGENTES.md) |
