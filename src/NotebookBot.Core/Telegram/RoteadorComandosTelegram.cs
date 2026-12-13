@@ -22,6 +22,11 @@ public sealed class RoteadorComandosTelegram
     public const string PrefixoConfirmacaoOff = "confirmacao_off_";
     public const string PrefixoAcaoAgendar = "agendar_";
     public const string PrefixoAcaoAutorizar = "autorizar_";
+    public const string PrefixoPainel = "painel:";
+    public const string PrefixoAcaoPainel = "painel:acao:";
+    public const string PrefixoAplicarPerfil = "aplicar_perfil_";
+    public const string PrefixoAbrirApp = "abrir_app_";
+    public const string PrefixoCancelarAgendamento = "cancelar_agendamento_";
 
     private readonly IAgregadorTelemetria? _agregadorTelemetria;
     private readonly IControleTela? _controleTela;
@@ -125,7 +130,8 @@ public sealed class RoteadorComandosTelegram
         "/relatorio",
         "/exportar",
         "/avisos",
-        "/tarifa"
+        "/tarifa",
+        "/painel"
     };
 
     public event Action<string>? ControleConfirmadoExecutado;
@@ -274,6 +280,56 @@ public sealed class RoteadorComandosTelegram
 
         acaoControle = acao;
         return true;
+    }
+
+    /// <summary>
+    /// Ação de controle pedida por um botão do painel (<c>painel:acao:&lt;acao&gt;</c>). Não executa nada: o gateway
+    /// transforma em confirmação de uso único de 60 s, como os botões <c>controle:</c>.
+    /// </summary>
+    public static bool TentarExtrairAcaoPainelCallback(string? dadosCallback, out string acaoControle)
+    {
+        acaoControle = string.Empty;
+        if (string.IsNullOrWhiteSpace(dadosCallback))
+        {
+            return false;
+        }
+
+        var normalizado = dadosCallback.Trim().ToLowerInvariant();
+        if (!normalizado.StartsWith(PrefixoAcaoPainel, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var acao = normalizado[PrefixoAcaoPainel.Length..].Trim();
+        if (!EhAcaoPainelConfirmavel(acao))
+        {
+            return false;
+        }
+
+        acaoControle = acao;
+        return true;
+    }
+
+    /// <summary>Controle por botão (catálogo <c>controle:</c>) ou por botão do painel (<c>painel:acao:</c>).</summary>
+    public static bool TentarExtrairAcaoDeControleCallback(string? dadosCallback, out string acaoControle)
+    {
+        return TentarExtrairAcaoControleCallback(dadosCallback, out acaoControle)
+            || TentarExtrairAcaoPainelCallback(dadosCallback, out acaoControle);
+    }
+
+    /// <summary>Ações do painel que exigem confirmação (perfil, app e cancelamento de agendamento).</summary>
+    public static bool EhAcaoPainelConfirmavel(string? acao)
+    {
+        var normalizada = (acao ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalizada.Length > 32)
+        {
+            return false;
+        }
+
+        return normalizada.StartsWith(PrefixoAplicarPerfil, StringComparison.Ordinal) && normalizada.Length > PrefixoAplicarPerfil.Length
+            || normalizada.StartsWith(PrefixoAbrirApp, StringComparison.Ordinal) && normalizada.Length > PrefixoAbrirApp.Length
+            || normalizada.StartsWith("fechar_app_", StringComparison.Ordinal) && normalizada.Length > "fechar_app_".Length
+            || normalizada.StartsWith(PrefixoCancelarAgendamento, StringComparison.Ordinal) && normalizada.Length > PrefixoCancelarAgendamento.Length;
     }
 
     public static bool TentarExtrairConfirmacaoCallback(
@@ -600,6 +656,23 @@ public sealed class RoteadorComandosTelegram
                     statusVinculo.ProprietarioUserId ?? 0,
                     cancellationToken).ConfigureAwait(false)).MensagemPtBr;
 
+            case var acaoPerfil when acaoPerfil.StartsWith(PrefixoAplicarPerfil, StringComparison.Ordinal):
+                if (_gerenciadorPerfis is null) return "Gerenciador de perfis não configurado.";
+                return (await _gerenciadorPerfis.AplicarPerfilAsync(
+                    acaoPerfil[PrefixoAplicarPerfil.Length..],
+                    origemAutomatica: false,
+                    cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case var acaoAbrir when acaoAbrir.StartsWith(PrefixoAbrirApp, StringComparison.Ordinal):
+                if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
+                return (await _gerenciadorAplicativos.AbrirAplicativoAsync(
+                    acaoAbrir[PrefixoAbrirApp.Length..],
+                    cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case var acaoCancelar when acaoCancelar.StartsWith(PrefixoCancelarAgendamento, StringComparison.Ordinal):
+                if (_gerenciadorAgendamentos is null) return "Agendador protegido não configurado.";
+                return _gerenciadorAgendamentos.Cancelar(acaoCancelar[PrefixoCancelarAgendamento.Length..]).MensagemPtBr;
+
             default:
                 return ExecutarControleConfirmado(acaoNormalizada, statusVinculo, quantidadeAgendamentosPreservados);
         }
@@ -750,7 +823,8 @@ public sealed class RoteadorComandosTelegram
             || normalizada.StartsWith("fechar_grupo_", StringComparison.Ordinal)
             || normalizada.StartsWith(PrefixoConfirmacaoOff, StringComparison.Ordinal)
             || normalizada.StartsWith(PrefixoAcaoAgendar, StringComparison.Ordinal)
-            || normalizada.StartsWith(PrefixoAcaoAutorizar, StringComparison.Ordinal);
+            || normalizada.StartsWith(PrefixoAcaoAutorizar, StringComparison.Ordinal)
+            || EhAcaoPainelConfirmavel(normalizada);
     }
 
     public static string ObterNomeAcaoSeguraParaLog(string? acaoControle)
@@ -769,6 +843,12 @@ public sealed class RoteadorComandosTelegram
         if (EhCallbackNavegacaoPainel(dadosCallback))
         {
             return "callback:navegacao";
+        }
+
+        if (dadosCallback is not null && dadosCallback.Trim().StartsWith(PrefixoPainel, StringComparison.OrdinalIgnoreCase)
+            && !TentarExtrairAcaoPainelCallback(dadosCallback, out _))
+        {
+            return "callback:painel";
         }
 
         if (TentarExtrairAcaoControleCallback(dadosCallback, out var acaoControle))
@@ -835,8 +915,53 @@ public sealed class RoteadorComandosTelegram
                 $"Criar agendamento protegido ({agendar[PrefixoAcaoAgendar.Length..]})",
             var autorizar when autorizar.StartsWith(PrefixoAcaoAutorizar, StringComparison.Ordinal) =>
                 $"Autorizar execução agora do agendamento ({autorizar[PrefixoAcaoAutorizar.Length..]})",
+            var aplicarPerfil when aplicarPerfil.StartsWith(PrefixoAplicarPerfil, StringComparison.Ordinal) =>
+                $"Aplicar perfil de energia ({aplicarPerfil[PrefixoAplicarPerfil.Length..]})",
+            var abrirApp when abrirApp.StartsWith(PrefixoAbrirApp, StringComparison.Ordinal) =>
+                $"Abrir aplicativo autorizado ({abrirApp[PrefixoAbrirApp.Length..]})",
+            var cancelarAg when cancelarAg.StartsWith(PrefixoCancelarAgendamento, StringComparison.Ordinal) =>
+                $"Cancelar agendamento ({cancelarAg[PrefixoCancelarAgendamento.Length..]})",
             _ => "Ação de controle desconhecida"
         };
+    }
+
+    /// <summary>Resumo de energia do painel (perfil ativo e modos), só leitura.</summary>
+    public string DescreverEnergiaPainel()
+    {
+        var perfilId = _gerenciadorPerfis?.PerfilAtivoId ?? "não configurado";
+        var nomePerfil = _gerenciadorPerfis?.ListarPerfis().FirstOrDefault(p => p.Id == perfilId)?.Nome ?? perfilId;
+        var modos = _gerenciadorModos?.ObterEstadoAtual();
+        return string.Join(
+            Environment.NewLine,
+            [
+                "Energia:",
+                $"Perfil ativo: {nomePerfil}",
+                $"Modo autônomo: {(modos?.ModoAutonomoAtivo == true ? "ativo" : "inativo")}",
+                $"Modo transporte: {(modos?.ModoTransporteAtivo == true ? "ativo" : "inativo")}",
+                "Desligar, reiniciar, suspender e hibernar pedem confirmação de uso único (60 s) antes de qualquer efeito."
+            ]);
+    }
+
+    /// <summary>Perfis de energia para os botões do painel (id e nome).</summary>
+    public IReadOnlyList<(string Id, string Nome)> ListarPerfisPainel()
+    {
+        return _gerenciadorPerfis is null
+            ? []
+            : _gerenciadorPerfis.ListarPerfis().Select(p => (p.Id, p.Nome)).ToArray();
+    }
+
+    /// <summary>Agendamentos ainda ativos (id curto e descrição) para os botões de cancelamento do painel.</summary>
+    public IReadOnlyList<(string Id, string Descricao)> ListarAgendamentosCancelaveisPainel()
+    {
+        if (_gerenciadorAgendamentos is null)
+        {
+            return [];
+        }
+
+        return _gerenciadorAgendamentos.Listar()
+            .Where(a => !a.EhTerminal)
+            .Select(a => (a.IdCurto, _gerenciadorAgendamentos.DescreverCurto(a)))
+            .ToArray();
     }
 
     private async Task<string> ProcessarComandoTampaAsync(string[] argumentos, CancellationToken cancellationToken)
@@ -1410,6 +1535,7 @@ public sealed class RoteadorComandosTelegram
                 "/relatorio [hoje|ontem|7d|mes] — Indicadores com origem, eventos e gráficos do período",
                 "/exportar <csv|pdf> [hoje|ontem|7d|mes] — Envia o relatório em CSV (UTF-8 com BOM, separador ;) ou PDF",
                 "/tarifa [valor] — Mostra ou define a tarifa R$/kWh do custo estimado (0,01 a 10,00)",
+                "/painel — Envia o painel interativo fixado nesta conversa (um só; edita o existente)",
                 "/ajuda — Exibe este menu de comandos",
                 "/vincular <codigo> — Solicita vínculo com código temporário gerado no Windows"
             ]);

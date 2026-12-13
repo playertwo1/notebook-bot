@@ -1,0 +1,98 @@
+<UserControl x:Class="NotebookBot.Tray.Views.ConfiguracoesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             TextElement.FontFamily="Segoe UI Variable, Segoe UI"
+             TextElement.Foreground="{DynamicResource PincelTexto}">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/NotebookBot.Tray;component/Themes/Comum.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="28,24,28,24">
+            <TextBlock Style="{StaticResource EstiloTituloPagina}" Text="{Binding Titulo}" />
+            <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Subtitulo}" Margin="0,4,0,16" />
+
+            <Border Style="{StaticResource EstiloCartao}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="Aparência" FontWeight="SemiBold" FontSize="15" />
+                    <TextBlock Text="{Binding TemaAtual, StringFormat='Tema atual: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,8" />
+                    <WrapPanel>
+                        <Button Style="{StaticResource EstiloBotao}" Content="Escuro"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Escuro" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Claro"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Claro" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="AMOLED"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Amoled" />
+                    </WrapPanel>
+                    <TextBlock Text="{Binding DestaqueAtual, StringFormat='Cor de destaque: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,8,0,8" />
+                    <WrapPanel>
+                        <Button Style="{StaticResource EstiloBotao}" Content="Verde padrão"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Verde" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Azul"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Azul" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Roxo"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Roxo" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Âmbar"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Ambar" />
+                    </WrapPanel>
+                    <TextBlock Text="{Binding MensagemTema}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource EstiloCartao}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock FontWeight="SemiBold" FontSize="15" Text="Vínculo do Telegram" />
+                    <TextBlock FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" Text="{Binding Vinculo.EstadoVinculoTelegram}" />
+                    <TextBlock Margin="0,4,0,0" FontFamily="Consolas" TextWrapping="Wrap" Text="{Binding Vinculo.CodigoDesafioTemporario}" />
+                    <TextBlock Margin="0,4,0,6" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.TextoSolicitacaoPendente}" />
+
+                    <WrapPanel Margin="0,0,0,8">
+                        <Button Style="{StaticResource EstiloBotao}" Content="Gerar código (5 min)" Click="AoGerarDesafioVinculoClick" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Confirmar vínculo" Click="AoConfirmarVinculoClick"
+                                IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Rejeitar" Click="AoRejeitarVinculoClick"
+                                IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
+                    </WrapPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                        <PasswordBox x:Name="CaixaTokenBot" Width="260" Margin="0,0,8,0" VerticalContentAlignment="Center" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Rotacionar token" Click="AoRotacionarTokenClick" />
+                    </StackPanel>
+
+                    <TextBlock Margin="0,4,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.MensagemOperacaoVinculo}" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource EstiloCartao}">
+                <StackPanel>
+                    <TextBlock FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"
+                               Text="Executáveis locais autorizados (.exe, somente interface local)" />
+                    <ComboBox Margin="0,8,0,8"
+                              ItemsSource="{Binding Vinculo.AplicativosAutorizados}"
+                              DisplayMemberPath="NomeExibicao"
+                              SelectedValuePath="Id"
+                              SelectedValue="{Binding Vinculo.AplicativoConfigSelecionado, Mode=TwoWay}" />
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Grid.Column="0" Margin="0,0,6,0" VerticalContentAlignment="Center"
+                                 Text="{Binding Vinculo.CaminhoExecutavelConfigurado, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button Grid.Column="1" Style="{StaticResource EstiloBotao}" Content="Procurar .exe..."
+                                Click="AoProcurarExecutavelClick" />
+                    </Grid>
+                    <WrapPanel>
+                        <Button Style="{StaticResource EstiloBotao}" Content="Salvar caminho" Click="AoSalvarCaminhoExecutavelClick" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Remover caminho" Click="AoLimparCaminhoExecutavelClick" />
+                    </WrapPanel>
+                    <TextBlock Margin="0,2,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.MensagemConfiguracaoExecutavel}" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

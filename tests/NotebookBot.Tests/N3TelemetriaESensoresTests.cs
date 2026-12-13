@@ -68,7 +68,8 @@ public sealed class N3TelemetriaESensoresTests
             new ColetorTermicoLentoSimulado(TimeSpan.FromSeconds(5)),
             new ColetorRedeSimulado(CriarRedeSintetica()),
             new ColetorSamsungSimulado(SamsungSistema.Indisponivel(EstadoColetor.Degradado, "BiosManager sem acesso")),
-            timeoutPorColetor: TimeSpan.FromMilliseconds(80));
+            // 1 s: folga para coletores instantâneos com a suíte paralela; o lento (5 s) continua estourando.
+            timeoutPorColetor: TimeSpan.FromSeconds(1));
 
         var snapshot = await agregador.ColetarAgoraAsync();
 

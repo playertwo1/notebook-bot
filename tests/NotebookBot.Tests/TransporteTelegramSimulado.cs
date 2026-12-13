@@ -14,6 +14,11 @@ internal sealed class TransporteTelegramSimulado : ITransporteTelegram
     private readonly ConcurrentQueue<(string Token, string CallbackId, string? TextoAvisoPtBr)> _callbacksRespondidos = new();
     private readonly ConcurrentQueue<(string Token, long ChatId, byte[] Png, string LegendaPtBr)> _fotosEnviadas = new();
     private readonly ConcurrentQueue<(string Token, long ChatId, byte[] Conteudo, string NomeArquivo, string LegendaPtBr)> _documentosEnviados = new();
+    private readonly ConcurrentQueue<(string Token, long ChatId, long MensagemId, string TextoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> Botoes)> _edicoes = new();
+    private readonly ConcurrentQueue<(string Token, long ChatId, long MensagemId)> _fixacoes = new();
+    private readonly ConcurrentQueue<(long ChatId, long MensagemId, string TextoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> Botoes)> _envios = new();
+    private readonly ConcurrentDictionary<(long ChatId, long MensagemId), string> _mensagensExistentes = new();
+    private long _proximoMensagemId = 1000;
 
     public void RegistrarBot(string tokenSintetico, IdentidadeBotTelegram identidade)
     {
@@ -60,6 +65,66 @@ internal sealed class TransporteTelegramSimulado : ITransporteTelegram
     {
         _mensagensEnviadas.Enqueue((tokenBot, chatId, textoPtBr));
         _mensagensComBotoes.Enqueue((tokenBot, chatId, textoPtBr, botoesInline));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Edições registradas (inclusive as que o Telegram aceitaria como "não modificada").</summary>
+    public IReadOnlyList<(string Token, long ChatId, long MensagemId, string TextoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> Botoes)> ObterEdicoes() =>
+        [.. _edicoes];
+
+    public IReadOnlyList<(string Token, long ChatId, long MensagemId)> ObterFixacoes() => [.. _fixacoes];
+
+    /// <summary>Mensagens enviadas com botões que devolveram id (painel fixado).</summary>
+    public IReadOnlyList<(long ChatId, long MensagemId, string TextoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> Botoes)> ObterEnviosComId() =>
+        [.. _envios];
+
+    /// <summary>Simula o usuário apagando uma mensagem do chat: a próxima edição dela falha como no Telegram.</summary>
+    public void RemoverMensagem(long chatId, long mensagemId)
+    {
+        _mensagensExistentes.TryRemove((chatId, mensagemId), out _);
+    }
+
+    public bool MensagemExiste(long chatId, long mensagemId) => _mensagensExistentes.ContainsKey((chatId, mensagemId));
+
+    public Task<long> EnviarMensagemComBotoesRetornandoIdAsync(
+        string tokenBot,
+        long chatId,
+        string textoPtBr,
+        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline,
+        CancellationToken cancellationToken = default)
+    {
+        var id = Interlocked.Increment(ref _proximoMensagemId);
+        _mensagensExistentes[(chatId, id)] = textoPtBr;
+        _mensagensEnviadas.Enqueue((tokenBot, chatId, textoPtBr));
+        _envios.Enqueue((chatId, id, textoPtBr, botoesInline));
+        return Task.FromResult(id);
+    }
+
+    public Task EditarMensagemComBotoesAsync(
+        string tokenBot,
+        long chatId,
+        long mensagemId,
+        string textoPtBr,
+        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline,
+        CancellationToken cancellationToken = default)
+    {
+        _edicoes.Enqueue((tokenBot, chatId, mensagemId, textoPtBr, botoesInline));
+        if (!_mensagensExistentes.ContainsKey((chatId, mensagemId)))
+        {
+            throw new MensagemTelegramInexistenteException();
+        }
+
+        _mensagensExistentes[(chatId, mensagemId)] = textoPtBr;
+        return Task.CompletedTask;
+    }
+
+    public Task FixarMensagemAsync(
+        string tokenBot,
+        long chatId,
+        long mensagemId,
+        CancellationToken cancellationToken = default)
+    {
+        _fixacoes.Enqueue((tokenBot, chatId, mensagemId));
         return Task.CompletedTask;
     }
 

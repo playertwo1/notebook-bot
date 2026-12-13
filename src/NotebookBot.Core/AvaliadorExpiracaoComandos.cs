@@ -69,8 +69,11 @@ public sealed class AvaliadorExpiracaoComandos
 
         var segundosAtraso = Math.Ceiling(atraso.TotalSeconds);
         var mensagemAviso =
-            $"Comando '{comando.NomeComando}' expirado: recebido com {segundosAtraso:0}s de atraso " +
-            $"(limite de {LimiteExpiracao.TotalSeconds:0}s) e descartado. Agendamentos confirmados permanecem preservados.";
+            $"Comando expirado (> {LimiteExpiracao.TotalSeconds:0}s).\n" +
+            $"Pedido: {comando.NomeComando} (enviado às {comando.EnviadoEmUtc.ToLocalTime():HH:mm}).\n" +
+            $"Motivo: recebido com {segundosAtraso:0}s de atraso (limite de {LimiteExpiracao.TotalSeconds:0}s).\n" +
+            "Nenhuma ação foi executada.\n" +
+            "Agendamentos confirmados permanecem preservados.";
 
         return new ResultadoAvaliacaoComando(
             Comando: comando,

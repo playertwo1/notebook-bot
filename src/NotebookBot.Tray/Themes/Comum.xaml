@@ -1,0 +1,132 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:v="clr-namespace:NotebookBot.Tray.Views">
+    <BooleanToVisibilityConverter x:Key="ConversorVisibilidade" />
+    <v:ConversorNaoNuloVisibilidade x:Key="ConversorNaoNulo" />
+    <v:ConversorVisibilidadeInversa x:Key="ConversorVisibilidadeInversa" />
+
+    <!-- Tons semanticos: o ViewModel informa o tom em Tag ("Destaque", "Azul", "Roxo", "Ambar", "Vermelho"). -->
+    <Style x:Key="EstiloTextoTom" TargetType="TextBlock">
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Destaque"><Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" /></Trigger>
+            <Trigger Property="Tag" Value="Azul"><Setter Property="Foreground" Value="{DynamicResource PincelAzul}" /></Trigger>
+            <Trigger Property="Tag" Value="Roxo"><Setter Property="Foreground" Value="{DynamicResource PincelRoxo}" /></Trigger>
+            <Trigger Property="Tag" Value="Ambar"><Setter Property="Foreground" Value="{DynamicResource PincelAmbarTexto}" /></Trigger>
+            <Trigger Property="Tag" Value="Vermelho"><Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" /></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="EstiloBordaTom" TargetType="Border">
+        <Setter Property="BorderBrush" Value="{DynamicResource PincelBorda}" />
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Destaque"><Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" /></Trigger>
+            <Trigger Property="Tag" Value="Azul"><Setter Property="BorderBrush" Value="{DynamicResource PincelAzul}" /></Trigger>
+            <Trigger Property="Tag" Value="Roxo"><Setter Property="BorderBrush" Value="{DynamicResource PincelRoxo}" /></Trigger>
+            <Trigger Property="Tag" Value="Ambar"><Setter Property="BorderBrush" Value="{DynamicResource PincelAmbar}" /></Trigger>
+            <Trigger Property="Tag" Value="Vermelho"><Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" /></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="EstiloPontoTom" TargetType="Ellipse">
+        <Setter Property="Fill" Value="{DynamicResource PincelTextoSecundario}" />
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Destaque"><Setter Property="Fill" Value="{DynamicResource PincelDestaque}" /></Trigger>
+            <Trigger Property="Tag" Value="Azul"><Setter Property="Fill" Value="{DynamicResource PincelAzul}" /></Trigger>
+            <Trigger Property="Tag" Value="Roxo"><Setter Property="Fill" Value="{DynamicResource PincelRoxo}" /></Trigger>
+            <Trigger Property="Tag" Value="Ambar"><Setter Property="Fill" Value="{DynamicResource PincelAmbar}" /></Trigger>
+            <Trigger Property="Tag" Value="Vermelho"><Setter Property="Fill" Value="{DynamicResource PincelVermelho}" /></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="EstiloGraficoTom" TargetType="v:ControleGrafico">
+        <Setter Property="Cor" Value="{DynamicResource PincelDestaque}" />
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Azul"><Setter Property="Cor" Value="{DynamicResource PincelAzul}" /></Trigger>
+            <Trigger Property="Tag" Value="Roxo"><Setter Property="Cor" Value="{DynamicResource PincelRoxo}" /></Trigger>
+            <Trigger Property="Tag" Value="Ambar"><Setter Property="Cor" Value="{DynamicResource PincelAmbar}" /></Trigger>
+            <Trigger Property="Tag" Value="Vermelho"><Setter Property="Cor" Value="{DynamicResource PincelVermelho}" /></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="EstiloBarraTom" TargetType="v:ControleBarraProgresso">
+        <Setter Property="Cor" Value="{DynamicResource PincelDestaque}" />
+        <Setter Property="Trilha" Value="{DynamicResource PincelBorda}" />
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Azul"><Setter Property="Cor" Value="{DynamicResource PincelAzul}" /></Trigger>
+            <Trigger Property="Tag" Value="Roxo"><Setter Property="Cor" Value="{DynamicResource PincelRoxo}" /></Trigger>
+            <Trigger Property="Tag" Value="Ambar"><Setter Property="Cor" Value="{DynamicResource PincelAmbar}" /></Trigger>
+            <Trigger Property="Tag" Value="Vermelho"><Setter Property="Cor" Value="{DynamicResource PincelVermelho}" /></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="EstiloCartao" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource PincelCartao}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PincelBorda}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="16" />
+    </Style>
+
+    <Style x:Key="EstiloTituloPagina" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="26" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource PincelTexto}" />
+    </Style>
+
+    <Style x:Key="EstiloRotuloSecundario" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{DynamicResource PincelTextoSecundario}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="EstiloValorGrande" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="28" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource PincelTexto}" />
+    </Style>
+
+    <Style x:Key="EstiloBotao" TargetType="Button">
+        <Setter Property="Background" Value="{DynamicResource PincelCartao}" />
+        <Setter Property="Foreground" Value="{DynamicResource PincelTexto}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PincelBorda}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="14,7" />
+        <Setter Property="Margin" Value="0,0,8,8" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <Style x:Key="EstiloBotaoPrimario" TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+        <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+        <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+    </Style>
+
+    <Style x:Key="EstiloBotaoPerigo" TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+        <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
+    </Style>
+
+    <Style x:Key="EstiloItemMenu" TargetType="ListBoxItem">
+        <Setter Property="Foreground" Value="{DynamicResource PincelTextoSecundario}" />
+        <Setter Property="Margin" Value="0,2" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Fundo" CornerRadius="8" Padding="12,8" Background="Transparent">
+                        <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Fundo" Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Fundo" Property="Background" Value="{DynamicResource PincelBorda}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

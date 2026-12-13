@@ -958,6 +958,15 @@ public sealed class N7CorrecoesAuditoriaTests
     /// <summary>Transporte que falha em toda foto e entrega o restante ao simulado.</summary>
     private sealed class TransporteFalhaFoto(ITransporteTelegram interno) : ITransporteTelegram
     {
+        public Task<long> EnviarMensagemComBotoesRetornandoIdAsync(string tokenBot, long chatId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => interno.EnviarMensagemComBotoesRetornandoIdAsync(tokenBot, chatId, textoPtBr, botoesInline, cancellationToken);
+
+        public Task EditarMensagemComBotoesAsync(string tokenBot, long chatId, long mensagemId, string textoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoesInline, CancellationToken cancellationToken = default)
+            => interno.EditarMensagemComBotoesAsync(tokenBot, chatId, mensagemId, textoPtBr, botoesInline, cancellationToken);
+
+        public Task FixarMensagemAsync(string tokenBot, long chatId, long mensagemId, CancellationToken cancellationToken = default)
+            => interno.FixarMensagemAsync(tokenBot, chatId, mensagemId, cancellationToken);
+
         public Task<IdentidadeBotTelegram> ObterIdentidadeBotAsync(string tokenBot, CancellationToken cancellationToken = default)
             => interno.ObterIdentidadeBotAsync(tokenBot, cancellationToken);
 

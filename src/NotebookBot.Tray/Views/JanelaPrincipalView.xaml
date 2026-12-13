@@ -1,0 +1,144 @@
+<UserControl x:Class="NotebookBot.Tray.Views.JanelaPrincipalView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:NotebookBot.Tray.Views"
+             xmlns:vm="clr-namespace:NotebookBot.Tray.Painel.ViewModels"
+             TextElement.FontFamily="Segoe UI Variable, Segoe UI"
+             TextElement.Foreground="{DynamicResource PincelTexto}"
+             Background="{DynamicResource PincelFundoJanela}">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/NotebookBot.Tray;component/Themes/Comum.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <DataTemplate DataType="{x:Type vm:PaginaConfiguracoesViewModel}">
+                <v:ConfiguracoesView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:PaginaBase}">
+                <v:PaginaGenericaView />
+            </DataTemplate>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="240" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Barra lateral: marca, páginas e estado do notebook. -->
+        <Border Grid.Column="0"
+                Background="{DynamicResource PincelSuperficie}"
+                BorderBrush="{DynamicResource PincelBorda}"
+                BorderThickness="0,0,1,0"
+                Padding="16">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <TextBlock Text="Notebook Bot" FontSize="18" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding ResumoDispositivo}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,2,0,0" />
+                </StackPanel>
+
+                <Border DockPanel.Dock="Bottom" Style="{StaticResource EstiloCartao}" Padding="12" Margin="0,8,0,0">
+                    <StackPanel>
+                        <TextBlock Text="ESTADO DO NOTEBOOK" FontSize="11" Style="{StaticResource EstiloRotuloSecundario}" />
+                        <TextBlock Text="{Binding EstadoResumo}" FontWeight="SemiBold" Margin="0,6,0,0" TextWrapping="Wrap" />
+                        <TextBlock Text="Apenas proprietário" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,8,0,0" />
+                        <Button Style="{StaticResource EstiloBotao}"
+                                Content="Ocultar para a bandeja"
+                                Command="{Binding OcultarCommand}"
+                                Margin="0,12,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <ListBox ItemsSource="{Binding Paginas}"
+                         SelectedItem="{Binding PaginaSelecionada, Mode=TwoWay}"
+                         DisplayMemberPath="Titulo"
+                         BorderThickness="0"
+                         Background="Transparent"
+                         ItemContainerStyle="{StaticResource EstiloItemMenu}" />
+            </DockPanel>
+        </Border>
+
+        <!-- Conteúdo: faixas de estado, cabeçalho e a página escolhida. -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0"
+                    Tag="Vermelho"
+                    Style="{StaticResource EstiloBordaTom}"
+                    Background="{DynamicResource PincelSuperficie}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14,10"
+                    Margin="24,20,24,0"
+                    Visibility="{Binding SemContato, Converter={StaticResource ConversorVisibilidade}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Notebook sem contato" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding TextoSemContato}" Style="{StaticResource EstiloRotuloSecundario}" />
+                        <TextBlock Text="Exibindo o último estado conhecido. Perda de contato não comprova desligamento."
+                                   Style="{StaticResource EstiloRotuloSecundario}" />
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            Style="{StaticResource EstiloBotaoPrimario}"
+                            Content="Tentar novamente"
+                            Command="{Binding TentarNovamenteCommand}"
+                            VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <Border Grid.Row="1"
+                    Tag="Ambar"
+                    Style="{StaticResource EstiloBordaTom}"
+                    Background="{DynamicResource PincelSuperficie}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14,8"
+                    Margin="24,12,24,0"
+                    Visibility="{Binding EhDemonstracao, Converter={StaticResource ConversorVisibilidade}}">
+                <TextBlock Text="Dados de demonstração: valores fictícios, sem conexão com o notebook." />
+            </Border>
+
+            <Border Grid.Row="2"
+                    Background="{DynamicResource PincelSuperficie}"
+                    BorderBrush="{DynamicResource PincelBorda}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14,8"
+                    Margin="24,12,24,0"
+                    Visibility="{Binding MensagemAcao, Converter={StaticResource ConversorNaoNulo}}">
+                <TextBlock Text="{Binding MensagemAcao}" TextWrapping="Wrap" />
+            </Border>
+
+            <Grid Grid.Row="3" Margin="0,0,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Margin="24,16,24,0">
+                    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                        <TextBlock Text="{Binding AtualizadoTexto}"
+                                   Style="{StaticResource EstiloRotuloSecundario}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,12,0" />
+                        <Button Style="{StaticResource EstiloBotao}"
+                                Content="Atualizar"
+                                Command="{Binding AtualizarCommand}" />
+                    </StackPanel>
+                </Grid>
+                <ContentControl Grid.Row="1"
+                                Content="{Binding PaginaSelecionada}"
+                                Margin="0,8,0,0" />
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>
