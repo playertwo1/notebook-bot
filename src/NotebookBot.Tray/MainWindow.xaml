@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{Binding Titulo}"
-        Width="480"
-        Height="440"
+        Width="520"
+        Height="580"
         ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen">
     <Grid Margin="20">
@@ -24,7 +24,8 @@
                    Foreground="DimGray"
                    Text="{Binding Subtitulo}" />
 
-        <StackPanel Grid.Row="2" VerticalAlignment="Top">
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+        <StackPanel VerticalAlignment="Top">
             <TextBlock FontWeight="SemiBold"
                        Text="{Binding TextoEstadoConexao}"
                        TextWrapping="Wrap" />
@@ -89,7 +90,46 @@
                        Foreground="DimGray"
                        Text="{Binding MensagemOperacaoVinculo}"
                        TextWrapping="Wrap" />
+
+            <Separator Margin="0,10,0,10" />
+
+            <TextBlock FontWeight="SemiBold"
+                       Text="Executáveis locais autorizados (.exe, somente interface local)"
+                       TextWrapping="Wrap" />
+            <ComboBox Margin="0,6,0,6"
+                      ItemsSource="{Binding AplicativosAutorizados}"
+                      DisplayMemberPath="NomeExibicao"
+                      SelectedValuePath="Id"
+                      SelectedValue="{Binding AplicativoConfigSelecionado, Mode=TwoWay}" />
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0"
+                         Margin="0,0,6,0"
+                         VerticalContentAlignment="Center"
+                         Text="{Binding CaminhoExecutavelConfigurado, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <Button Grid.Column="1"
+                        Padding="10,4"
+                        Click="AoProcurarExecutavelClick"
+                        Content="Procurar .exe..." />
+            </Grid>
+            <WrapPanel Margin="0,0,0,4">
+                <Button Margin="0,0,8,0"
+                        Padding="10,4"
+                        Click="AoSalvarCaminhoExecutavelClick"
+                        Content="Salvar caminho" />
+                <Button Padding="10,4"
+                        Click="AoLimparCaminhoExecutavelClick"
+                        Content="Remover caminho" />
+            </WrapPanel>
+            <TextBlock Margin="0,2,0,0"
+                       Foreground="DimGray"
+                       Text="{Binding MensagemConfiguracaoExecutavel}"
+                       TextWrapping="Wrap" />
         </StackPanel>
+        </ScrollViewer>
 
         <Button Grid.Row="3"
                 HorizontalAlignment="Right"

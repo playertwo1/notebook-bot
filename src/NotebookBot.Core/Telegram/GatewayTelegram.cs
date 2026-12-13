@@ -223,7 +223,7 @@ public sealed class GatewayTelegram
                 avaliacaoD20.AgendamentosPreservados,
                 async () =>
                 {
-                    if (RoteadorComandosTelegram.TentarObterAcaoCriticaPorComando(comandoNormalizado, out var acaoCritica))
+                    if (RoteadorComandosTelegram.TentarObterAcaoCriticaPorTextoCompleto(atualizacao.TextoMensagem, comandoNormalizado, out var acaoCritica))
                     {
                         var confirmacao = _confirmacoesCallback.GerarConfirmacao(
                             atualizacao.UserId,
@@ -232,8 +232,11 @@ public sealed class GatewayTelegram
                             acaoCritica);
 
                         var rotuloAcao = RoteadorComandosTelegram.ObterRotuloAcaoControlePtBr(acaoCritica);
+                        var avisoContextual = await _roteador.ObterAvisoContextualConfirmacaoAsync(acaoCritica, cancellationToken)
+                            .ConfigureAwait(false);
+                        var sufixoAviso = string.IsNullOrWhiteSpace(avisoContextual) ? string.Empty : $" {avisoContextual}";
                         var textoConfirmacao =
-                            $"Confirmação necessária para '{rotuloAcao}'. " +
+                            $"Confirmação necessária para '{rotuloAcao}'.{sufixoAviso} " +
                             $"Clique em Confirmar em até {_avaliadorExpiracao.LimiteExpiracao.TotalSeconds:0}s (uso único, sessão v{status.VersaoSessao}).";
 
                         IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoes =

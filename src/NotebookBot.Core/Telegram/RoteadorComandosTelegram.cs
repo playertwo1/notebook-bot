@@ -1,3 +1,4 @@
+using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Telemetria;
@@ -5,7 +6,7 @@ using NotebookBot.Core.Telemetria;
 namespace NotebookBot.Core.Telegram;
 
 /// <summary>
-/// Roteador base de comandos em pt-BR para as fases N2/N3/N4 (D3, D6, D7, D11, D17, D18, D21).
+/// Roteador base de comandos em pt-BR para as fases N2/N3/N4/N5 (D3, D5, D6, D7, D11, D17, D18, D21).
 /// Proibido conter comando de despertar remoto/WoL (D17) ou infraestrutura auxiliar (D14, D16).
 /// </summary>
 public sealed class RoteadorComandosTelegram
@@ -13,25 +14,29 @@ public sealed class RoteadorComandosTelegram
     public const string PrefixoControleCallback = "controle:";
     public const string PrefixoConfirmacaoCallback = "confirmar:";
     public const string PrefixoCancelamentoCallback = "cancelar:";
+    public const string PrefixoConfirmacaoOff = "confirmacao_off_";
 
     private readonly IAgregadorTelemetria? _agregadorTelemetria;
     private readonly IControleTela? _controleTela;
     private readonly GerenciadorModosEnergia? _gerenciadorModos;
     private readonly GerenciadorPerfisEnergia? _gerenciadorPerfis;
     private readonly GerenciadorAcoesEnergia? _gerenciadorAcoes;
+    private readonly GerenciadorAplicativosEAgentes? _gerenciadorAplicativos;
 
     public RoteadorComandosTelegram(
         IAgregadorTelemetria? agregadorTelemetria = null,
         IControleTela? controleTela = null,
         GerenciadorModosEnergia? gerenciadorModos = null,
         GerenciadorPerfisEnergia? gerenciadorPerfis = null,
-        GerenciadorAcoesEnergia? gerenciadorAcoes = null)
+        GerenciadorAcoesEnergia? gerenciadorAcoes = null,
+        GerenciadorAplicativosEAgentes? gerenciadorAplicativos = null)
     {
         _agregadorTelemetria = agregadorTelemetria;
         _controleTela = controleTela;
         _gerenciadorModos = gerenciadorModos;
         _gerenciadorPerfis = gerenciadorPerfis;
         _gerenciadorAcoes = gerenciadorAcoes;
+        _gerenciadorAplicativos = gerenciadorAplicativos;
     }
 
     private static readonly HashSet<string> AcoesControleCatalogo = new(StringComparer.Ordinal)
@@ -79,7 +84,17 @@ public sealed class RoteadorComandosTelegram
         "/hibernar",
         "/reiniciar",
         "/desligar",
-        "/cancelar"
+        "/cancelar",
+        "/apps",
+        "/abrir",
+        "/fechar",
+        "/reiniciarapp",
+        "/favoritos",
+        "/grupos",
+        "/agentes",
+        "/cotas",
+        "/agendarapp",
+        "/inicializacao"
     };
 
     public event Action<string>? ControleConfirmadoExecutado;
@@ -98,6 +113,12 @@ public sealed class RoteadorComandosTelegram
             return comandoNormalizado == "/statuscompleto"
                 ? FormatadorPainelTelemetria.FormatarStatusCompleto(statusVinculo, quantidadeAgendamentosPreservados, snapshot)
                 : FormatadorPainelTelemetria.FormatarStatusResumido(statusVinculo, quantidadeAgendamentosPreservados, snapshot);
+        }
+
+        if (comandoNormalizado is "/apps" or "/agentes" or "/cotas")
+        {
+            return await ProcessarComandoTextoAsync(comandoNormalizado, comandoNormalizado, statusVinculo, quantidadeAgendamentosPreservados, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         return ProcessarComando(comandoNormalizado, statusVinculo, quantidadeAgendamentosPreservados);
@@ -328,6 +349,36 @@ public sealed class RoteadorComandosTelegram
                 if (_gerenciadorAcoes is null) return "Gerenciador de ações de energia não configurado.";
                 return _gerenciadorAcoes.CancelarContagem().MensagemPtBr;
 
+            case "/apps":
+                return await ProcessarComandoAppsAsync(cancellationToken).ConfigureAwait(false);
+
+            case "/abrir":
+                return await ProcessarComandoAbrirAppAsync(argumentos, cancellationToken).ConfigureAwait(false);
+
+            case "/fechar":
+                return await ProcessarComandoFecharAppAsync(argumentos).ConfigureAwait(false);
+
+            case "/reiniciarapp":
+                return await ProcessarComandoReiniciarAppAsync(argumentos).ConfigureAwait(false);
+
+            case "/favoritos":
+                return await ProcessarComandoFavoritosAsync(argumentos, cancellationToken).ConfigureAwait(false);
+
+            case "/grupos":
+                return await ProcessarComandoGruposAsync(argumentos, cancellationToken).ConfigureAwait(false);
+
+            case "/agentes":
+                return await ProcessarComandoAgentesAsync(cancellationToken).ConfigureAwait(false);
+
+            case "/cotas":
+                return await ProcessarComandoCotasAsync(cancellationToken).ConfigureAwait(false);
+
+            case "/agendarapp":
+                return ProcessarComandoAgendarApp(argumentos);
+
+            case "/inicializacao":
+                return ProcessarComandoInicializacao(argumentos);
+
             default:
                 return await ProcessarComandoAsync(comandoNormalizado, statusVinculo, quantidadeAgendamentosPreservados, cancellationToken)
                     .ConfigureAwait(false);
@@ -392,6 +443,42 @@ public sealed class RoteadorComandosTelegram
                     _gerenciadorModos?.ObterEstadoAtual().ModoAutonomoAtivo ?? false,
                     cancellationToken).ConfigureAwait(false)).Resultado.MensagemPtBr;
 
+            case "fechar_favoritos":
+                if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
+                return (await _gerenciadorAplicativos.FecharFavoritosAsync(confirmacaoRecenteValida: true, cancellationToken)
+                    .ConfigureAwait(false)).MensagemPtBr;
+
+            case var acaoApp when acaoApp.StartsWith("fechar_app_", StringComparison.Ordinal):
+                if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
+                return (await _gerenciadorAplicativos.FecharAplicativoAsync(
+                    acaoApp["fechar_app_".Length..],
+                    confirmacaoRecenteValida: true,
+                    cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case var acaoReiniciar when acaoReiniciar.StartsWith("reiniciar_app_", StringComparison.Ordinal):
+                if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
+                return (await _gerenciadorAplicativos.ReiniciarAplicativoAsync(
+                    acaoReiniciar["reiniciar_app_".Length..],
+                    confirmacaoRecenteValida: true,
+                    cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case var acaoGrupo when acaoGrupo.StartsWith("fechar_grupo_", StringComparison.Ordinal):
+                if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
+                return (await _gerenciadorAplicativos.FecharGrupoAsync(
+                    acaoGrupo["fechar_grupo_".Length..],
+                    confirmacaoRecenteValida: true,
+                    cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case var acaoSemConf when acaoSemConf.StartsWith(PrefixoConfirmacaoOff, StringComparison.Ordinal):
+                if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
+                return _gerenciadorAplicativos.DefinirPoliticaAplicativo(
+                    acaoSemConf[PrefixoConfirmacaoOff.Length..],
+                    exigirConfirmacaoFechamento: false).MensagemPtBr;
+
+            case var acaoAgend when acaoAgend.StartsWith("conf_agend_", StringComparison.Ordinal):
+                if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
+                return ConfirmarAgendamentoPorPrefixo(acaoAgend["conf_agend_".Length..]);
+
             default:
                 return ExecutarControleConfirmado(acaoNormalizada, statusVinculo, quantidadeAgendamentosPreservados);
         }
@@ -439,13 +526,100 @@ public sealed class RoteadorComandosTelegram
         return !string.IsNullOrEmpty(acaoControle);
     }
 
+    public static bool TentarObterAcaoCriticaPorTextoCompleto(
+        string? textoCompleto,
+        string comandoNormalizado,
+        out string acaoControle)
+    {
+        if (TentarObterAcaoCriticaPorComando(comandoNormalizado, out acaoControle))
+        {
+            return true;
+        }
+
+        var partes = (textoCompleto ?? string.Empty).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var args = partes.Length > 1 ? partes[1..] : [];
+
+        if (comandoNormalizado == "/fechar"
+            && args.Length == 1
+            && CatalogoAplicativosAutorizados.TentarResolverPorIdentificador(args[0], out var appFechar))
+        {
+            acaoControle = $"fechar_app_{CatalogoAplicativosAutorizados.ObterDefinicao(appFechar)!.Slug}";
+            return true;
+        }
+
+        if (comandoNormalizado == "/reiniciarapp"
+            && args.Length == 1
+            && CatalogoAplicativosAutorizados.TentarResolverPorIdentificador(args[0], out var appReiniciar))
+        {
+            acaoControle = $"reiniciar_app_{CatalogoAplicativosAutorizados.ObterDefinicao(appReiniciar)!.Slug}";
+            return true;
+        }
+
+        if (comandoNormalizado == "/favoritos"
+            && args.Length == 1
+            && args[0].Equals("fechar", StringComparison.OrdinalIgnoreCase))
+        {
+            acaoControle = "fechar_favoritos";
+            return true;
+        }
+
+        if (comandoNormalizado == "/grupos"
+            && args.Length == 2
+            && args[0].Equals("fechar", StringComparison.OrdinalIgnoreCase)
+            && GerenciadorAplicativosEAgentes.TentarNormalizarNomeGrupo(args[1], out var grupoNormalizado))
+        {
+            acaoControle = $"fechar_grupo_{grupoNormalizado}";
+            return true;
+        }
+
+        if (comandoNormalizado == "/inicializacao"
+            && args.Length == 3
+            && args[1].Equals("confirmacao", StringComparison.OrdinalIgnoreCase)
+            && args[2].Trim().ToLowerInvariant() is "off" or "nao" or "não" or "0" or "desativar"
+            && CatalogoAplicativosAutorizados.TentarResolverPorIdentificador(args[0], out var appSemConfirmacao))
+        {
+            acaoControle = $"{PrefixoConfirmacaoOff}{CatalogoAplicativosAutorizados.ObterDefinicao(appSemConfirmacao)!.Slug}";
+            return true;
+        }
+
+        if (comandoNormalizado == "/agendarapp"
+            && args.Length == 2
+            && args[0].Equals("confirmar", StringComparison.OrdinalIgnoreCase)
+            && EhPrefixoHexadecimalValido(args[1]))
+        {
+            acaoControle = $"conf_agend_{args[1].Trim().ToLowerInvariant()[..Math.Min(8, args[1].Trim().Length)]}";
+            return true;
+        }
+
+        acaoControle = string.Empty;
+        return false;
+    }
+
+    public async Task<string?> ObterAvisoContextualConfirmacaoAsync(
+        string acaoControle,
+        CancellationToken cancellationToken = default)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return null;
+        }
+
+        if (acaoControle is "desligar_sistema" or "reiniciar_sistema")
+        {
+            return await _gerenciadorAplicativos.GerarAlertaPreDesligamentoAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
     public static bool EhComandoTextoMutavel(string? comandoNormalizado)
     {
         var cmd = (comandoNormalizado ?? string.Empty).Trim().ToLowerInvariant();
         return cmd is "/apagartela" or "/reacendertela" or "/bloquear" or "/brilho" or "/tempovideo"
             or "/tampa" or "/autonomo" or "/transporte"
             or "/economico" or "/equilibrado" or "/desempenho" or "/modoia" or "/noturno" or "/servidor" or "/inteligente" or "/perfis"
-            or "/suspender" or "/hibernar" or "/reiniciar" or "/desligar" or "/cancelar";
+            or "/suspender" or "/hibernar" or "/reiniciar" or "/desligar" or "/cancelar"
+            or "/abrir" or "/fechar" or "/reiniciarapp" or "/favoritos" or "/grupos" or "/agendarapp" or "/inicializacao";
     }
 
     public static bool EhAcaoControleSuportada(string? acaoControle)
@@ -455,7 +629,14 @@ public sealed class RoteadorComandosTelegram
             return false;
         }
 
-        return AcoesControleCatalogo.Contains(acaoControle.Trim().ToLowerInvariant());
+        var normalizada = acaoControle.Trim().ToLowerInvariant();
+        return AcoesControleCatalogo.Contains(normalizada)
+            || normalizada == "fechar_favoritos"
+            || normalizada.StartsWith("fechar_app_", StringComparison.Ordinal)
+            || normalizada.StartsWith("reiniciar_app_", StringComparison.Ordinal)
+            || normalizada.StartsWith("fechar_grupo_", StringComparison.Ordinal)
+            || normalizada.StartsWith(PrefixoConfirmacaoOff, StringComparison.Ordinal)
+            || normalizada.StartsWith("conf_agend_", StringComparison.Ordinal);
     }
 
     public static string ObterNomeAcaoSeguraParaLog(string? acaoControle)
@@ -466,7 +647,7 @@ public sealed class RoteadorComandosTelegram
         }
 
         var normalizada = acaoControle.Trim().ToLowerInvariant();
-        return AcoesControleCatalogo.Contains(normalizada) ? normalizada : "desconhecida";
+        return EhAcaoControleSuportada(normalizada) ? SanitizadorLogSeguro.SanitizarTexto(normalizada, 32) : "desconhecida";
     }
 
     public static string ObterCategoriaSeguraCallback(string? dadosCallback)
@@ -527,6 +708,17 @@ public sealed class RoteadorComandosTelegram
             "hibernar_sistema" => "Hibernar notebook",
             "reiniciar_sistema" => "Reiniciar notebook (contagem 30s)",
             "desligar_sistema" => "Desligar notebook (contagem 30s)",
+            "fechar_favoritos" => "Fechar todos os aplicativos favoritos (normal)",
+            var appFechar when appFechar.StartsWith("fechar_app_", StringComparison.Ordinal) =>
+                $"Fechar aplicativo autorizado ({appFechar["fechar_app_".Length..]})",
+            var appReiniciar when appReiniciar.StartsWith("reiniciar_app_", StringComparison.Ordinal) =>
+                $"Reiniciar aplicativo autorizado ({appReiniciar["reiniciar_app_".Length..]})",
+            var grupoFechar when grupoFechar.StartsWith("fechar_grupo_", StringComparison.Ordinal) =>
+                $"Fechar grupo autorizado ({grupoFechar["fechar_grupo_".Length..]})",
+            var semConf when semConf.StartsWith(PrefixoConfirmacaoOff, StringComparison.Ordinal) =>
+                $"Desligar a exigência de confirmação de fechamento ({semConf[PrefixoConfirmacaoOff.Length..]})",
+            var agendConf when agendConf.StartsWith("conf_agend_", StringComparison.Ordinal) =>
+                $"Confirmar fechamento agendado ({agendConf["conf_agend_".Length..]})",
             _ => "Ação de controle desconhecida"
         };
     }
@@ -660,6 +852,359 @@ public sealed class RoteadorComandosTelegram
         return "Uso: /perfis [listar | aplicar <id> | criar <id> <brilho> <plano> | editar <id> <brilho> <plano> | remover <id>]";
     }
 
+    private async Task<string> ProcessarComandoAppsAsync(CancellationToken cancellationToken)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        var estado = _gerenciadorAplicativos.ObterEstadoAtual();
+        IReadOnlyList<ProcessoAutorizadoEmExecucao> abertos;
+        IReadOnlyList<AplicativoSessaoAutorizado> naoVerificaveis = [];
+        string? erroSessao = null;
+        try
+        {
+            var snapshot = await _gerenciadorAplicativos.ConsultarProgramasAsync(cancellationToken).ConfigureAwait(false);
+            abertos = snapshot.EmExecucao;
+            naoVerificaveis = snapshot.AplicativosNaoVerificaveis ?? [];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            abertos = [];
+            erroSessao = ex.Message;
+        }
+
+        var linhasCatalogo = estado.Aplicativos.Select(a =>
+        {
+            var def = CatalogoAplicativosAutorizados.ObterDefinicao(a.Aplicativo)!;
+            var procs = abertos.Where(p => p.Aplicativo == a.Aplicativo).ToArray();
+            var statusExec = erroSessao is not null
+                ? "desconhecido (sessão indisponível)"
+                : procs.Length == 0 && naoVerificaveis.Contains(a.Aplicativo)
+                ? "não configurado (estado desconhecido)"
+                : procs.Length == 0
+                ? "fechado"
+                : $"aberto ({procs.Length}, RAM {(procs.Sum(p => p.RamMb ?? 0)):0.0} MB, CPU {(procs.Any(p => p.CpuPercentual.HasValue) ? $"{procs.Max(p => p.CpuPercentual ?? 0):0.0}%" : "indisponível")}, GPU {(procs.Any(p => p.GpuPercentual.HasValue) ? $"{procs.Max(p => p.GpuPercentual ?? 0):0.0}%" : "indisponível")})";
+            var flags = new List<string>();
+            if (a.Favorito) flags.Add("favorito");
+            if (a.IniciarComWindows) flags.Add("auto-início");
+            if (a.MonitorarRecuperacao) flags.Add("recuperação");
+            var flagsTexto = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : string.Empty;
+            return $"- {def.Slug} ({def.NomeExibicao}): {statusExec}{flagsTexto}";
+        });
+
+        var cabecalho = erroSessao is null
+            ? "Aplicativos autorizados (D5):"
+            : $"Aplicativos autorizados (sessão indisponível: {erroSessao}):";
+        return $"{cabecalho}{Environment.NewLine}{string.Join(Environment.NewLine, linhasCatalogo)}";
+    }
+
+    private async Task<string> ProcessarComandoAbrirAppAsync(string[] argumentos, CancellationToken cancellationToken)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        if (argumentos.Length != 1)
+        {
+            return "Uso: /abrir <app> (somente aplicativos autorizados, ex.: /abrir claude).";
+        }
+
+        return (await _gerenciadorAplicativos.AbrirAplicativoAsync(argumentos[0], cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+    }
+
+    private async Task<string> ProcessarComandoFecharAppAsync(string[] argumentos)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        if (argumentos.Length != 1)
+        {
+            return "Uso: /fechar <app> (somente aplicativos autorizados).";
+        }
+
+        // Sem passar pela confirmação crítica (uso único, 60 s) nada é fechado, independentemente da política do app.
+        return await RecusarSemConfirmacaoAsync(argumentos[0], "fechar", cancellationToken: default).ConfigureAwait(false);
+    }
+
+    private async Task<string> ProcessarComandoReiniciarAppAsync(string[] argumentos)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        if (argumentos.Length != 1)
+        {
+            return "Uso: /reiniciarapp <app> (somente aplicativos autorizados).";
+        }
+
+        return await RecusarSemConfirmacaoAsync(argumentos[0], "reiniciar", cancellationToken: default).ConfigureAwait(false);
+    }
+
+    private async Task<string> RecusarSemConfirmacaoAsync(string identificador, string verbo, CancellationToken cancellationToken)
+    {
+        if (!CatalogoAplicativosAutorizados.TentarResolverPorIdentificador(identificador, out var app))
+        {
+            // Mantém o aviso e o log de rejeição por allowlist do gerenciador.
+            var rejeicao = verbo == "fechar"
+                ? await _gerenciadorAplicativos!.FecharAplicativoAsync(identificador, confirmacaoRecenteValida: false, cancellationToken).ConfigureAwait(false)
+                : await _gerenciadorAplicativos!.ReiniciarAplicativoAsync(identificador, confirmacaoRecenteValida: false, cancellationToken).ConfigureAwait(false);
+            return rejeicao.MensagemPtBr;
+        }
+
+        var nome = CatalogoAplicativosAutorizados.ObterNomeExibicao(app);
+        return $"Confirmação recente necessária para {verbo} '{nome}' pelo fluxo de confirmação do Telegram. O aplicativo foi mantido como estava.";
+    }
+
+    private async Task<string> ProcessarComandoFavoritosAsync(string[] argumentos, CancellationToken cancellationToken)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        if (argumentos.Length == 0 || argumentos[0].Equals("listar", StringComparison.OrdinalIgnoreCase))
+        {
+            var favs = _gerenciadorAplicativos.ObterEstadoAtual().Aplicativos
+                .Where(a => a.Favorito)
+                .Select(a => CatalogoAplicativosAutorizados.ObterNomeExibicao(a.Aplicativo))
+                .ToArray();
+            return favs.Length == 0
+                ? "Nenhum favorito configurado. Use /favoritos adicionar <app>."
+                : $"Favoritos atuais: {string.Join(", ", favs)}.";
+        }
+
+        var sub = argumentos[0].Trim().ToLowerInvariant();
+        if (sub == "adicionar" && argumentos.Length == 2)
+        {
+            return _gerenciadorAplicativos.EditarFavorito(argumentos[1], favorito: true).MensagemPtBr;
+        }
+
+        if (sub == "remover" && argumentos.Length == 2)
+        {
+            return _gerenciadorAplicativos.EditarFavorito(argumentos[1], favorito: false).MensagemPtBr;
+        }
+
+        if (sub == "abrir" && argumentos.Length == 1)
+        {
+            return (await _gerenciadorAplicativos.AbrirFavoritosAsync(cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+        }
+
+        if (sub == "fechar" && argumentos.Length == 1)
+        {
+            return "Confirmação recente necessária para fechar todos os favoritos, pelo fluxo de confirmação do Telegram. Os aplicativos foram mantidos abertos.";
+        }
+
+        return "Uso: /favoritos [listar | adicionar <app> | remover <app> | abrir | fechar]";
+    }
+
+    private async Task<string> ProcessarComandoGruposAsync(string[] argumentos, CancellationToken cancellationToken)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        if (argumentos.Length == 0 || argumentos[0].Equals("listar", StringComparison.OrdinalIgnoreCase))
+        {
+            var estado = _gerenciadorAplicativos.ObterEstadoAtual();
+            if (estado.Grupos.Count == 0)
+            {
+                return "Nenhum grupo configurado. Uso: /grupos criar <nome> <app1,app2>";
+            }
+
+            var linhas = estado.Grupos.Select(g =>
+            {
+                var apps = string.Join(", ", g.Aplicativos.Select(CatalogoAplicativosAutorizados.ObterNomeExibicao));
+                var marca = string.Equals(estado.GrupoRestauracaoPosReinicio, g.Nome, StringComparison.OrdinalIgnoreCase)
+                    ? " [restaurar pós-reinício]"
+                    : string.Empty;
+                return $"- {g.Nome}: {apps}{marca}";
+            });
+            return $"Grupos configurados:{Environment.NewLine}{string.Join(Environment.NewLine, linhas)}";
+        }
+
+        var sub = argumentos[0].Trim().ToLowerInvariant();
+        if (sub == "criar" && argumentos.Length == 3)
+        {
+            var apps = argumentos[2].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return _gerenciadorAplicativos.CriarOuAtualizarGrupo(argumentos[1], apps).MensagemPtBr;
+        }
+
+        if (sub == "remover" && argumentos.Length == 2)
+        {
+            return _gerenciadorAplicativos.RemoverGrupo(argumentos[1]).MensagemPtBr;
+        }
+
+        if (sub == "abrir" && argumentos.Length == 2)
+        {
+            return (await _gerenciadorAplicativos.AbrirGrupoAsync(argumentos[1], cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+        }
+
+        if (sub == "fechar" && argumentos.Length == 2)
+        {
+            return $"Confirmação recente necessária para fechar o grupo '{SanitizadorLogSeguro.SanitizarTexto(argumentos[1], 24)}', pelo fluxo de confirmação do Telegram. Os aplicativos foram mantidos abertos.";
+        }
+
+        if (sub == "restaurar" && argumentos.Length == 2)
+        {
+            var alvo = argumentos[1].Equals("nenhum", StringComparison.OrdinalIgnoreCase) ? null : argumentos[1];
+            return _gerenciadorAplicativos.DefinirGrupoRestauracaoPosReinicio(alvo).MensagemPtBr;
+        }
+
+        return "Uso: /grupos [listar | criar <nome> <app1,app2> | remover <nome> | abrir <nome> | fechar <nome> | restaurar <nome|nenhum>]";
+    }
+
+    private async Task<string> ProcessarComandoAgentesAsync(CancellationToken cancellationToken)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        var agentes = await _gerenciadorAplicativos.ConsultarAgentesAsync(cancellationToken).ConfigureAwait(false);
+        var linhas = agentes.Select(a =>
+        {
+            var nome = CatalogoAplicativosAutorizados.ObterNomeExibicao(a.Aplicativo);
+            var ram = a.RamMb.HasValue ? $"{a.RamMb:0.0} MB" : "indisponível";
+            var cpu = a.CpuPercentual.HasValue ? $"{a.CpuPercentual:0.0}%" : "indisponível";
+            var gpu = a.GpuPercentual.HasValue ? $"{a.GpuPercentual:0.0}%" : "indisponível";
+            return $"- {nome}: {(a.EmExecucao ? "ativo" : "inativo")}, tarefa={a.EstadoTarefa}, RAM={ram}, CPU={cpu}, GPU={gpu} ({a.DetalhesPtBr})";
+        });
+
+        return $"Agentes monitorados (D5):{Environment.NewLine}{string.Join(Environment.NewLine, linhas)}";
+    }
+
+    private async Task<string> ProcessarComandoCotasAsync(CancellationToken cancellationToken)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        var resumo = await _gerenciadorAplicativos.ConsultarCotasOpenUsageAsync(cancellationToken).ConfigureAwait(false);
+        if (!resumo.Disponivel || resumo.Cotas.Count == 0)
+        {
+            return $"Cotas OpenUsage: {resumo.MensagemPtBr}";
+        }
+
+        var linhas = resumo.Cotas.Select(c =>
+            $"- {c.Provedor}{(string.IsNullOrWhiteSpace(c.Plano) ? "" : $" ({c.Plano})")}: {(c.UsoPercentual.HasValue ? $"{c.UsoPercentual:0.0}%" : "s/d")} — {c.ResumoPtBr}");
+        return $"Cotas OpenUsage:{Environment.NewLine}{string.Join(Environment.NewLine, linhas)}";
+    }
+
+    private string ProcessarComandoAgendarApp(string[] argumentos)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        if (argumentos.Length == 0 || argumentos[0].Equals("listar", StringComparison.OrdinalIgnoreCase))
+        {
+            var pendentes = _gerenciadorAplicativos.ObterEstadoAtual().Agendamentos
+                .Where(a => !a.Executado && !a.Cancelado)
+                .ToArray();
+            if (pendentes.Length == 0)
+            {
+                return "Nenhum agendamento de aplicativo pendente.";
+            }
+
+            var linhas = pendentes.Select(a =>
+                $"- {a.Id.ToString("N")[..8]}: {a.TipoAcao} {CatalogoAplicativosAutorizados.ObterNomeExibicao(a.Aplicativo)} em {a.ExecutarEmUtc:HH:mm:ss} UTC (confirmado: {(a.ConfirmadoEmUtc.HasValue ? "sim" : "não")})");
+            return $"Agendamentos de aplicativos:{Environment.NewLine}{string.Join(Environment.NewLine, linhas)}";
+        }
+
+        var sub = argumentos[0].Trim().ToLowerInvariant();
+        if (sub is "abrir" or "fechar" && argumentos.Length == 3)
+        {
+            if (!int.TryParse(argumentos[2].TrimEnd('m', 'M'), out var minutos) || minutos <= 0)
+            {
+                return "Informe os minutos (inteiro positivo). Exemplo: /agendarapp abrir claude 15m";
+            }
+
+            var tipo = sub == "abrir" ? TipoAcaoAgendamentoAplicativo.Abrir : TipoAcaoAgendamentoAplicativo.Fechar;
+            var (res, _) = _gerenciadorAplicativos.AgendarAplicativoEm(argumentos[1], tipo, TimeSpan.FromMinutes(minutos));
+            return res.MensagemPtBr;
+        }
+
+        if (sub == "cancelar" && argumentos.Length == 2 && EhPrefixoHexadecimalValido(argumentos[1]))
+        {
+            var prefixo = argumentos[1].Trim().ToLowerInvariant();
+            var alvo = _gerenciadorAplicativos.ObterEstadoAtual().Agendamentos
+                .FirstOrDefault(a => !a.Executado && !a.Cancelado && a.Id.ToString("N").StartsWith(prefixo, StringComparison.OrdinalIgnoreCase));
+            return alvo is null
+                ? "Agendamento pendente não encontrado."
+                : _gerenciadorAplicativos.CancelarAgendamento(alvo.Id).MensagemPtBr;
+        }
+
+        return "Uso: /agendarapp [listar | abrir <app> <min> | fechar <app> <min> | confirmar <id> | cancelar <id>]";
+    }
+
+    private string ProcessarComandoInicializacao(string[] argumentos)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        if (argumentos.Length != 3)
+        {
+            return "Uso: /inicializacao <app> <auto|recuperacao|confirmacao> <on|off>";
+        }
+
+        var modo = argumentos[1].Trim().ToLowerInvariant();
+        var valor = argumentos[2].Trim().ToLowerInvariant() switch
+        {
+            "on" or "sim" or "1" or "ativar" => (bool?)true,
+            "off" or "nao" or "não" or "0" or "desativar" => false,
+            _ => null
+        };
+        if (!valor.HasValue)
+        {
+            return "Valor inválido. Use on ou off.";
+        }
+
+        return modo switch
+        {
+            "auto" => _gerenciadorAplicativos.DefinirPoliticaAplicativo(argumentos[0], iniciarComWindows: valor.Value).MensagemPtBr,
+            "recuperacao" => _gerenciadorAplicativos.DefinirPoliticaAplicativo(argumentos[0], monitorarRecuperacao: valor.Value).MensagemPtBr,
+            "confirmacao" when !valor.Value => "Desligar a exigência de confirmação de fechamento requer confirmação crítica (uso único, 60 s) pelo Telegram. Nenhuma política foi alterada.",
+            "confirmacao" => _gerenciadorAplicativos.DefinirPoliticaAplicativo(argumentos[0], exigirConfirmacaoFechamento: true).MensagemPtBr,
+            _ => "Opção inválida. Use auto, recuperacao ou confirmacao."
+        };
+    }
+
+    private string ConfirmarAgendamentoPorPrefixo(string prefixo)
+    {
+        if (_gerenciadorAplicativos is null)
+        {
+            return "Gerenciador de aplicativos não configurado.";
+        }
+
+        var alvo = _gerenciadorAplicativos.ObterEstadoAtual().Agendamentos
+            .FirstOrDefault(a => !a.Executado && !a.Cancelado && a.Id.ToString("N").StartsWith(prefixo, StringComparison.OrdinalIgnoreCase));
+        return alvo is null
+            ? "Agendamento pendente não encontrado."
+            : _gerenciadorAplicativos.ConfirmarAgendamentoRecente(alvo.Id).MensagemPtBr;
+    }
+
+    private static bool EhPrefixoHexadecimalValido(string? valor)
+    {
+        if (string.IsNullOrWhiteSpace(valor))
+        {
+            return false;
+        }
+
+        var trimmed = valor.Trim();
+        return trimmed.Length is >= 4 and <= 32 && trimmed.All(Uri.IsHexDigit);
+    }
+
     private static string MontarMenuAjuda()
     {
         return string.Join(
@@ -675,6 +1220,8 @@ public sealed class RoteadorComandosTelegram
                 "/tampa <tomada|bateria> <continuar|suspender|hibernar> — Define ação da tampa",
                 "/autonomo [duração|sair] | /transporte [hibernar] — Modos operacionais",
                 "/economico | /equilibrado | /desempenho | /modoia | /noturno | /servidor | /inteligente | /perfis",
+                "/apps | /abrir <app> | /fechar <app> | /reiniciarapp <app> — Apps autorizados",
+                "/favoritos | /grupos | /agentes | /cotas | /agendarapp | /inicializacao — Gestão D5",
                 "/suspender | /hibernar | /reiniciar | /desligar | /cancelar — Ações de energia",
                 "/ajuda — Exibe este menu de comandos",
                 "/vincular <codigo> — Solicita vínculo com código temporário gerado no Windows"

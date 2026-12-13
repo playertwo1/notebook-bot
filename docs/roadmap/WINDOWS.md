@@ -1,6 +1,6 @@
 # Etapa: Windows (Notebook Bot)
 
-**Estado:** N0 concluída em 13/12/2026 (CP0 aprovado); N1 concluída no escopo automatizado em 13/12/2026 (CP1 aceito, 45/45 TRX, sem instalação ou UI real); N2 concluída no escopo automatizado em 13/12/2026 (CP2 aceito, 67/67 TRX, sem Telegram real, SCM ou WPF real); N3 concluída no escopo automatizado em 13/12/2026 (CP3 aceito, 89/89 TRX, 18 regressões, validações físicas pendentes); N4 em andamento (CP4 pendente); N5–N9 não iniciadas. Atualizado em 13/12/2026.
+**Estado:** N0 concluída em 13/12/2026 (CP0 aprovado); N1 concluída no escopo automatizado (CP1 aceito, 45/45 TRX); N2 concluída no escopo automatizado (CP2 aceito, 67/67 TRX); N3 concluída no escopo automatizado (CP3 aceito, 89/89 TRX); N4 concluída no escopo automatizado (CP4 aprovado, 119/119 TRX em `TestResults/CP4-recuperacao.trx`, validação física pendente); N5 concluída no escopo automatizado (CP5 aprovado, 178/178 TRX em `TestResults/CP5-correcoes.trx`, validação física pendente); N6–N9 não iniciadas. Atualizado em 13/12/2026.
 
 **Objetivo:** Entregar o aplicativo Windows completo (serviço + bandeja WPF) e bot privado no Telegram em pt-BR para o **Notebook Bot**, excluindo definitivamente despertar remoto/Wake-on-LAN (`D17`) e abandonando qualquer integração que dependa de hardware/servidor auxiliar (`D14`, `D16`).
 
@@ -14,8 +14,8 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 | N1 | Serviço Windows automático com recuperação e IPC local seguro autenticado com a bandeja WPF | CP1 | Concluída no escopo automatizado (13/12/2026; 45/45 TRX) | [N1 — Serviço, Bandeja e IPC](windows/N1-SERVICO-BANDEJA-IPC.md) |
 | N2 | Vínculo local seguro (`D10`), token protegido por DPAPI e pipeline Telegram com expiração (`D20`) | CP2 | Concluída no escopo automatizado (13/12/2026; 67/67 TRX; sem Telegram real, SCM ou WPF real) | [N2 — Vínculo e Telegram](windows/N2-VINCULO-TELEGRAM.md) |
 | N3 | Coleta isolada de CPU, GPU, RAM, SSD, bateria, rede e sensores Samsung com falhas degradadas | CP3 | Concluída no escopo automatizado (13/12/2026; 89/89 TRX, +18 regressões; validações físicas pendentes) | [N3 — Sensores](windows/N3-SENSORES.md) |
-| N4 | Controle de tela sem bloqueio, tampa, modos (`/autonomo`, `/transporte`) e 8 perfis (`D6`, `D7`) | CP4 | Em andamento (CP4 pendente) | [N4 — Energia, Tampa e Perfis](windows/N4-ENERGIA-TAMPA-PERFIS.md) |
-| N5 | Gestão de apps autorizados, grupos, recuperação e acompanhamento de agentes/OpenUsage (`D5`) | CP5 | Não iniciada | [N5 — Apps e Agentes](windows/N5-APPS-AGENTES.md) |
+| N4 | Controle de tela sem bloqueio, tampa, modos (`/autonomo`, `/transporte`) e 8 perfis (`D6`, `D7`) | CP4 | Concluída no escopo automatizado (13/12/2026; 119/119 TRX; validação física pendente) | [N4 — Energia, Tampa e Perfis](windows/N4-ENERGIA-TAMPA-PERFIS.md) |
+| N5 | Gestão de apps autorizados, grupos, recuperação e acompanhamento de agentes/OpenUsage (`D5`) | CP5 | Concluída no escopo automatizado (13/12/2026; 178/178 TRX; validação física pendente) | [N5 — Apps e Agentes](windows/N5-APPS-AGENTES.md) |
 | N6 | Modo `/inteligente` e agendamentos protegidos com políticas configuráveis (`D7`, `D11`, `D12`) | CP6 | Não iniciada | [N6 — Automações](windows/N6-AUTOMACOES.md) |
 | N7 | Histórico SQLite com retenção 90d/permanente (`D9`), 26 avisos (`D4`), gráficos e PDF/CSV (`D8`) | CP7 | Não iniciada | [N7 — Histórico, Alertas e Relatórios](windows/N7-HISTORICO-ALERTAS-RELATORIOS.md) |
 | N8 | Painel compacto/dashboard Windows (`D19`, `D24`, `D26`) e painéis/menus Telegram (`D3`, `D18`) | CP8 | Não iniciada | [N8 — UI Windows e Telegram](windows/N8-UI-WINDOWS-TELEGRAM.md) |

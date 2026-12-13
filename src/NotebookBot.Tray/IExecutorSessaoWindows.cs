@@ -1,3 +1,6 @@
+using NotebookBot.Core.Aplicativos;
+using NotebookBot.Core.Ipc;
+
 namespace NotebookBot.Tray;
 
 public sealed record ResultadoExecutorSessaoWindows(
@@ -9,7 +12,11 @@ public sealed record ResultadoExecutorSessaoWindows(
     int? BrilhoPercentual = null,
     int? TempoVideoAcSegundos = null,
     int? TempoVideoDcSegundos = null,
-    bool? SuspensaoInibida = null);
+    bool? SuspensaoInibida = null,
+    IReadOnlyList<ProcessoAutorizadoEmExecucao>? ProcessosAutorizados = null,
+    IReadOnlyList<EvidenciaSaidaProcessoAutorizado>? SaidasObservadas = null,
+    ResumoCotasOpenUsage? CotasOpenUsage = null,
+    IReadOnlyList<AplicativoSessaoAutorizado>? AplicativosNaoVerificaveis = null);
 
 public sealed record EstadoSessaoWindowsAtual(
     bool? TelaApagada,
@@ -38,4 +45,28 @@ public interface IExecutorSessaoWindows
     ResultadoExecutorSessaoWindows DefinirInibicaoSuspensao(bool inibir, string? motivo);
 
     EstadoSessaoWindowsAtual ConsultarEstadoSessao();
+
+    ResultadoExecutorSessaoWindows AbrirAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
+        => new(false, "Abertura de aplicativo autorizado não implementada neste executor.", Indisponivel: true);
+
+    ResultadoExecutorSessaoWindows FecharAplicativoAutorizadoNormal(AplicativoSessaoAutorizado aplicativo)
+        => new(false, "Fechamento normal de aplicativo autorizado não implementado neste executor.", Indisponivel: true);
+
+    ResultadoExecutorSessaoWindows FecharAplicativoAutorizadoNormal(
+        AplicativoSessaoAutorizado aplicativo,
+        string? caminhoExecutavelLocal)
+        => FecharAplicativoAutorizadoNormal(aplicativo);
+
+    ResultadoExecutorSessaoWindows ReiniciarAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
+        => new(false, "Reinício de aplicativo autorizado não implementado neste executor.", Indisponivel: true);
+
+    ResultadoExecutorSessaoWindows ListarProcessosAutorizados()
+        => new(false, "Listagem de processos autorizados na sessão não implementada neste executor.", Indisponivel: true);
+
+    ResultadoExecutorSessaoWindows ListarProcessosAutorizados(
+        IReadOnlyDictionary<AplicativoSessaoAutorizado, string?> caminhosExecutaveisLocais)
+        => ListarProcessosAutorizados();
+
+    ResultadoExecutorSessaoWindows ConsultarCotasOpenUsage()
+        => new(false, "Consulta de cotas OpenUsage não implementada neste executor.", Indisponivel: true);
 }

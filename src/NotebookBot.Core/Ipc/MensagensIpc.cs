@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NotebookBot.Core.Aplicativos;
 
 namespace NotebookBot.Core.Ipc;
 
@@ -44,7 +45,11 @@ public enum TipoAcaoSessao
     AjustarBrilho = 6,
     DefinirTempoVideo = 7,
     InibirSuspensao = 8,
-    PermitirSuspensao = 9
+    PermitirSuspensao = 9,
+    FecharAplicativoAutorizado = 10,
+    ReiniciarAplicativoAutorizado = 11,
+    ListarProcessosAutorizados = 12,
+    ConsultarCotasOpenUsage = 13
 }
 
 /// <summary>
@@ -149,15 +154,19 @@ public sealed record ComandoSessaoIpc(
             return false;
         }
 
-        if (Acao == TipoAcaoSessao.AbrirAplicativoAutorizado && AplicativoAlvo == AplicativoSessaoAutorizado.Nenhum)
+        var acaoComAplicativo = Acao is TipoAcaoSessao.AbrirAplicativoAutorizado
+            or TipoAcaoSessao.FecharAplicativoAutorizado
+            or TipoAcaoSessao.ReiniciarAplicativoAutorizado;
+
+        if (acaoComAplicativo && AplicativoAlvo == AplicativoSessaoAutorizado.Nenhum)
         {
-            mensagemErro = "A ação de abertura exige um aplicativo autorizado do catálogo.";
+            mensagemErro = "A ação de aplicativo exige um aplicativo autorizado do catálogo.";
             return false;
         }
 
-        if (Acao != TipoAcaoSessao.AbrirAplicativoAutorizado && AplicativoAlvo != AplicativoSessaoAutorizado.Nenhum)
+        if (!acaoComAplicativo && AplicativoAlvo != AplicativoSessaoAutorizado.Nenhum)
         {
-            mensagemErro = "Somente a ação de abertura pode informar um aplicativo alvo.";
+            mensagemErro = "Somente ações de aplicativo podem informar um aplicativo alvo.";
             return false;
         }
 
@@ -193,7 +202,11 @@ public sealed record EventoSessaoIpc(
     int? BrilhoPercentual = null,
     int? TempoVideoAcSegundos = null,
     int? TempoVideoDcSegundos = null,
-    bool? SuspensaoInibida = null);
+    bool? SuspensaoInibida = null,
+    IReadOnlyList<ProcessoAutorizadoEmExecucao>? ProcessosAutorizados = null,
+    IReadOnlyList<EvidenciaSaidaProcessoAutorizado>? SaidasObservadas = null,
+    ResumoCotasOpenUsage? CotasOpenUsage = null,
+    IReadOnlyList<AplicativoSessaoAutorizado>? AplicativosNaoVerificaveis = null);
 
 public sealed record ErroProtocoloIpc(
     string Codigo,

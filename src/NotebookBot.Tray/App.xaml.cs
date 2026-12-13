@@ -17,6 +17,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        SinalEncerramentoSessaoWindows.Instancia.IniciarAssinatura();
 
         _serviceProvider = ConfiguracaoBandejaNotebookBot.ConstruirProvedorServicos();
         _iconeBandeja = new IconeBandeja(ExibirPainel, EncerrarAplicacao);

@@ -146,6 +146,10 @@ public sealed class DespachanteAcoesSessaoSimulado : IDespachanteAcoesSessao, IO
                     resumo = $"Simulado: tela {estadoTela}; {_aplicativosAbertosSimulados.Count} aplicativo(s) aberto(s).";
                     break;
 
+                case TipoAcaoSessao.ConsultarCotasOpenUsage:
+                    resumo = "Simulado: consulta de cotas OpenUsage indisponível no modo simulado.";
+                    break;
+
                 default:
                     var rejeitado = new EventoSessaoIpc(
                         EventoId: Guid.NewGuid(),

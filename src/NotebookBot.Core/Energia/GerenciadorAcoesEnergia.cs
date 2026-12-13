@@ -28,6 +28,7 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
     private readonly IControleEnergia _controleEnergia;
     private readonly IRelogio _relogio;
     private readonly Func<TimeSpan, CancellationToken, Task> _aguardarAsync;
+    private readonly Func<CancellationToken, Task<string>>? _obterAlertaTrabalhoAtivoAsync;
     private readonly object _trava = new();
 
     private ContagemEnergiaPendente? _contagemAtual;
@@ -36,11 +37,13 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
     public GerenciadorAcoesEnergia(
         IControleEnergia controleEnergia,
         IRelogio relogio,
-        Func<TimeSpan, CancellationToken, Task>? aguardarAsync = null)
+        Func<TimeSpan, CancellationToken, Task>? aguardarAsync = null,
+        Func<CancellationToken, Task<string>>? obterAlertaTrabalhoAtivoAsync = null)
     {
         _controleEnergia = controleEnergia ?? throw new ArgumentNullException(nameof(controleEnergia));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _aguardarAsync = aguardarAsync ?? Task.Delay;
+        _obterAlertaTrabalhoAtivoAsync = obterAlertaTrabalhoAtivoAsync;
     }
 
     public event Action<ContagemEnergiaPendente, ResultadoOperacaoEnergia>? ContagemConcluida;
@@ -62,6 +65,15 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         var bateriaTexto = estado.NivelBateriaPercentual.HasValue ? $"{estado.NivelBateriaPercentual.Value}%" : "indisponível";
         var alimentacao = estado.NaTomada ? "na tomada" : "na bateria";
         var obs = $"Alimentação: {alimentacao}; bateria: {bateriaTexto}; perfil: {perfilAtivo}; modo autônomo: {(modoAutonomoAtivo ? "ativo" : "inativo")}.";
+
+        if (_obterAlertaTrabalhoAtivoAsync is not null)
+        {
+            var alertaTrabalho = await _obterAlertaTrabalhoAtivoAsync(cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(alertaTrabalho))
+            {
+                obs = $"{obs} {alertaTrabalho}";
+            }
+        }
 
         return new ResumoPreDesligamento(
             PerfilAtivo: perfilAtivo,

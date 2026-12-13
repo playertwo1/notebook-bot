@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using NotebookBot.Core;
+using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 
@@ -41,6 +42,9 @@ public static class ConfiguracaoBandejaNotebookBot
 
         services.AddSingleton(opcoesIpc);
         services.AddSingleton(repositorioBandeja);
+        services.AddSingleton<IRepositorioEstadoAplicativos>(sp =>
+            new RepositorioEstadoAplicativos(diretorioDados, sp.GetRequiredService<IRelogio>()));
+        services.AddSingleton<ConfiguradorCaminhosExecutaveisLocais>();
         services.AddSingleton(DefinicaoInicializacaoBandeja.Padrao);
         services.AddSingleton<IRelogio, RelogioSistema>();
         services.AddSingleton<AvaliadorExpiracaoComandos>();
@@ -48,7 +52,9 @@ public static class ConfiguracaoBandejaNotebookBot
         services.AddSingleton<IExecutorSessaoWindows, ExecutorSessaoWindows>();
         services.AddSingleton<DespachanteAcoesSessaoWindows>();
         services.AddSingleton<IDespachanteAcoesSessao>(sp => sp.GetRequiredService<DespachanteAcoesSessaoWindows>());
-        services.AddSingleton<PainelBandejaViewModel>(sp => new PainelBandejaViewModel(sp.GetRequiredService<IRelogio>()));
+        services.AddSingleton<PainelBandejaViewModel>(sp => new PainelBandejaViewModel(
+            sp.GetRequiredService<IRelogio>(),
+            sp.GetRequiredService<ConfiguradorCaminhosExecutaveisLocais>()));
         services.AddSingleton<GerenciadorConexaoIpcBandeja>();
         services.AddTransient<MainWindow>();
 

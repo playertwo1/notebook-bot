@@ -1,6 +1,6 @@
 # N4 — Energia, Tela, Tampa e Perfis
 
-**Estado:** Em andamento (correções de durabilidade e recuperação pós-reinício CP4 concluídas em 13/12/2026 com `119/119` testes aprovados em `TestResults/CP4-recuperacao.trx`; **CP4 continua pendente de auditoria do coordenador — não aprovado aqui; N5 não iniciada**). **Checkpoint:** CP4. **Índice:** [WINDOWS](../WINDOWS.md).
+**Estado:** Concluída no escopo automatizado (CP4 aprovado em 13/12/2026 com `119/119` testes em `TestResults/CP4-recuperacao.trx`; **validação física no hardware pendente**). **Checkpoint:** CP4. **Índice:** [WINDOWS](../WINDOWS.md).
 
 **Resultado:** Controle local/remoto de tela sem bloquear sessão, brilho, bloqueio explícito, ações da tampa em tomada e bateria, modos `/autonomo` e `/transporte`, os 7 perfis configuráveis + editor `/perfis` e ações básicas de energia (`suspender`, `hibernar`, `reiniciar`, `desligar` com contagem cancelável), respeitando `D17` (`D1`, `D6`, `D7`, `D11`).
 

@@ -3,11 +3,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
+using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Telegram;
+using NotebookBot.Service.Aplicativos;
 using NotebookBot.Service.Energia;
 using NotebookBot.Service.Telemetria;
 
@@ -57,6 +59,8 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton<IRepositorioControleUpdatesTelegram>(sp => sp.GetRequiredService<RepositorioControleUpdatesTelegram>());
         services.AddSingleton(new RepositorioEstadoModosEnergia(diretorioDados));
         services.AddSingleton<IRepositorioEstadoModosEnergia>(sp => sp.GetRequiredService<RepositorioEstadoModosEnergia>());
+        services.AddSingleton<IRepositorioEstadoAplicativos>(sp =>
+            new RepositorioEstadoAplicativos(diretorioDados, sp.GetRequiredService<IRelogio>()));
         services.AddSingleton<ICofreCredenciais>(_ =>
             new CofreCredenciaisDpapi(diretorioDados, DataProtectionScope.LocalMachine));
         services.AddSingleton<ITransporteTelegram>(sp =>
@@ -110,7 +114,45 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton<IControleEnergia, ControleEnergiaServico>();
         services.AddSingleton<GerenciadorModosEnergia>();
         services.AddSingleton<GerenciadorPerfisEnergia>();
-        services.AddSingleton<GerenciadorAcoesEnergia>();
+        services.AddSingleton<GerenciadorAcoesEnergia>(sp =>
+            new GerenciadorAcoesEnergia(
+                sp.GetRequiredService<IControleEnergia>(),
+                sp.GetRequiredService<IRelogio>(),
+                aguardarAsync: null,
+                obterAlertaTrabalhoAtivoAsync: ct =>
+                    sp.GetRequiredService<GerenciadorAplicativosEAgentes>().GerarAlertaPreDesligamentoAsync(ct)));
+        services.AddSingleton<IGerenciadorProcessos>(sp =>
+        {
+            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
+            var relogio = sp.GetRequiredService<IRelogio>();
+            var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("NotebookBot.Service.Aplicativos.Processos");
+            return new GerenciadorProcessosServico(
+                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                relogio,
+                mensagem => logger?.LogWarning("{Mensagem}", mensagem));
+        });
+        services.AddSingleton<IProvedorAgentes, ProvedorAgentesLocal>();
+        services.AddSingleton<IProvedorCotasOpenUsage>(sp =>
+        {
+            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
+            var relogio = sp.GetRequiredService<IRelogio>();
+            return new ProvedorCotasOpenUsageLocal(
+                relogio,
+                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false));
+        });
+        services.AddSingleton<IProvedorInicioSistema, ProvedorInicioSistemaWindows>();
+        services.AddSingleton<GerenciadorAplicativosEAgentes>(sp =>
+        {
+            var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("NotebookBot.Service.Aplicativos.Gerenciador");
+            return new GerenciadorAplicativosEAgentes(
+                sp.GetRequiredService<IRepositorioEstadoAplicativos>(),
+                sp.GetRequiredService<IGerenciadorProcessos>(),
+                sp.GetRequiredService<IProvedorAgentes>(),
+                sp.GetRequiredService<IProvedorCotasOpenUsage>(),
+                sp.GetRequiredService<IRelogio>(),
+                sp.GetRequiredService<IProvedorInicioSistema>(),
+                mensagem => logger?.LogWarning("{Mensagem}", mensagem));
+        });
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();
@@ -122,6 +164,7 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddHostedService<TelegramPollingWorker>();
         services.AddHostedService<ColetorTelemetriaWorker>();
         services.AddHostedService<MonitorModosEnergiaWorker>();
+        services.AddHostedService<MonitorAplicativosAgentesWorker>();
 
         return services;
     }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 
 namespace NotebookBot.Core.Ipc;
 
@@ -14,6 +15,7 @@ public sealed class CanalBidirecionalIpc : IAsyncDisposable
     private readonly SemaphoreSlim _semaforoEscrita = new(1, 1);
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<EnvelopeIpc>> _requisicoesPendentes = new();
     private readonly CancellationTokenSource _ctsInterno = new();
+    private Exception? _falhaManipulador;
     private Task? _tarefaLeitura;
     private int _disposed;
 
@@ -122,6 +124,16 @@ public sealed class CanalBidirecionalIpc : IAsyncDisposable
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _ctsInterno.Token);
 
+        // O loop de leitura só enfileira; um único consumidor trata as mensagens não correlacionadas, uma por vez e na
+        // ordem de chegada. Tratar em linha no loop de leitura causa deadlock com pipes sem buffer quando os dois lados
+        // escrevem ao mesmo tempo, e tratar em paralelo perderia a ordem entre ações (fechar/abrir o mesmo app).
+        var fila = Channel.CreateUnbounded<EnvelopeIpc>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = true
+        });
+        var consumidor = Task.Run(() => ConsumirFilaAsync(fila.Reader, cts), CancellationToken.None);
+
         try
         {
             while (!cts.IsCancellationRequested)
@@ -143,7 +155,7 @@ public sealed class CanalBidirecionalIpc : IAsyncDisposable
                     continue;
                 }
 
-                await _aoReceberMensagemNaoCorrelacionada(envelope, cts.Token).ConfigureAwait(false);
+                fila.Writer.TryWrite(envelope);
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -160,7 +172,49 @@ public sealed class CanalBidirecionalIpc : IAsyncDisposable
         }
         finally
         {
-            CancelarPendenciasPorEncerramento();
+            fila.Writer.TryComplete();
+            if (!cts.IsCancellationRequested)
+            {
+                // Fim normal do fluxo (EOF): respostas pendentes não chegarão mais; o consumidor drena o que já foi lido.
+                CancelarPendenciasPorEncerramento();
+            }
+
+            try
+            {
+                await consumidor.ConfigureAwait(false);
+            }
+            finally
+            {
+                await cts.CancelAsync().ConfigureAwait(false);
+                CancelarPendenciasPorEncerramento();
+            }
+        }
+
+        var falha = Volatile.Read(ref _falhaManipulador);
+        if (falha is not null and not (IOException or ObjectDisposedException))
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(falha).Throw();
+        }
+    }
+
+    private async Task ConsumirFilaAsync(ChannelReader<EnvelopeIpc> leitor, CancellationTokenSource ctsLoop)
+    {
+        try
+        {
+            await foreach (var envelope in leitor.ReadAllAsync(ctsLoop.Token).ConfigureAwait(false))
+            {
+                await _aoReceberMensagemNaoCorrelacionada(envelope, ctsLoop.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ctsLoop.IsCancellationRequested)
+        {
+            // Encerramento normal por cancelamento.
+        }
+        catch (Exception ex)
+        {
+            // Falha de protocolo/transporte no manipulador derruba o canal, como no tratamento em linha anterior.
+            Interlocked.CompareExchange(ref _falhaManipulador, ex, null);
+            await ctsLoop.CancelAsync().ConfigureAwait(false);
         }
     }
 

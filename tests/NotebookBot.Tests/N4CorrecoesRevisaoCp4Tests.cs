@@ -588,11 +588,11 @@ public sealed class N4CorrecoesRevisaoCp4Tests
         var executor = new ExecutorSessaoWindowsFake();
         var despachante = new DespachanteAcoesSessaoWindows(relogio, executor);
 
-        // 1. N5 (AbrirAplicativoAutorizado) é rejeitado em N4, nunca simulado como sucesso.
+        // 1. N5 (AbrirAplicativoAutorizado) sem caminho local configurado falha honestamente como SessaoIndisponivel, nunca simulado como sucesso.
         var evAppN5 = await despachante.DespacharAsync(
             new ComandoSessaoIpc(Guid.NewGuid(), TipoAcaoSessao.AbrirAplicativoAutorizado, AplicativoSessaoAutorizado.T3Code, relogio.AgoraUtc),
             CancellationToken.None);
-        Assert.Equal(StatusExecucaoSessao.Rejeitado, evAppN5.Status);
+        Assert.Equal(StatusExecucaoSessao.SessaoIndisponivel, evAppN5.Status);
         Assert.False(evAppN5.ModoSimulado);
 
         // 2. Falha no executor Windows -> ControleTelaServico propaga falha e não altera estado.
@@ -860,11 +860,11 @@ public sealed class N4CorrecoesRevisaoCp4Tests
             await servidorIpc.AguardarSessaoConectadaAsync(cts.Token);
 
             // /transporte hibernar com hibernação disponível configura tampa para Hibernar e remove inibição
-            await gateway.ProcessarAtualizacaoAsync(
+            var resTransporte = await gateway.ProcessarAtualizacaoAsync(
                 CriarMensagem(10, DonoUserId, "/transporte hibernar", relogio.AgoraUtc),
                 BotId,
                 cts.Token);
-            Assert.True(modos.ObterEstadoAtual().ModoTransporteAtivo);
+            Assert.True(modos.ObterEstadoAtual().ModoTransporteAtivo, resTransporte.RespostaEnviadaPtBr);
             Assert.Equal(AcaoTampa.Hibernar, adaptador.AcaoTampaTomada);
             Assert.Equal(AcaoTampa.Hibernar, adaptador.AcaoTampaBateria);
 

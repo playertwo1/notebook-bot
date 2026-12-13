@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
+using Microsoft.Win32;
+using NotebookBot.Core.Aplicativos;
 
 namespace NotebookBot.Tray;
 
@@ -20,6 +22,7 @@ public partial class MainWindow : Window
         _gerenciadorIpc = gerenciadorIpc ?? throw new ArgumentNullException(nameof(gerenciadorIpc));
         InitializeComponent();
         DataContext = _viewModel;
+        _viewModel.CarregarCaminhoExecutavelSelecionado();
     }
 
     internal void PermitirFechamento()
@@ -115,5 +118,36 @@ public partial class MainWindow : Window
         {
             // Indisponibilidade momentânea do serviço; token já foi limpo do campo visual.
         }
+    }
+
+    private void AoProcurarExecutavelClick(object sender, RoutedEventArgs e)
+    {
+        var nomeApp = CatalogoAplicativosAutorizados.ObterNomeExibicao(_viewModel.AplicativoConfigSelecionado);
+        var dialogo = new OpenFileDialog
+        {
+            Title = $"Selecionar executável .exe autorizado de {nomeApp}",
+            Filter = "Executáveis Windows (*.exe)|*.exe",
+            CheckFileExists = true,
+            CheckPathExists = true,
+            DereferenceLinks = false,
+            Multiselect = false
+        };
+
+        if (dialogo.ShowDialog(this) == true)
+        {
+            _viewModel.ConfigurarCaminhoExecutavelLocal(_viewModel.AplicativoConfigSelecionado, dialogo.FileName);
+        }
+    }
+
+    private void AoSalvarCaminhoExecutavelClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.ConfigurarCaminhoExecutavelLocal(
+            _viewModel.AplicativoConfigSelecionado,
+            _viewModel.CaminhoExecutavelConfigurado);
+    }
+
+    private void AoLimparCaminhoExecutavelClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.RemoverCaminhoExecutavelLocal(_viewModel.AplicativoConfigSelecionado);
     }
 }

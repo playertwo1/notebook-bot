@@ -1,21 +1,32 @@
 using NotebookBot.Core;
+using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Ipc;
 
 namespace NotebookBot.Tray;
 
 /// <summary>
-/// Despachante de produção para ações tipadas da sessão interativa na bandeja Windows (N4.3, D1, D6, D13).
+/// Despachante de produção para ações tipadas da sessão interativa na bandeja Windows (N4.3, N5.3, D1, D5, D6, D13).
 /// Nunca executa comandos livres, nunca força fechamento e nunca ativa ações automaticamente ao iniciar.
 /// </summary>
 public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IObservadorEventosSessaoIpc
 {
     private readonly IRelogio _relogio;
     private readonly IExecutorSessaoWindows _executor;
+    private readonly IRepositorioEstadoAplicativos? _repositorioAplicativos;
+    private readonly object _travaReplay = new();
+    private readonly Dictionary<Guid, DateTimeOffset> _comandosAplicativoVistos = [];
 
-    public DespachanteAcoesSessaoWindows(IRelogio relogio, IExecutorSessaoWindows executor)
+    /// <summary>Ações de aplicativo com SolicitadoEmUtc mais antigo que isto (ou ComandoId repetido) são recusadas.</summary>
+    public static readonly TimeSpan IdadeMaximaComandoAplicativo = TimeSpan.FromSeconds(60);
+
+    public DespachanteAcoesSessaoWindows(
+        IRelogio relogio,
+        IExecutorSessaoWindows executor,
+        IRepositorioEstadoAplicativos? repositorioAplicativos = null)
     {
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _executor = executor ?? throw new ArgumentNullException(nameof(executor));
+        _repositorioAplicativos = repositorioAplicativos;
     }
 
     public event Action<EventoSessaoIpc>? EventoGerado;
@@ -39,6 +50,24 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
 
             EventoGerado?.Invoke(falhaValidacao);
             return Task.FromResult(falhaValidacao);
+        }
+
+        if (comando.Acao is TipoAcaoSessao.AbrirAplicativoAutorizado
+            or TipoAcaoSessao.FecharAplicativoAutorizado
+            or TipoAcaoSessao.ReiniciarAplicativoAutorizado
+            && TentarRecusarComandoAplicativoObsoletoOuRepetido(comando, out var motivoRecusa))
+        {
+            var recusado = new EventoSessaoIpc(
+                EventoId: Guid.NewGuid(),
+                ComandoIdCorrelacionado: comando.ComandoId,
+                Acao: comando.Acao,
+                AplicativoAlvo: comando.AplicativoAlvo,
+                Status: StatusExecucaoSessao.Rejeitado,
+                ModoSimulado: false,
+                ResumoSeguro: motivoRecusa!,
+                OcorridoEmUtc: _relogio.AgoraUtc);
+            EventoGerado?.Invoke(recusado);
+            return Task.FromResult(recusado);
         }
 
         EventoSessaoIpc evento;
@@ -102,15 +131,39 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
                 break;
 
             case TipoAcaoSessao.AbrirAplicativoAutorizado:
-                evento = new EventoSessaoIpc(
-                    EventoId: Guid.NewGuid(),
-                    ComandoIdCorrelacionado: comando.ComandoId,
-                    Acao: comando.Acao,
-                    AplicativoAlvo: comando.AplicativoAlvo,
-                    Status: StatusExecucaoSessao.Rejeitado,
-                    ModoSimulado: false,
-                    ResumoSeguro: "Abertura de aplicativos autorizados pertence à fase N5 e ainda não possui executor de produção habilitado.",
-                    OcorridoEmUtc: _relogio.AgoraUtc);
+                evento = ConverterResultado(
+                    comando,
+                    _executor.AbrirAplicativoAutorizado(
+                        comando.AplicativoAlvo,
+                        ObterCaminhoLocalConfigurado(comando.AplicativoAlvo)));
+                break;
+
+            case TipoAcaoSessao.FecharAplicativoAutorizado:
+                evento = ConverterResultado(
+                    comando,
+                    _executor.FecharAplicativoAutorizadoNormal(
+                        comando.AplicativoAlvo,
+                        ObterCaminhoLocalConfigurado(comando.AplicativoAlvo)));
+                break;
+
+            case TipoAcaoSessao.ReiniciarAplicativoAutorizado:
+                evento = ConverterResultado(
+                    comando,
+                    _executor.ReiniciarAplicativoAutorizado(
+                        comando.AplicativoAlvo,
+                        ObterCaminhoLocalConfigurado(comando.AplicativoAlvo)));
+                break;
+
+            case TipoAcaoSessao.ListarProcessosAutorizados:
+                evento = ConverterResultado(
+                    comando,
+                    _executor.ListarProcessosAutorizados(ObterMapaCaminhosLocaisConfigurados()));
+                break;
+
+            case TipoAcaoSessao.ConsultarCotasOpenUsage:
+                evento = ConverterResultado(
+                    comando,
+                    _executor.ConsultarCotasOpenUsage());
                 break;
 
             default:
@@ -128,6 +181,34 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
 
         EventoGerado?.Invoke(evento);
         return Task.FromResult(evento);
+    }
+
+    private bool TentarRecusarComandoAplicativoObsoletoOuRepetido(ComandoSessaoIpc comando, out string? motivo)
+    {
+        var agora = _relogio.AgoraUtc;
+        var idade = agora - comando.SolicitadoEmUtc;
+        if (idade > IdadeMaximaComandoAplicativo || idade < -IdadeMaximaComandoAplicativo)
+        {
+            motivo = $"Comando de aplicativo recusado: solicitado fora da janela de {IdadeMaximaComandoAplicativo.TotalSeconds:0}s (D20).";
+            return true;
+        }
+
+        lock (_travaReplay)
+        {
+            foreach (var antigo in _comandosAplicativoVistos.Where(kv => agora - kv.Value > TimeSpan.FromMinutes(10)).Select(kv => kv.Key).ToArray())
+            {
+                _comandosAplicativoVistos.Remove(antigo);
+            }
+
+            if (!_comandosAplicativoVistos.TryAdd(comando.ComandoId, agora))
+            {
+                motivo = "Comando de aplicativo recusado: identificador de comando repetido (replay).";
+                return true;
+            }
+        }
+
+        motivo = null;
+        return false;
     }
 
     private EventoSessaoIpc ConverterResultado(ComandoSessaoIpc comando, ResultadoExecutorSessaoWindows resultado)
@@ -152,6 +233,27 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
             BrilhoPercentual: resultado.BrilhoPercentual,
             TempoVideoAcSegundos: resultado.TempoVideoAcSegundos,
             TempoVideoDcSegundos: resultado.TempoVideoDcSegundos,
-            SuspensaoInibida: resultado.SuspensaoInibida);
+            SuspensaoInibida: resultado.SuspensaoInibida,
+            ProcessosAutorizados: resultado.ProcessosAutorizados,
+            SaidasObservadas: resultado.SaidasObservadas,
+            CotasOpenUsage: resultado.CotasOpenUsage,
+            AplicativosNaoVerificaveis: resultado.AplicativosNaoVerificaveis);
+    }
+
+    private string? ObterCaminhoLocalConfigurado(AplicativoSessaoAutorizado aplicativo)
+    {
+        var estado = _repositorioAplicativos?.CarregarSeExistir();
+        return estado?.Aplicativos.FirstOrDefault(a => a.Aplicativo == aplicativo)?.CaminhoExecutavelLocal;
+    }
+
+    private IReadOnlyDictionary<AplicativoSessaoAutorizado, string?> ObterMapaCaminhosLocaisConfigurados()
+    {
+        var estado = _repositorioAplicativos?.CarregarSeExistir();
+        if (estado is null)
+        {
+            return new Dictionary<AplicativoSessaoAutorizado, string?>();
+        }
+
+        return estado.Aplicativos.ToDictionary(a => a.Aplicativo, a => a.CaminhoExecutavelLocal);
     }
 }

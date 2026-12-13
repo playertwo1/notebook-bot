@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using NotebookBot.Core;
+using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Telegram;
 
@@ -12,6 +13,7 @@ namespace NotebookBot.Tray;
 public sealed class PainelBandejaViewModel : INotifyPropertyChanged
 {
     private readonly IRelogio _relogio;
+    private readonly ConfiguradorCaminhosExecutaveisLocais? _configuradorExecutaveis;
     private readonly Action<Action>? _despacharParaUi;
     private string _estadoServico = "Aguardando conexão local com o serviço";
     private EstadoConexaoIpcBandeja _estadoConexaoIpc = EstadoConexaoIpcBandeja.Desconectado;
@@ -21,17 +23,29 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
     private string _codigoDesafioTemporario = string.Empty;
     private string _mensagemOperacaoVinculo = string.Empty;
     private SolicitacaoVinculoPendente? _solicitacaoPendente;
+    private AplicativoSessaoAutorizado _aplicativoConfigSelecionado = AplicativoSessaoAutorizado.T3Code;
+    private string _caminhoExecutavelConfigurado = string.Empty;
+    private string _mensagemConfiguracaoExecutavel = "Selecione um aplicativo autorizado e informe seu .exe local.";
     private DateTimeOffset _ultimaAtualizacaoUtc;
     private bool _painelVisivel;
 
     public PainelBandejaViewModel(IRelogio relogio)
-        : this(relogio, null)
+        : this(relogio, null, null)
     {
     }
 
     public PainelBandejaViewModel(IRelogio relogio, Action<Action>? despacharParaUi)
+        : this(relogio, null, despacharParaUi)
+    {
+    }
+
+    public PainelBandejaViewModel(
+        IRelogio relogio,
+        ConfiguradorCaminhosExecutaveisLocais? configuradorExecutaveis,
+        Action<Action>? despacharParaUi = null)
     {
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
+        _configuradorExecutaveis = configuradorExecutaveis;
         _despacharParaUi = despacharParaUi;
         _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
     }
@@ -191,6 +205,96 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
         : $"Confirmar vínculo do ID {_solicitacaoPendente.UserId}" +
           (string.IsNullOrWhiteSpace(_solicitacaoPendente.Username) ? string.Empty : $" (@{_solicitacaoPendente.Username})") +
           (_solicitacaoPendente.EhTrocaProprietario ? " [Troca de proprietário]" : string.Empty);
+
+    public IReadOnlyList<DefinicaoAplicativoAutorizado> AplicativosAutorizados => CatalogoAplicativosAutorizados.Todos;
+
+    public AplicativoSessaoAutorizado AplicativoConfigSelecionado
+    {
+        get => _aplicativoConfigSelecionado;
+        set
+        {
+            if (_aplicativoConfigSelecionado == value)
+            {
+                return;
+            }
+
+            _aplicativoConfigSelecionado = value;
+            NotificarPropriedade();
+            CarregarCaminhoExecutavelSelecionado();
+        }
+    }
+
+    public string CaminhoExecutavelConfigurado
+    {
+        get => _caminhoExecutavelConfigurado;
+        set
+        {
+            if (_caminhoExecutavelConfigurado == value)
+            {
+                return;
+            }
+
+            _caminhoExecutavelConfigurado = value;
+            NotificarPropriedade();
+        }
+    }
+
+    public string MensagemConfiguracaoExecutavel
+    {
+        get => _mensagemConfiguracaoExecutavel;
+        private set
+        {
+            if (_mensagemConfiguracaoExecutavel == value)
+            {
+                return;
+            }
+
+            _mensagemConfiguracaoExecutavel = value;
+            NotificarPropriedade();
+        }
+    }
+
+    public void CarregarCaminhoExecutavelSelecionado()
+    {
+        var caminho = _configuradorExecutaveis?.ObterCaminhoConfigurado(_aplicativoConfigSelecionado) ?? string.Empty;
+        ExecutarNoContextoUi(() =>
+        {
+            CaminhoExecutavelConfigurado = caminho;
+            MensagemConfiguracaoExecutavel = string.IsNullOrWhiteSpace(caminho)
+                ? $"Nenhum executável local configurado para '{CatalogoAplicativosAutorizados.ObterNomeExibicao(_aplicativoConfigSelecionado)}'."
+                : $"Executável configurado: {caminho}";
+        });
+    }
+
+    public ResultadoOperacaoAplicativo ConfigurarCaminhoExecutavelLocal(
+        AplicativoSessaoAutorizado aplicativo,
+        string? caminhoExecutavel)
+    {
+        if (_configuradorExecutaveis is null)
+        {
+            const string msg = "Configurador local de executáveis não inicializado nesta instância da bandeja.";
+            ExecutarNoContextoUi(() => MensagemConfiguracaoExecutavel = msg);
+            return ResultadoOperacaoAplicativo.Falha(msg);
+        }
+
+        var resultado = _configuradorExecutaveis.ConfigurarCaminhoExecutavelLocal(aplicativo, caminhoExecutavel);
+        var caminhoAtual = _configuradorExecutaveis.ObterCaminhoConfigurado(aplicativo) ?? string.Empty;
+
+        ExecutarNoContextoUi(() =>
+        {
+            _aplicativoConfigSelecionado = aplicativo;
+            NotificarPropriedade(nameof(AplicativoConfigSelecionado));
+            CaminhoExecutavelConfigurado = resultado.Sucesso ? caminhoAtual : (caminhoExecutavel ?? string.Empty);
+            MensagemConfiguracaoExecutavel = resultado.MensagemPtBr;
+            _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
+            NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
+        });
+
+        return resultado;
+    }
+
+    public ResultadoOperacaoAplicativo RemoverCaminhoExecutavelLocal(AplicativoSessaoAutorizado aplicativo)
+        => ConfigurarCaminhoExecutavelLocal(aplicativo, null);
 
     public void AtualizarEstadoIpc(EstadoConexaoIpcBandeja estado, string descricaoPtBr)
     {
