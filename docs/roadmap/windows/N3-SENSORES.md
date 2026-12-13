@@ -1,6 +1,6 @@
 # N3 — Sensores e Telemetria Local
 
-**Estado:** Em andamento (implementação e testes automatizados N3.1–N3.6 concluídos em 13/12/2026 com `71/71` testes aprovados em `TestResults/CP3.trx`; correções da revisão do CP3 aplicadas com `89/89` em `TestResults/CP3-revisao.trx`; **CP3 continua pendente de auditoria do coordenador — não aprovado aqui; N4 não iniciada**). **Checkpoint:** CP3. **Índice:** [WINDOWS](../WINDOWS.md).
+**Estado:** Concluída no escopo automatizado em 13/12/2026 (CP3 aceito pelo coordenador com `89/89` testes aprovados em `TestResults/CP3-revisao.trx`, incluindo 18 regressões sobre a base `71/71` de `TestResults/CP3.trx`; validações físicas em hardware real e integração com Telegram/SCM/WPF seguem pendentes; **N4 em andamento**). **Checkpoint:** CP3. **Índice:** [WINDOWS](../WINDOWS.md).
 
 **Resultado:** Coleta confiável e desacoplada de tempo ligado, CPU, GPU, RAM, SSD, temperaturas, bateria, consumo/watts, rede/Wi-Fi e indicadores específicos do notebook quando acessíveis, diferenciando medições reais de estimativas e degradando sem falha quando um sensor estiver indisponível (`D1`, `D3`, `D4`, `D8`).
 
@@ -24,14 +24,14 @@
   - *Evidência:* `tests/NotebookBot.Tests/N3TelemetriaESensoresTests.cs` cobrindo cálculos, isolamento de falha/timeout, deduplicação de transições e integração completa no host DI real com `TransporteTelegramSimulado`, `ColetorTelemetriaWorker`, `/status` e `/statuscompleto`.
 
 ## Aceite (CP3)
-- [ ] Suíte xUnit valida snapshot completo, degradação controlada para sensores indisponíveis e eventos de transição de bateria/rede/limites com 100% de aprovação usando provedores simulados. *(Evidência gerada em `TestResults/CP3.trx` com `71/71` aprovados; aguardando auditoria do coordenador.)*
-- [ ] Todo campo exibível carrega metadado indicando se é medição direta ou estimativa (`D8`).
-- [ ] Nenhuma dependência de rede externa é usada para coleta de telemetria (`D21`).
+- [x] Suíte xUnit valida snapshot completo, degradação controlada para sensores indisponíveis e eventos de transição de bateria/rede/limites com 100% de aprovação usando provedores simulados. *(Aceito no escopo automatizado: `89/89` em `TestResults/CP3-revisao.trx`, incluindo 18 regressões.)*
+- [x] Todo campo exibível carrega metadado indicando se é medição direta ou estimativa (`D8`).
+- [x] Nenhuma dependência de rede externa é usada para coleta de telemetria (`D21`).
 
-## Evidências, limitações e leituras indisponíveis (pré-auditoria CP3)
+## Evidências, limitações e validações físicas pendentes (CP3 aceito)
 - **Build `Release`:** `dotnet build NotebookBot.sln -c Release --no-incremental` → `Compilação com êxito. 0 Aviso(s), 0 Erro(s)`.
-- **Suíte xUnit `Release`:** `dotnet test NotebookBot.sln -c Release --no-build --logger "trx;LogFileName=CP3.trx" --results-directory TestResults` → `Aprovado! – Com falha: 0, Aprovado: 71, Ignorado: 0, Total: 71, Duração: 4 s` (`TestResults/CP3.trx`).
-- **Limitações e leituras indisponíveis neste ambiente:**
+- **Suíte xUnit `Release` (revisão CP3):** `89/89` aprovados em `TestResults/CP3-revisao.trx` (`71` testes base em `TestResults/CP3.trx` + `18` regressões de revisão em `N3CorrecoesRevisaoCp3Tests.cs`, cobrindo prazo real em `ExecutorColetorIsolado`, WLAN API local com identidade opaca efêmera e detecção única por troca A→B→B).
+- **Limitações e validações físicas pendentes:**
   - `BatteryStaticData`, `MSAcpi_ThermalZoneTemperature`, `Win32_TemperatureProbe`, `MSFT_StorageReliabilityCounter` (temperatura/desgaste SMART de SSD), temperatura dedicada de CPU/GPU e `root\Samsung:BiosManager` retornaram indisponíveis ou vazios via consultas locais sem elevação/drivers proprietários, sendo tratados com degradação explícita (`Indisponível`).
-  - ~~`ColetorRedeWindows` não expõe SSID/sinal Wi-Fi sem integração com `wlanapi.dll`~~ — **superado pela revisão do CP3** (ver abaixo): o coletor consulta a WLAN API local e expõe só identidade opaca efêmera e sinal. A conectividade (`InternetDisponivel`) continua inferida apenas por gateway local (`Estimado`), respeitando `D21` (sem chamadas de rede externa).
-  - Todos os testes automatizados usam coletores simulados, transporte fake e relógio falso, sem instalação de serviço Windows (SCM), sem Telegram real e sem abertura de UI WPF real.
+  - `ColetorRedeWindows` consulta a WLAN API local (`wlanapi.dll`) expondo apenas identidade opaca efêmera e sinal; a conectividade (`InternetDisponivel`) continua inferida apenas por gateway local (`Estimado`), respeitando `D21` (sem chamadas de rede externa).
+  - Todos os testes automatizados usam coletores simulados, transporte fake e relógio falso, permanecendo pendentes as validações físicas em hardware real, instalação de serviço Windows (SCM), Telegram real e abertura de UI WPF real.

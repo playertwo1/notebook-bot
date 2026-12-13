@@ -16,7 +16,7 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
     private string _estadoServico = "Aguardando conexão local com o serviço";
     private EstadoConexaoIpcBandeja _estadoConexaoIpc = EstadoConexaoIpcBandeja.Desconectado;
     private string _textoEstadoConexao = "Desconectado do serviço local";
-    private string _resumoUltimoEventoSessao = "Nenhuma ação de sessão simulada recebida.";
+    private string _resumoUltimoEventoSessao = "Nenhuma ação de sessão recebida.";
     private string _estadoVinculoTelegram = "Telegram não vinculado localmente.";
     private string _codigoDesafioTemporario = string.Empty;
     private string _mensagemOperacaoVinculo = string.Empty;
@@ -44,7 +44,7 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
     public string TextoOcultarPainel => "Ocultar para a bandeja";
     public string TextoSair => "Sair";
     public string LimiteExpiracaoTexto => $"Regra D20 ativa: limite de {AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao.TotalSeconds:0}s";
-    public string ModoSimuladoTexto => "Ações da sessão interativa em modo estritamente simulado (N1)";
+    public string ModoSimuladoTexto => "Ações da sessão interativa integradas via IPC local autenticado (N4)";
     public DateTimeOffset UltimaAtualizacaoUtc => _ultimaAtualizacaoUtc;
 
     public string EstadoServico

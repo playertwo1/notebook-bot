@@ -13,6 +13,7 @@ public sealed class OpcoesIpcServidor
     public string? SidCriadorServidor { get; set; }
     public string? CaminhoDiretorioDados { get; set; }
     public bool PermitirLocalSystemComoCliente { get; set; }
+    public bool ModoSimulado { get; set; } = true;
     public int TamanhoMaximoMensagemBytes { get; set; } = ProtocoloIpc.TamanhoMaximoMensagemPadraoBytes;
     public PoliticaTimeoutIpc PoliticaTimeout { get; set; } = PoliticaTimeoutIpc.Padrao;
     public int NumeroMaximoInstanciasPipe { get; set; } = 4;

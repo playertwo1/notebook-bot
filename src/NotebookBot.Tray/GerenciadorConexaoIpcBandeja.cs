@@ -44,9 +44,9 @@ public sealed class GerenciadorConexaoIpcBandeja : IAsyncDisposable
         _despachanteSessao = despachanteSessao ?? throw new ArgumentNullException(nameof(despachanteSessao));
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
 
-        if (_despachanteSessao is DespachanteAcoesSessaoSimulado simulado)
+        if (_despachanteSessao is IObservadorEventosSessaoIpc observador)
         {
-            simulado.EventoGerado += AoGerarEventoSessao;
+            observador.EventoGerado += AoGerarEventoSessao;
         }
     }
 
@@ -295,9 +295,9 @@ public sealed class GerenciadorConexaoIpcBandeja : IAsyncDisposable
             return ValueTask.CompletedTask;
         }
 
-        if (_despachanteSessao is DespachanteAcoesSessaoSimulado simulado)
+        if (_despachanteSessao is IObservadorEventosSessaoIpc observador)
         {
-            simulado.EventoGerado -= AoGerarEventoSessao;
+            observador.EventoGerado -= AoGerarEventoSessao;
         }
 
         return ValueTask.CompletedTask;

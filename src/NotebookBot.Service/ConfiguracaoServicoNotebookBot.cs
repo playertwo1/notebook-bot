@@ -3,10 +3,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
+using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Telegram;
+using NotebookBot.Service.Energia;
 using NotebookBot.Service.Telemetria;
 
 namespace NotebookBot.Service;
@@ -28,7 +30,7 @@ public static class ConfiguracaoServicoNotebookBot
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configurarIpc);
 
-        var opcoesIpc = new OpcoesIpcServidor();
+        var opcoesIpc = new OpcoesIpcServidor { ModoSimulado = false };
         configurarIpc(opcoesIpc);
 
         var diretorioDados = string.IsNullOrWhiteSpace(opcoesIpc.CaminhoDiretorioDados)
@@ -53,6 +55,8 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton<IRepositorioOffsetsTelegram>(sp => sp.GetRequiredService<RepositorioOffsetsTelegram>());
         services.AddSingleton(new RepositorioControleUpdatesTelegram(diretorioDados));
         services.AddSingleton<IRepositorioControleUpdatesTelegram>(sp => sp.GetRequiredService<RepositorioControleUpdatesTelegram>());
+        services.AddSingleton(new RepositorioEstadoModosEnergia(diretorioDados));
+        services.AddSingleton<IRepositorioEstadoModosEnergia>(sp => sp.GetRequiredService<RepositorioEstadoModosEnergia>());
         services.AddSingleton<ICofreCredenciais>(_ =>
             new CofreCredenciaisDpapi(diretorioDados, DataProtectionScope.LocalMachine));
         services.AddSingleton<ITransporteTelegram>(sp =>
@@ -93,6 +97,20 @@ public static class ConfiguracaoServicoNotebookBot
                 opcoesColeta.TimeoutPorColetor,
                 opcoesColeta.Limiares);
         });
+        services.AddSingleton(OpcoesMonitoramentoEnergia.Padrao);
+        services.AddSingleton<IAdaptadorEnergiaWindows>(_ => new AdaptadorEnergiaWindows());
+        services.AddSingleton<IControleTela>(sp =>
+        {
+            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
+            var relogio = sp.GetRequiredService<IRelogio>();
+            return new ControleTelaServico(
+                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                relogio);
+        });
+        services.AddSingleton<IControleEnergia, ControleEnergiaServico>();
+        services.AddSingleton<GerenciadorModosEnergia>();
+        services.AddSingleton<GerenciadorPerfisEnergia>();
+        services.AddSingleton<GerenciadorAcoesEnergia>();
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();
@@ -103,6 +121,7 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddHostedService<NotebookBotWorker>();
         services.AddHostedService<TelegramPollingWorker>();
         services.AddHostedService<ColetorTelemetriaWorker>();
+        services.AddHostedService<MonitorModosEnergiaWorker>();
 
         return services;
     }

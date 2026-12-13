@@ -223,7 +223,51 @@ public sealed class GatewayTelegram
                 avaliacaoD20.AgendamentosPreservados,
                 async () =>
                 {
-                    var respostaMutavel = await _roteador.ProcessarComandoAsync(
+                    if (RoteadorComandosTelegram.TentarObterAcaoCriticaPorComando(comandoNormalizado, out var acaoCritica))
+                    {
+                        var confirmacao = _confirmacoesCallback.GerarConfirmacao(
+                            atualizacao.UserId,
+                            status.SessaoAtivaId,
+                            status.VersaoSessao,
+                            acaoCritica);
+
+                        var rotuloAcao = RoteadorComandosTelegram.ObterRotuloAcaoControlePtBr(acaoCritica);
+                        var textoConfirmacao =
+                            $"Confirmação necessária para '{rotuloAcao}'. " +
+                            $"Clique em Confirmar em até {_avaliadorExpiracao.LimiteExpiracao.TotalSeconds:0}s (uso único, sessão v{status.VersaoSessao}).";
+
+                        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoes =
+                        [
+                            [
+                                new BotaoInlineTelegram(
+                                    "Confirmar ação",
+                                    $"{RoteadorComandosTelegram.PrefixoConfirmacaoCallback}{confirmacao.Token}:{confirmacao.AcaoControle}"),
+                                new BotaoInlineTelegram(
+                                    "Cancelar",
+                                    $"{RoteadorComandosTelegram.PrefixoCancelamentoCallback}{confirmacao.Token}")
+                            ]
+                        ];
+
+                        if (!string.IsNullOrWhiteSpace(token))
+                        {
+                            await _transporte.EnviarMensagemComBotoesAsync(
+                                token,
+                                atualizacao.ChatId,
+                                textoConfirmacao,
+                                botoes,
+                                cancellationToken).ConfigureAwait(false);
+                        }
+
+                        return new ResultadoProcessamentoAtualizacao(
+                            Autorizada: true,
+                            DescartadaPorExpiracao: false,
+                            RespostaEnviadaPtBr: textoConfirmacao,
+                            TentativaNaoAutorizada: null,
+                            AgendamentosPreservados: avaliacaoD20.AgendamentosPreservados);
+                    }
+
+                    var respostaMutavel = await _roteador.ProcessarComandoTextoAsync(
+                        atualizacao.TextoMensagem,
                         comandoNormalizado,
                         status,
                         avaliacaoD20.AgendamentosPreservados.Count,
@@ -450,10 +494,11 @@ public sealed class GatewayTelegram
                             AgendamentosPreservados: agendamentosAtuais);
                     }
 
-                    var resultadoControle = _roteador.ExecutarControleConfirmado(
+                    var resultadoControle = await _roteador.ExecutarControleConfirmadoAsync(
                         acaoValidada,
                         status,
-                        agendamentosAtuais.Count);
+                        agendamentosAtuais.Count,
+                        cancellationToken).ConfigureAwait(false);
 
                     await ResponderCallbackEMensagemAsync(
                         atualizacao,
@@ -462,7 +507,7 @@ public sealed class GatewayTelegram
                         resultadoControle,
                         cancellationToken).ConfigureAwait(false);
 
-                    EmitirLogSeguro($"Controle por callback '{RoteadorComandosTelegram.ObterNomeAcaoSeguraParaLog(acaoValidada)}' confirmado e executado em modo simulado.");
+                    EmitirLogSeguro($"Controle por callback '{RoteadorComandosTelegram.ObterNomeAcaoSeguraParaLog(acaoValidada)}' confirmado e processado.");
 
                     return new ResultadoProcessamentoAtualizacao(
                         Autorizada: true,

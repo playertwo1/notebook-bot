@@ -234,7 +234,7 @@ public sealed partial class ServidorIpcNamedPipe
                 Acao: comando.Acao,
                 AplicativoAlvo: comando.AplicativoAlvo,
                 Status: StatusExecucaoSessao.FalhaValidacao,
-                ModoSimulado: true,
+                ModoSimulado: _opcoes.ModoSimulado,
                 ResumoSeguro: SanitizadorLogSeguro.SanitizarTexto(erroValidacao ?? "Comando de sessão inválido."),
                 OcorridoEmUtc: _relogio.AgoraUtc);
         }
@@ -253,7 +253,7 @@ public sealed partial class ServidorIpcNamedPipe
                 Acao: comando.Acao,
                 AplicativoAlvo: comando.AplicativoAlvo,
                 Status: StatusExecucaoSessao.SessaoIndisponivel,
-                ModoSimulado: true,
+                ModoSimulado: _opcoes.ModoSimulado,
                 ResumoSeguro: "Nenhuma bandeja interativa autenticada está conectada no momento.",
                 OcorridoEmUtc: _relogio.AgoraUtc);
         }
@@ -279,7 +279,7 @@ public sealed partial class ServidorIpcNamedPipe
                     Acao: comando.Acao,
                     AplicativoAlvo: comando.AplicativoAlvo,
                     Status: StatusExecucaoSessao.Rejeitado,
-                    ModoSimulado: true,
+                    ModoSimulado: _opcoes.ModoSimulado,
                     ResumoSeguro: "Resposta inesperada recebida da sessão para o comando enviado.",
                     OcorridoEmUtc: _relogio.AgoraUtc);
             }
@@ -296,7 +296,7 @@ public sealed partial class ServidorIpcNamedPipe
                 Acao: comando.Acao,
                 AplicativoAlvo: comando.AplicativoAlvo,
                 Status: StatusExecucaoSessao.SessaoIndisponivel,
-                ModoSimulado: true,
+                ModoSimulado: _opcoes.ModoSimulado,
                 ResumoSeguro: SanitizadorLogSeguro.SanitizarTexto($"Falha na comunicação com a sessão: {ex.Message}"),
                 OcorridoEmUtc: _relogio.AgoraUtc);
         }
@@ -523,7 +523,7 @@ public sealed partial class ServidorIpcNamedPipe
                     IniciadoEmUtc: _iniciadoEmUtc,
                     AtualizadoEmUtc: _relogio.AgoraUtc,
                     SessaoInterativaConectada: SessaoInterativaConectada,
-                    ModoSimulado: true,
+                    ModoSimulado: _opcoes.ModoSimulado,
                     VersaoProtocoloAtiva: ProtocoloIpc.VersaoAtual,
                     ResumoSeguro: "Serviço Notebook Bot ativo com IPC local autenticado.");
                 var resposta = EnquadramentoIpc.CriarEnvelope(

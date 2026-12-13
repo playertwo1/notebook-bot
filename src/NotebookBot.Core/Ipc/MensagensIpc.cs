@@ -39,7 +39,12 @@ public enum TipoAcaoSessao
     ApagarTela = 1,
     ReacenderTela = 2,
     AbrirAplicativoAutorizado = 3,
-    ConsultarEstadoSessao = 4
+    ConsultarEstadoSessao = 4,
+    BloquearSessao = 5,
+    AjustarBrilho = 6,
+    DefinirTempoVideo = 7,
+    InibirSuspensao = 8,
+    PermitirSuspensao = 9
 }
 
 /// <summary>
@@ -63,7 +68,9 @@ public enum StatusExecucaoSessao
     SimuladoComSucesso = 1,
     Rejeitado = 2,
     SessaoIndisponivel = 3,
-    FalhaValidacao = 4
+    FalhaValidacao = 4,
+    ExecutadoComSucesso = 5,
+    FalhaExecucao = 6
 }
 
 /// <summary>
@@ -118,7 +125,9 @@ public sealed record ComandoSessaoIpc(
     Guid ComandoId,
     TipoAcaoSessao Acao,
     AplicativoSessaoAutorizado AplicativoAlvo,
-    DateTimeOffset SolicitadoEmUtc)
+    DateTimeOffset SolicitadoEmUtc,
+    int? ParametroNumerico = null,
+    int? ParametroSecundario = null)
 {
     public bool Validar(out string? mensagemErro)
     {
@@ -152,6 +161,19 @@ public sealed record ComandoSessaoIpc(
             return false;
         }
 
+        if (Acao == TipoAcaoSessao.AjustarBrilho && ParametroNumerico is not (>= 0 and <= 100))
+        {
+            mensagemErro = "O brilho da tela deve estar entre 0% e 100%.";
+            return false;
+        }
+
+        if (Acao == TipoAcaoSessao.DefinirTempoVideo
+            && (ParametroNumerico is null or < 0 || ParametroSecundario is < 0))
+        {
+            mensagemErro = "O tempo de desligamento do vídeo deve ser não negativo.";
+            return false;
+        }
+
         mensagemErro = null;
         return true;
     }
@@ -165,7 +187,13 @@ public sealed record EventoSessaoIpc(
     StatusExecucaoSessao Status,
     bool ModoSimulado,
     string ResumoSeguro,
-    DateTimeOffset OcorridoEmUtc);
+    DateTimeOffset OcorridoEmUtc,
+    bool? TelaApagada = null,
+    bool? SessaoBloqueada = null,
+    int? BrilhoPercentual = null,
+    int? TempoVideoAcSegundos = null,
+    int? TempoVideoDcSegundos = null,
+    bool? SuspensaoInibida = null);
 
 public sealed record ErroProtocoloIpc(
     string Codigo,
@@ -177,6 +205,14 @@ public sealed record ErroProtocoloIpc(
 public interface IDespachanteAcoesSessao
 {
     Task<EventoSessaoIpc> DespacharAsync(ComandoSessaoIpc comando, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Permite à bandeja observar eventos de execução emitidos pelo despachante local.
+/// </summary>
+public interface IObservadorEventosSessaoIpc
+{
+    event Action<EventoSessaoIpc>? EventoGerado;
 }
 
 public sealed record SolicitarStatusVinculoIpc(
