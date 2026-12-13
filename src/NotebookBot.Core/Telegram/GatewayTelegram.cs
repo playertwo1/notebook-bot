@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 
@@ -24,6 +25,7 @@ public sealed class GatewayTelegram
     private readonly Action<string>? _registrarLogSeguro;
     private readonly List<AgendamentoConfirmado> _agendamentosConfirmados = [];
     private readonly object _travaAgendamentos = new();
+    private readonly IFonteAgendamentosConfirmados? _fonteAgendamentosConfirmados;
 
     public GatewayTelegram(
         IRelogio relogio,
@@ -34,7 +36,8 @@ public sealed class GatewayTelegram
         RoteadorComandosTelegram roteador,
         Action<string>? registrarLogSeguro = null,
         GerenciadorConfirmacoesCallback? confirmacoesCallback = null,
-        IRepositorioControleUpdatesTelegram? repositorioControles = null)
+        IRepositorioControleUpdatesTelegram? repositorioControles = null,
+        IFonteAgendamentosConfirmados? fonteAgendamentosConfirmados = null)
     {
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _cofre = cofre ?? throw new ArgumentNullException(nameof(cofre));
@@ -45,6 +48,7 @@ public sealed class GatewayTelegram
         _registrarLogSeguro = registrarLogSeguro;
         _confirmacoesCallback = confirmacoesCallback ?? new GerenciadorConfirmacoesCallback(_relogio, _avaliadorExpiracao.LimiteExpiracao);
         _repositorioControles = repositorioControles ?? new RepositorioControleUpdatesEmMemoria();
+        _fonteAgendamentosConfirmados = fonteAgendamentosConfirmados;
     }
 
     public event Action<string>? LogSeguroEmitido;
@@ -59,12 +63,37 @@ public sealed class GatewayTelegram
         }
     }
 
+    /// <summary>
+    /// Agendamentos confirmados preservados pela regra D20: os do repositório do agendador protegido (fonte injetada, estado
+    /// real) mais os definidos manualmente. Uma falha de leitura da fonte nunca derruba o processamento do comando.
+    /// </summary>
     public IReadOnlyList<AgendamentoConfirmado> ObterAgendamentosConfirmados()
     {
+        List<AgendamentoConfirmado> lista;
         lock (_travaAgendamentos)
         {
-            return [.. _agendamentosConfirmados];
+            lista = [.. _agendamentosConfirmados];
         }
+
+        if (_fonteAgendamentosConfirmados is not null)
+        {
+            try
+            {
+                foreach (var item in _fonteAgendamentosConfirmados.ObterAgendamentosConfirmados())
+                {
+                    if (!lista.Any(a => string.Equals(a.AgendamentoId, item.AgendamentoId, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        lista.Add(item);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                EmitirLogSeguro("Falha ao ler agendamentos confirmados do repositório; usando apenas a lista em memória.");
+            }
+        }
+
+        return lista;
     }
 
     public Task<ResultadoProcessamentoAtualizacao> ProcessarAtualizacaoAsync(
@@ -223,7 +252,36 @@ public sealed class GatewayTelegram
                 avaliacaoD20.AgendamentosPreservados,
                 async () =>
                 {
-                    if (RoteadorComandosTelegram.TentarObterAcaoCriticaPorTextoCompleto(atualizacao.TextoMensagem, comandoNormalizado, out var acaoCritica))
+                    string? acaoCritica = null;
+                    string? avisoAgendamento = null;
+                    var preparoAgendamento = await _roteador.PrepararConfirmacaoAgendamentoAsync(
+                        atualizacao.TextoMensagem,
+                        comandoNormalizado,
+                        atualizacao.UserId,
+                        cancellationToken).ConfigureAwait(false);
+                    if (preparoAgendamento is not null)
+                    {
+                        if (preparoAgendamento.AcaoControle is null)
+                        {
+                            await EnviarRespostaMensagemAsync(atualizacao.ChatId, token, preparoAgendamento.MensagemPtBr, cancellationToken)
+                                .ConfigureAwait(false);
+                            return new ResultadoProcessamentoAtualizacao(
+                                Autorizada: true,
+                                DescartadaPorExpiracao: false,
+                                RespostaEnviadaPtBr: preparoAgendamento.MensagemPtBr,
+                                TentativaNaoAutorizada: null,
+                                AgendamentosPreservados: avaliacaoD20.AgendamentosPreservados);
+                        }
+
+                        acaoCritica = preparoAgendamento.AcaoControle;
+                        avisoAgendamento = preparoAgendamento.MensagemPtBr;
+                    }
+                    else if (RoteadorComandosTelegram.TentarObterAcaoCriticaPorTextoCompleto(atualizacao.TextoMensagem, comandoNormalizado, out var acaoPorTexto))
+                    {
+                        acaoCritica = acaoPorTexto;
+                    }
+
+                    if (acaoCritica is not null)
                     {
                         var confirmacao = _confirmacoesCallback.GerarConfirmacao(
                             atualizacao.UserId,
@@ -232,8 +290,8 @@ public sealed class GatewayTelegram
                             acaoCritica);
 
                         var rotuloAcao = RoteadorComandosTelegram.ObterRotuloAcaoControlePtBr(acaoCritica);
-                        var avisoContextual = await _roteador.ObterAvisoContextualConfirmacaoAsync(acaoCritica, cancellationToken)
-                            .ConfigureAwait(false);
+                        var avisoContextual = avisoAgendamento
+                            ?? await _roteador.ObterAvisoContextualConfirmacaoAsync(acaoCritica, cancellationToken).ConfigureAwait(false);
                         var sufixoAviso = string.IsNullOrWhiteSpace(avisoContextual) ? string.Empty : $" {avisoContextual}";
                         var textoConfirmacao =
                             $"Confirmação necessária para '{rotuloAcao}'.{sufixoAviso} " +

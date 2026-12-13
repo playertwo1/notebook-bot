@@ -1,15 +1,18 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
+using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Telegram;
 using NotebookBot.Service.Aplicativos;
+using NotebookBot.Service.Automacoes;
 using NotebookBot.Service.Energia;
 using NotebookBot.Service.Telemetria;
 
@@ -153,6 +156,32 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IProvedorInicioSistema>(),
                 mensagem => logger?.LogWarning("{Mensagem}", mensagem));
         });
+        // N6: agendador protegido e /inteligente. TryAdd: a implementação real do detector (parte A) prevalece;
+        // sem ela, o detector fail-closed informa "desconhecido" e nenhuma ação protegida é executada sem autorização.
+        services.TryAddSingleton<IDetectorAtividade, DetectorAtividadeIndisponivel>();
+        services.AddSingleton<IRepositorioAgendamentosProtegidos>(sp =>
+            new RepositorioAgendamentosProtegidos(diretorioDados, sp.GetRequiredService<IRelogio>()));
+        services.AddSingleton<GerenciadorAgendamentosProtegidos>(sp =>
+        {
+            var perfis = sp.GetRequiredService<GerenciadorPerfisEnergia>();
+            var modos = sp.GetRequiredService<GerenciadorModosEnergia>();
+            return new GerenciadorAgendamentosProtegidos(
+                sp.GetRequiredService<IRepositorioAgendamentosProtegidos>(),
+                sp.GetRequiredService<IRelogio>(),
+                sp.GetRequiredService<IDetectorAtividade>(),
+                sp.GetRequiredService<GerenciadorAcoesEnergia>(),
+                sp.GetRequiredService<IControleEnergia>(),
+                sp.GetRequiredService<GerenciadorAplicativosEAgentes>(),
+                () => perfis.PerfilAtivoId,
+                () => modos.ObterEstadoAtual().ModoAutonomoAtivo);
+        });
+        services.AddSingleton<IFonteAgendamentosConfirmados>(sp => sp.GetRequiredService<GerenciadorAgendamentosProtegidos>());
+        services.AddSingleton<ControladorInteligente>(sp =>
+            new ControladorInteligente(
+                sp.GetRequiredService<GerenciadorPerfisEnergia>(),
+                sp.GetRequiredService<IRelogio>(),
+                sp.GetRequiredService<IAgregadorTelemetria>(),
+                sp.GetRequiredService<IDetectorAtividade>()));
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();
@@ -165,6 +194,7 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddHostedService<ColetorTelemetriaWorker>();
         services.AddHostedService<MonitorModosEnergiaWorker>();
         services.AddHostedService<MonitorAplicativosAgentesWorker>();
+        services.AddHostedService<MonitorAutomacoesWorker>();
 
         return services;
     }

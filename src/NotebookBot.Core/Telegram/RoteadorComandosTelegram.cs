@@ -1,4 +1,5 @@
 using NotebookBot.Core.Aplicativos;
+using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Telemetria;
@@ -9,12 +10,16 @@ namespace NotebookBot.Core.Telegram;
 /// Roteador base de comandos em pt-BR para as fases N2/N3/N4/N5 (D3, D5, D6, D7, D11, D17, D18, D21).
 /// Proibido conter comando de despertar remoto/WoL (D17) ou infraestrutura auxiliar (D14, D16).
 /// </summary>
+public sealed record PreparoControleAgendamento(string? AcaoControle, string MensagemPtBr);
+
 public sealed class RoteadorComandosTelegram
 {
     public const string PrefixoControleCallback = "controle:";
     public const string PrefixoConfirmacaoCallback = "confirmar:";
     public const string PrefixoCancelamentoCallback = "cancelar:";
     public const string PrefixoConfirmacaoOff = "confirmacao_off_";
+    public const string PrefixoAcaoAgendar = "agendar_";
+    public const string PrefixoAcaoAutorizar = "autorizar_";
 
     private readonly IAgregadorTelemetria? _agregadorTelemetria;
     private readonly IControleTela? _controleTela;
@@ -22,6 +27,7 @@ public sealed class RoteadorComandosTelegram
     private readonly GerenciadorPerfisEnergia? _gerenciadorPerfis;
     private readonly GerenciadorAcoesEnergia? _gerenciadorAcoes;
     private readonly GerenciadorAplicativosEAgentes? _gerenciadorAplicativos;
+    private readonly GerenciadorAgendamentosProtegidos? _gerenciadorAgendamentos;
 
     public RoteadorComandosTelegram(
         IAgregadorTelemetria? agregadorTelemetria = null,
@@ -29,7 +35,8 @@ public sealed class RoteadorComandosTelegram
         GerenciadorModosEnergia? gerenciadorModos = null,
         GerenciadorPerfisEnergia? gerenciadorPerfis = null,
         GerenciadorAcoesEnergia? gerenciadorAcoes = null,
-        GerenciadorAplicativosEAgentes? gerenciadorAplicativos = null)
+        GerenciadorAplicativosEAgentes? gerenciadorAplicativos = null,
+        GerenciadorAgendamentosProtegidos? gerenciadorAgendamentos = null)
     {
         _agregadorTelemetria = agregadorTelemetria;
         _controleTela = controleTela;
@@ -37,6 +44,7 @@ public sealed class RoteadorComandosTelegram
         _gerenciadorPerfis = gerenciadorPerfis;
         _gerenciadorAcoes = gerenciadorAcoes;
         _gerenciadorAplicativos = gerenciadorAplicativos;
+        _gerenciadorAgendamentos = gerenciadorAgendamentos;
     }
 
     private static readonly HashSet<string> AcoesControleCatalogo = new(StringComparer.Ordinal)
@@ -94,7 +102,11 @@ public sealed class RoteadorComandosTelegram
         "/agentes",
         "/cotas",
         "/agendarapp",
-        "/inicializacao"
+        "/inicializacao",
+        "/agendar",
+        "/agendamentos",
+        "/cancelaragendamento",
+        "/autorizar"
     };
 
     public event Action<string>? ControleConfirmadoExecutado;
@@ -115,7 +127,7 @@ public sealed class RoteadorComandosTelegram
                 : FormatadorPainelTelemetria.FormatarStatusResumido(statusVinculo, quantidadeAgendamentosPreservados, snapshot);
         }
 
-        if (comandoNormalizado is "/apps" or "/agentes" or "/cotas")
+        if (comandoNormalizado is "/apps" or "/agentes" or "/cotas" or "/agendamentos")
         {
             return await ProcessarComandoTextoAsync(comandoNormalizado, comandoNormalizado, statusVinculo, quantidadeAgendamentosPreservados, cancellationToken)
                 .ConfigureAwait(false);
@@ -376,6 +388,16 @@ public sealed class RoteadorComandosTelegram
             case "/agendarapp":
                 return ProcessarComandoAgendarApp(argumentos);
 
+            case "/agendar":
+            case "/autorizar":
+                return "Esta ação exige a confirmação crítica de uso único (60 s) e só é executada pelo canal do Telegram. Nada foi alterado.";
+
+            case "/agendamentos":
+                return ProcessarComandoAgendamentos();
+
+            case "/cancelaragendamento":
+                return ProcessarComandoCancelarAgendamento(argumentos);
+
             case "/inicializacao":
                 return ProcessarComandoInicializacao(argumentos);
 
@@ -475,9 +497,19 @@ public sealed class RoteadorComandosTelegram
                     acaoSemConf[PrefixoConfirmacaoOff.Length..],
                     exigirConfirmacaoFechamento: false).MensagemPtBr;
 
-            case var acaoAgend when acaoAgend.StartsWith("conf_agend_", StringComparison.Ordinal):
-                if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
-                return ConfirmarAgendamentoPorPrefixo(acaoAgend["conf_agend_".Length..]);
+            case var acaoCriar when acaoCriar.StartsWith(PrefixoAcaoAgendar, StringComparison.Ordinal):
+                if (_gerenciadorAgendamentos is null) return "Agendador protegido não configurado.";
+                return (await _gerenciadorAgendamentos.ConfirmarPropostaAsync(
+                    acaoCriar[PrefixoAcaoAgendar.Length..],
+                    statusVinculo.ProprietarioUserId ?? 0,
+                    cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case var acaoAutorizar when acaoAutorizar.StartsWith(PrefixoAcaoAutorizar, StringComparison.Ordinal):
+                if (_gerenciadorAgendamentos is null) return "Agendador protegido não configurado.";
+                return (await _gerenciadorAgendamentos.AutorizarAsync(
+                    acaoAutorizar[PrefixoAcaoAutorizar.Length..],
+                    statusVinculo.ProprietarioUserId ?? 0,
+                    cancellationToken).ConfigureAwait(false)).MensagemPtBr;
 
             default:
                 return ExecutarControleConfirmado(acaoNormalizada, statusVinculo, quantidadeAgendamentosPreservados);
@@ -582,15 +614,6 @@ public sealed class RoteadorComandosTelegram
             return true;
         }
 
-        if (comandoNormalizado == "/agendarapp"
-            && args.Length == 2
-            && args[0].Equals("confirmar", StringComparison.OrdinalIgnoreCase)
-            && EhPrefixoHexadecimalValido(args[1]))
-        {
-            acaoControle = $"conf_agend_{args[1].Trim().ToLowerInvariant()[..Math.Min(8, args[1].Trim().Length)]}";
-            return true;
-        }
-
         acaoControle = string.Empty;
         return false;
     }
@@ -619,7 +642,8 @@ public sealed class RoteadorComandosTelegram
             or "/tampa" or "/autonomo" or "/transporte"
             or "/economico" or "/equilibrado" or "/desempenho" or "/modoia" or "/noturno" or "/servidor" or "/inteligente" or "/perfis"
             or "/suspender" or "/hibernar" or "/reiniciar" or "/desligar" or "/cancelar"
-            or "/abrir" or "/fechar" or "/reiniciarapp" or "/favoritos" or "/grupos" or "/agendarapp" or "/inicializacao";
+            or "/abrir" or "/fechar" or "/reiniciarapp" or "/favoritos" or "/grupos" or "/agendarapp" or "/inicializacao"
+            or "/agendar" or "/cancelaragendamento" or "/autorizar";
     }
 
     public static bool EhAcaoControleSuportada(string? acaoControle)
@@ -636,7 +660,8 @@ public sealed class RoteadorComandosTelegram
             || normalizada.StartsWith("reiniciar_app_", StringComparison.Ordinal)
             || normalizada.StartsWith("fechar_grupo_", StringComparison.Ordinal)
             || normalizada.StartsWith(PrefixoConfirmacaoOff, StringComparison.Ordinal)
-            || normalizada.StartsWith("conf_agend_", StringComparison.Ordinal);
+            || normalizada.StartsWith(PrefixoAcaoAgendar, StringComparison.Ordinal)
+            || normalizada.StartsWith(PrefixoAcaoAutorizar, StringComparison.Ordinal);
     }
 
     public static string ObterNomeAcaoSeguraParaLog(string? acaoControle)
@@ -717,8 +742,10 @@ public sealed class RoteadorComandosTelegram
                 $"Fechar grupo autorizado ({grupoFechar["fechar_grupo_".Length..]})",
             var semConf when semConf.StartsWith(PrefixoConfirmacaoOff, StringComparison.Ordinal) =>
                 $"Desligar a exigência de confirmação de fechamento ({semConf[PrefixoConfirmacaoOff.Length..]})",
-            var agendConf when agendConf.StartsWith("conf_agend_", StringComparison.Ordinal) =>
-                $"Confirmar fechamento agendado ({agendConf["conf_agend_".Length..]})",
+            var agendar when agendar.StartsWith(PrefixoAcaoAgendar, StringComparison.Ordinal) =>
+                $"Criar agendamento protegido ({agendar[PrefixoAcaoAgendar.Length..]})",
+            var autorizar when autorizar.StartsWith(PrefixoAcaoAutorizar, StringComparison.Ordinal) =>
+                $"Autorizar execução agora do agendamento ({autorizar[PrefixoAcaoAutorizar.Length..]})",
             _ => "Ação de controle desconhecida"
         };
     }
@@ -1100,50 +1127,138 @@ public sealed class RoteadorComandosTelegram
 
     private string ProcessarComandoAgendarApp(string[] argumentos)
     {
-        if (_gerenciadorAplicativos is null)
+        if (_gerenciadorAgendamentos is null)
         {
-            return "Gerenciador de aplicativos não configurado.";
+            return "Agendador protegido não configurado.";
         }
 
         if (argumentos.Length == 0 || argumentos[0].Equals("listar", StringComparison.OrdinalIgnoreCase))
         {
-            var pendentes = _gerenciadorAplicativos.ObterEstadoAtual().Agendamentos
-                .Where(a => !a.Executado && !a.Cancelado)
-                .ToArray();
-            if (pendentes.Length == 0)
-            {
-                return "Nenhum agendamento de aplicativo pendente.";
-            }
-
-            var linhas = pendentes.Select(a =>
-                $"- {a.Id.ToString("N")[..8]}: {a.TipoAcao} {CatalogoAplicativosAutorizados.ObterNomeExibicao(a.Aplicativo)} em {a.ExecutarEmUtc:HH:mm:ss} UTC (confirmado: {(a.ConfirmadoEmUtc.HasValue ? "sim" : "não")})");
-            return $"Agendamentos de aplicativos:{Environment.NewLine}{string.Join(Environment.NewLine, linhas)}";
+            return FormatarListaAgendamentos(somenteApps: true);
         }
 
         var sub = argumentos[0].Trim().ToLowerInvariant();
-        if (sub is "abrir" or "fechar" && argumentos.Length == 3)
+        if (sub == "cancelar" && argumentos.Length == 2)
         {
-            if (!int.TryParse(argumentos[2].TrimEnd('m', 'M'), out var minutos) || minutos <= 0)
+            return _gerenciadorAgendamentos.Cancelar(argumentos[1]).MensagemPtBr;
+        }
+
+        if (sub == "confirmar")
+        {
+            return "A confirmação recente do N5 foi substituída: o fechamento agendado pede autorização no horário. Use /autorizar <id>.";
+        }
+
+        if (sub is "abrir" or "fechar")
+        {
+            return "Criar agendamento de aplicativo exige a confirmação crítica de uso único (60 s) e só é executado pelo canal do Telegram. Nada foi alterado.";
+        }
+
+        return "Uso: /agendarapp [listar | abrir <app> <HH:mm|em 30m> | fechar <app> <HH:mm|em 30m> | cancelar <id>]";
+    }
+
+    private string ProcessarComandoAgendamentos()
+    {
+        return _gerenciadorAgendamentos is null
+            ? "Agendador protegido não configurado."
+            : FormatarListaAgendamentos(somenteApps: false);
+    }
+
+    private string ProcessarComandoCancelarAgendamento(string[] argumentos)
+    {
+        if (_gerenciadorAgendamentos is null)
+        {
+            return "Agendador protegido não configurado.";
+        }
+
+        return argumentos.Length == 1
+            ? _gerenciadorAgendamentos.Cancelar(argumentos[0]).MensagemPtBr
+            : "Uso: /cancelaragendamento <id>";
+    }
+
+    private string FormatarListaAgendamentos(bool somenteApps)
+    {
+        var todos = _gerenciadorAgendamentos!.Listar()
+            .Where(a => !somenteApps || a.Acao is AcaoAgendamento.AbrirAplicativo or AcaoAgendamento.FecharAplicativo)
+            .ToArray();
+        var ativos = todos.Where(a => !a.EhTerminal).ToArray();
+        if (ativos.Length == 0)
+        {
+            return somenteApps ? "Nenhum agendamento de aplicativo ativo." : "Nenhum agendamento ativo.";
+        }
+
+        var linhas = ativos.Select(a => $"- {_gerenciadorAgendamentos.DescreverCurto(a)}");
+        var recentes = todos.Where(a => a.EhTerminal).OrderByDescending(a => a.Historico.Count == 0 ? a.CriadoEmUtc : a.Historico[^1].EmUtc).Take(3)
+            .Select(a => $"- {a.IdCurto}: {_gerenciadorAgendamentos.DescreverAcao(a)} — {GerenciadorAgendamentosProtegidos.NomeEstado(a.Estado)}")
+            .ToArray();
+        var texto = $"Agendamentos ativos:{Environment.NewLine}{string.Join(Environment.NewLine, linhas)}";
+        return recentes.Length == 0
+            ? texto
+            : $"{texto}{Environment.NewLine}Recentes:{Environment.NewLine}{string.Join(Environment.NewLine, recentes)}";
+    }
+
+    /// <summary>
+    /// Prepara a confirmação crítica de /agendar, /agendarapp (abrir|fechar) e /autorizar (N6.4): valida, registra a
+    /// proposta em memória e devolve a ação de controle de uso único. Nada é persistido nem executado antes da confirmação.
+    /// Retorna null quando o comando não é um dos acima.
+    /// </summary>
+    public async Task<PreparoControleAgendamento?> PrepararConfirmacaoAgendamentoAsync(
+        string? textoCompleto,
+        string comandoNormalizado,
+        long usuarioId,
+        CancellationToken cancellationToken = default)
+    {
+        var partes = (textoCompleto ?? string.Empty).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var args = partes.Length > 1 ? partes[1..] : [];
+
+        var ehAgendar = comandoNormalizado == "/agendar";
+        var ehAgendarApp = comandoNormalizado == "/agendarapp"
+            && args.Length > 0 && args[0].Trim().ToLowerInvariant() is "abrir" or "fechar";
+        var ehAutorizar = comandoNormalizado == "/autorizar";
+        if (!ehAgendar && !ehAgendarApp && !ehAutorizar)
+        {
+            return null;
+        }
+
+        if (_gerenciadorAgendamentos is null)
+        {
+            return new PreparoControleAgendamento(null, "Agendador protegido não configurado.");
+        }
+
+        if (ehAutorizar)
+        {
+            if (args.Length != 1)
             {
-                return "Informe os minutos (inteiro positivo). Exemplo: /agendarapp abrir claude 15m";
+                return new PreparoControleAgendamento(null, "Uso: /autorizar <id>");
             }
 
-            var tipo = sub == "abrir" ? TipoAcaoAgendamentoAplicativo.Abrir : TipoAcaoAgendamentoAplicativo.Fechar;
-            var (res, _) = _gerenciadorAplicativos.AgendarAplicativoEm(argumentos[1], tipo, TimeSpan.FromMinutes(minutos));
-            return res.MensagemPtBr;
+            var validacao = _gerenciadorAgendamentos.ValidarAutorizacao(args[0]);
+            return validacao.Sucesso
+                ? new PreparoControleAgendamento(
+                    $"{PrefixoAcaoAutorizar}{validacao.Agendamento!.IdCurto}",
+                    $"Executar AGORA o agendamento {validacao.MensagemPtBr}")
+                : new PreparoControleAgendamento(null, validacao.MensagemPtBr);
         }
 
-        if (sub == "cancelar" && argumentos.Length == 2 && EhPrefixoHexadecimalValido(argumentos[1]))
+        var agora = _gerenciadorAgendamentos.AgoraUtc;
+        var fuso = _gerenciadorAgendamentos.FusoLocal;
+        SolicitacaoAgendamento? solicitacao;
+        string erro;
+        var interpretado = ehAgendar
+            ? InterpretadorAgendamento.TentarInterpretarAgendar(args, agora, fuso, out solicitacao, out erro)
+            : InterpretadorAgendamento.TentarInterpretarAgendarApp(args, agora, fuso, out solicitacao, out erro);
+        if (!interpretado || solicitacao is null)
         {
-            var prefixo = argumentos[1].Trim().ToLowerInvariant();
-            var alvo = _gerenciadorAplicativos.ObterEstadoAtual().Agendamentos
-                .FirstOrDefault(a => !a.Executado && !a.Cancelado && a.Id.ToString("N").StartsWith(prefixo, StringComparison.OrdinalIgnoreCase));
-            return alvo is null
-                ? "Agendamento pendente não encontrado."
-                : _gerenciadorAplicativos.CancelarAgendamento(alvo.Id).MensagemPtBr;
+            return new PreparoControleAgendamento(null, erro);
         }
 
-        return "Uso: /agendarapp [listar | abrir <app> <min> | fechar <app> <min> | confirmar <id> | cancelar <id>]";
+        var invalido = await _gerenciadorAgendamentos.ValidarSolicitacaoAsync(solicitacao, cancellationToken).ConfigureAwait(false);
+        if (invalido is not null)
+        {
+            return new PreparoControleAgendamento(null, invalido);
+        }
+
+        var proposta = _gerenciadorAgendamentos.RegistrarProposta(usuarioId, solicitacao);
+        return new PreparoControleAgendamento($"{PrefixoAcaoAgendar}{proposta.IdProposta}", $"Agendar: {proposta.ResumoPtBr}");
     }
 
     private string ProcessarComandoInicializacao(string[] argumentos)
@@ -1180,31 +1295,6 @@ public sealed class RoteadorComandosTelegram
         };
     }
 
-    private string ConfirmarAgendamentoPorPrefixo(string prefixo)
-    {
-        if (_gerenciadorAplicativos is null)
-        {
-            return "Gerenciador de aplicativos não configurado.";
-        }
-
-        var alvo = _gerenciadorAplicativos.ObterEstadoAtual().Agendamentos
-            .FirstOrDefault(a => !a.Executado && !a.Cancelado && a.Id.ToString("N").StartsWith(prefixo, StringComparison.OrdinalIgnoreCase));
-        return alvo is null
-            ? "Agendamento pendente não encontrado."
-            : _gerenciadorAplicativos.ConfirmarAgendamentoRecente(alvo.Id).MensagemPtBr;
-    }
-
-    private static bool EhPrefixoHexadecimalValido(string? valor)
-    {
-        if (string.IsNullOrWhiteSpace(valor))
-        {
-            return false;
-        }
-
-        var trimmed = valor.Trim();
-        return trimmed.Length is >= 4 and <= 32 && trimmed.All(Uri.IsHexDigit);
-    }
-
     private static string MontarMenuAjuda()
     {
         return string.Join(
@@ -1221,7 +1311,10 @@ public sealed class RoteadorComandosTelegram
                 "/autonomo [duração|sair] | /transporte [hibernar] — Modos operacionais",
                 "/economico | /equilibrado | /desempenho | /modoia | /noturno | /servidor | /inteligente | /perfis",
                 "/apps | /abrir <app> | /fechar <app> | /reiniciarapp <app> — Apps autorizados",
-                "/favoritos | /grupos | /agentes | /cotas | /agendarapp | /inicializacao — Gestão D5",
+                "/favoritos | /grupos | /agentes | /cotas | /inicializacao — Gestão D5",
+                "/agendar <desligar|reiniciar|hibernar|suspender> <HH:mm|em 2h30m|quando-agentes-terminarem> [aguardar|prazo 60m|perguntar|cancelar] — Agenda ação de energia protegida (confirmação de 60 s)",
+                "/agendarapp <abrir|fechar> <app> <HH:mm|em 30m> — Agenda aplicativo (fechar sempre pede autorização)",
+                "/agendamentos | /cancelaragendamento <id> | /autorizar <id> — Lista, cancela ou autoriza agendamentos (autorizar exige confirmação de 60 s)",
                 "/suspender | /hibernar | /reiniciar | /desligar | /cancelar — Ações de energia",
                 "/ajuda — Exibe este menu de comandos",
                 "/vincular <codigo> — Solicita vínculo com código temporário gerado no Windows"
