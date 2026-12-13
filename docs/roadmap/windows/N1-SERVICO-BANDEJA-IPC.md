@@ -1,10 +1,10 @@
 # N1 — Serviço, Bandeja e IPC Local Seguro
 
-**Estado:** Não iniciada. **Checkpoint:** CP1. **Índice:** [WINDOWS](../WINDOWS.md).
+**Estado:** Em andamento desde 13/12/2026 (CP1 pendente; sem implementação de N1, instalação de serviço ou UI real iniciada até o momento). **Checkpoint:** CP1. **Índice:** [WINDOWS](../WINDOWS.md).
 
 **Resultado:** `NotebookBot.Service` opera como Serviço do Windows automático antes do login com política de recuperação após falha, comunicando-se via IPC local seguro (Named Pipe autenticado) com `NotebookBot.Tray` iniciado no login do usuário.
 
-**Pré-requisito:** CP0 aprovado (`N0` concluída com build `Release` e testes `D20` passando).
+**Pré-requisito:** CP0 aprovado em 13/12/2026 (`N0` concluída com build `Release` limpo e `10/10` testes aprovados em `TestResults/CP0.trx`).
 
 ## Subfases
 - [ ] **N1.1** Definir no `Core` os contratos versionados de mensagens IPC (`Ping`, `EstadoServico`, `ComandoSessao`, `EventoSessao`) e política de timeout/reconexão (`D13`).
