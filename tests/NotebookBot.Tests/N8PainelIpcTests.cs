@@ -346,7 +346,7 @@ public sealed class N8PainelIpcTests
                 new ResolvedorIdentidadePipeWindows(),
                 new DespachanteAcoesSessaoSimulado(relogio));
 
-            var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var tarefaServidor = servidor.ExecutarAsync(cts.Token);
             await servidor.AguardarServidorProntoAsync(cts.Token);
             await cliente.ConectarAsync(cts.Token);

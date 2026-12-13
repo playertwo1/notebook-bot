@@ -115,12 +115,13 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton<IAdaptadorEnergiaWindows>(_ => new AdaptadorEnergiaWindows());
         // N8.1 item 4: sinais de mudança do painel (produtores ligados abaixo; o servidor IPC assina).
         services.AddSingleton<ISinalPainel, SinalPainel>();
+        // Os despachantes resolvem o ServidorIpcNamedPipe só na chamada: o servidor depende do painel (montador e
+        // processador), que depende de IControleTela e dos demais; resolver aqui criaria ciclo de DI.
         services.AddSingleton<IControleTela>(sp =>
         {
-            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
             var relogio = sp.GetRequiredService<IRelogio>();
             return new ControleTelaServico(
-                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                async (comando, ct) => await sp.GetRequiredService<ServidorIpcNamedPipe>().EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
                 relogio,
                 sp.GetRequiredService<ISinalPainel>());
         });
@@ -138,11 +139,10 @@ public static class ConfiguracaoServicoNotebookBot
                 sinalPainel: sp.GetRequiredService<ISinalPainel>()));
         services.AddSingleton<IGerenciadorProcessos>(sp =>
         {
-            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
             var relogio = sp.GetRequiredService<IRelogio>();
             var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("NotebookBot.Service.Aplicativos.Processos");
             return new GerenciadorProcessosServico(
-                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                async (comando, ct) => await sp.GetRequiredService<ServidorIpcNamedPipe>().EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
                 relogio,
                 mensagem => logger?.LogWarning("{Mensagem}", mensagem));
         });
@@ -150,22 +150,20 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddSingleton<IListadorNomesProcessosSistema, ListadorNomesProcessosSistemaWindows>();
         services.AddSingleton<IDetectorAtividade>(sp =>
         {
-            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
             return new DetectorAtividadeServico(
                 sp.GetRequiredService<IGerenciadorProcessos>(),
                 sp.GetRequiredService<IListadorNomesProcessosSistema>(),
-                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                async (comando, ct) => await sp.GetRequiredService<ServidorIpcNamedPipe>().EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
                 sp.GetRequiredService<IRelogio>(),
                 sp.GetRequiredService<OpcoesDetectorAtividade>());
         });
         services.AddSingleton<IProvedorAgentes, ProvedorAgentesLocal>();
         services.AddSingleton<IProvedorCotasOpenUsage>(sp =>
         {
-            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
             var relogio = sp.GetRequiredService<IRelogio>();
             return new ProvedorCotasOpenUsageLocal(
                 relogio,
-                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false));
+                async (comando, ct) => await sp.GetRequiredService<ServidorIpcNamedPipe>().EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false));
         });
         services.AddSingleton<IProvedorInicioSistema, ProvedorInicioSistemaWindows>();
         services.AddSingleton<GerenciadorAplicativosEAgentes>(sp =>
