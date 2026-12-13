@@ -59,7 +59,10 @@ public static class ClassificadorAlertasAvisos
             alerta.OcorridoEmUtc);
     }
 
-    /// <summary>Mensagem de automação (agendador protegido e /inteligente) enviada como confirmação/atenção (tipo 23).</summary>
-    public static AvisoSolicitado ClassificarAutomacao(string mensagemPtBr, DateTimeOffset agoraUtc)
-        => new(TipoAviso.ConfirmacaoAberturaApp, mensagemPtBr, mensagemPtBr, SeveridadeAviso.Atencao, agoraUtc);
+    /// <summary>
+    /// Mensagem de automação (agendador protegido, /inteligente e restauração) como confirmação/atenção (tipo 23).
+    /// A chave é estável: código de origem + id do agendamento, aviso ou app. Nunca a mensagem, que muda com o texto.
+    /// </summary>
+    public static AvisoSolicitado ClassificarAutomacao(string codigoOrigem, string idOrigem, string mensagemPtBr, DateTimeOffset agoraUtc)
+        => new(TipoAviso.ConfirmacaoAberturaApp, $"{codigoOrigem}|{idOrigem}", mensagemPtBr, SeveridadeAviso.Atencao, agoraUtc);
 }
