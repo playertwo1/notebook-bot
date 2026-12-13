@@ -2,10 +2,24 @@ using NotebookBot.Core.Aplicativos;
 
 namespace NotebookBot.Core.Telegram.Painel;
 
+/// <summary>Espera o atraso pedido antes da reedição agendada. Injetável para testes sem tempo real.</summary>
+public interface IAgendadorReedicaoPainel
+{
+    Task AguardarAsync(TimeSpan atraso, CancellationToken cancellationToken);
+}
+
+/// <summary>Agendador padrão: um único <see cref="Task.Delay(TimeSpan, CancellationToken)"/> por reedição pendente.</summary>
+internal sealed class AgendadorReedicaoTaskDelay : IAgendadorReedicaoPainel
+{
+    public Task AguardarAsync(TimeSpan atraso, CancellationToken cancellationToken) =>
+        Task.Delay(atraso, cancellationToken);
+}
+
 /// <summary>
 /// Painel fixado do Telegram (N8.5, D3, D17, D18). Um único painel por conversa privada do dono, editado na mesma
-/// mensagem. Não há timer: a tela Início só é reeditada por comando do dono, por botão de navegação ou por sinal do
-/// serviço, no máximo uma vez a cada 30 s (sinais dentro da janela viram uma edição pendente).
+/// mensagem. Não há timer periódico: a tela Início só é reeditada por comando do dono, por botão de navegação ou por
+/// sinal do serviço, no máximo uma vez a cada 30 s. Sinal dentro da janela marca edição pendente e agenda UMA reedição
+/// única para o fim da janela; sinais seguintes enquanto ela espera não criam outra. Sem sinal, zero edições.
 /// Botões de ação nunca executam direto: geram o mesmo pedido <c>painel:acao:</c> que o gateway converte em confirmação.
 /// </summary>
 public sealed class PainelTelegram
@@ -18,25 +32,36 @@ public sealed class PainelTelegram
     private readonly RoteadorComandosTelegram _roteador;
     private readonly RepositorioPainelTelegram _repositorio;
     private readonly Action<string>? _registrarLogSeguro;
+    private readonly IAgendadorReedicaoPainel _agendador;
     private readonly SemaphoreSlim _trava = new(1, 1);
+    private readonly CancellationTokenSource _cancelamento = new();
     private DateTimeOffset? _ultimaEdicaoInicioUtc;
     private bool _edicaoPendente;
+    private bool _reedicaoAgendada;
+    private bool _encerrado;
+    private Task? _tarefaReedicao;
+    private ContextoSinalPainel? _contextoSinal;
+
+    /// <summary>Dados do último sinal necessários para a reedição agendada (o token fica só em memória, nunca em log).</summary>
+    private sealed record ContextoSinalPainel(string Token, long ChatId, StatusVinculoTelegram Status, int Quantidade);
 
     public PainelTelegram(
         ITransporteTelegram transporte,
         IRelogio relogio,
         RoteadorComandosTelegram roteador,
         RepositorioPainelTelegram repositorio,
-        Action<string>? registrarLogSeguro = null)
+        Action<string>? registrarLogSeguro = null,
+        IAgendadorReedicaoPainel? agendador = null)
     {
         _transporte = transporte ?? throw new ArgumentNullException(nameof(transporte));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _roteador = roteador ?? throw new ArgumentNullException(nameof(roteador));
         _repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
         _registrarLogSeguro = registrarLogSeguro;
+        _agendador = agendador ?? new AgendadorReedicaoTaskDelay();
     }
 
-    /// <summary>Há um sinal que foi agrupado e ainda não virou edição (sai no próximo sinal após a janela).</summary>
+    /// <summary>Há um sinal agrupado dentro da janela cuja edição ainda não saiu (a reedição agendada a leva).</summary>
     public bool EdicaoPendente
     {
         get
@@ -101,6 +126,7 @@ public sealed class PainelTelegram
             {
                 await _transporte.EditarMensagemComBotoesAsync(token, chatId, mensagemId.Value, texto, botoes, cancellationToken)
                     .ConfigureAwait(false);
+                await _repositorio.DefinirMenuAsync(chatId, menu, cancellationToken).ConfigureAwait(false);
                 return "Painel atualizado.";
             }
             catch (MensagemTelegramInexistenteException)
@@ -116,8 +142,22 @@ public sealed class PainelTelegram
     }
 
     /// <summary>
+    /// Aguarda a reedição agendada pela janela de 30 s, se houver (uso em testes e encerramento).
+    /// </summary>
+    public Task AguardarReedicaoAgendadaAsync() => _tarefaReedicao ?? Task.CompletedTask;
+
+    /// <summary>
+    /// Encerramento: cancela a reedição agendada e impede novos agendamentos. Não envia nada.
+    /// </summary>
+    public void Encerrar()
+    {
+        _encerrado = true;
+        _cancelamento.Cancel();
+    }
+
+    /// <summary>
     /// Reedição por sinal do serviço. Sem painel fixado para o chat, não faz nada. Dentro de 30 s da última edição da
-    /// tela Início, marca edição pendente e não edita. Retorna um relato curto para o log.
+    /// tela Início, marca edição pendente e agenda uma única reedição para o fim da janela. Retorna um relato curto.
     /// </summary>
     public async Task<string> ReeditarInicioPorSinalAsync(
         string token,
@@ -135,14 +175,25 @@ public sealed class PainelTelegram
                 return "Sem painel fixado: sinal ignorado.";
             }
 
+            _contextoSinal = new ContextoSinalPainel(token, chatId, status, quantidadeAgendamentosPreservados);
             var agora = _relogio.AgoraUtc.ToUniversalTime();
             if (_ultimaEdicaoInicioUtc is { } ultima && agora - ultima < IntervaloMinimoEdicaoInicio)
             {
                 _edicaoPendente = true;
-                return "Sinal agrupado dentro de 30 s; edição pendente.";
+                if (_reedicaoAgendada || _encerrado)
+                {
+                    return "Sinal agrupado dentro de 30 s; edição pendente.";
+                }
+
+                var atraso = ultima + IntervaloMinimoEdicaoInicio - agora;
+                _reedicaoAgendada = true;
+                _tarefaReedicao = ReeditarNoFimDaJanelaAsync(atraso, _cancelamento.Token);
+                return "Sinal agrupado dentro de 30 s; reedição agendada para o fim da janela.";
             }
 
-            var (texto, botoes) = await MontarAsync(MenuPainelTelegram.Inicio, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
+            // Reedita a tela que o dono deixou aberta (Início se não houver registro), com dados atuais.
+            var menu = await _repositorio.ObterMenuAsync(chatId, cancellationToken).ConfigureAwait(false);
+            var (texto, botoes) = await MontarAsync(menu, chatId, status, quantidadeAgendamentosPreservados, cancellationToken)
                 .ConfigureAwait(false);
 
             _edicaoPendente = false;
@@ -164,6 +215,65 @@ public sealed class PainelTelegram
         finally
         {
             _trava.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reedição única da tela Início no fim da janela de 30 s. Cancelada no encerramento; falha de edição vira log
+    /// seguro (sem token) e não derruba nada.
+    /// </summary>
+    private async Task ReeditarNoFimDaJanelaAsync(TimeSpan atraso, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _agendador.AguardarAsync(atraso, cancellationToken).ConfigureAwait(false);
+            await _trava.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _reedicaoAgendada = false;
+                if (!_edicaoPendente || _contextoSinal is not { } contexto)
+                {
+                    return;
+                }
+
+                var mensagemId = await _repositorio.ObterMensagemIdAsync(contexto.ChatId, cancellationToken).ConfigureAwait(false);
+                if (mensagemId is null)
+                {
+                    _edicaoPendente = false;
+                    return;
+                }
+
+                var menu = await _repositorio.ObterMenuAsync(contexto.ChatId, cancellationToken).ConfigureAwait(false);
+                var (texto, botoes) = await MontarAsync(menu, contexto.ChatId, contexto.Status, contexto.Quantidade, cancellationToken)
+                    .ConfigureAwait(false);
+
+                try
+                {
+                    await _transporte.EditarMensagemComBotoesAsync(contexto.Token, contexto.ChatId, mensagemId.Value, texto, botoes, cancellationToken)
+                        .ConfigureAwait(false);
+                    _ultimaEdicaoInicioUtc = _relogio.AgoraUtc.ToUniversalTime();
+                    _edicaoPendente = false;
+                    _registrarLogSeguro?.Invoke("Painel fixado reeditado no fim da janela de 30 s.");
+                }
+                catch (MensagemTelegramInexistenteException)
+                {
+                    await AbrirSemTravaAsync(contexto.Token, contexto.ChatId, contexto.Status, contexto.Quantidade, cancellationToken)
+                        .ConfigureAwait(false);
+                    _registrarLogSeguro?.Invoke("Painel fixado apagado; outro enviado e fixado no fim da janela de 30 s.");
+                }
+            }
+            finally
+            {
+                _trava.Release();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Encerramento: a reedição agendada é descartada sem editar nada.
+        }
+        catch (Exception ex)
+        {
+            _registrarLogSeguro?.Invoke($"Falha ao reeditar o painel fixado no fim da janela ({ex.GetType().Name}).");
         }
     }
 
@@ -205,6 +315,7 @@ public sealed class PainelTelegram
                     .ConfigureAwait(false);
                 _ultimaEdicaoInicioUtc = _relogio.AgoraUtc.ToUniversalTime();
                 _edicaoPendente = false;
+                await _repositorio.DefinirMenuAsync(chatId, MenuPainelTelegram.Inicio, cancellationToken).ConfigureAwait(false);
                 return "Painel atualizado.";
             }
             catch (MensagemTelegramInexistenteException)
@@ -216,6 +327,7 @@ public sealed class PainelTelegram
         var novoId = await _transporte.EnviarMensagemComBotoesRetornandoIdAsync(token, chatId, texto, botoes, cancellationToken)
             .ConfigureAwait(false);
         await _repositorio.DefinirMensagemIdAsync(chatId, novoId, cancellationToken).ConfigureAwait(false);
+        await _repositorio.DefinirMenuAsync(chatId, MenuPainelTelegram.Inicio, cancellationToken).ConfigureAwait(false);
         _ultimaEdicaoInicioUtc = _relogio.AgoraUtc.ToUniversalTime();
         _edicaoPendente = false;
 

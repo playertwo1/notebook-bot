@@ -111,7 +111,21 @@ public sealed class N8PainelTelegramTests
     }
 
     [Fact]
-    public async Task CincoSinaisEm10s_GeramUmaEdicaoDaTelaInicio()
+    public async Task SinalUnico_EditaUmaVez()
+    {
+        using var ctx = new CtxPainel();
+        await ctx.MensagemAsync("/painel");
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(31));
+
+        ctx.Sinal.Sinalizar("Aviso crítico de teste");
+        await ctx.Gateway.AguardarSinaisPainelAsync();
+
+        Assert.Single(ctx.Transporte.ObterEdicoes());
+        Assert.Empty(ctx.Agendador.Atrasos);
+    }
+
+    [Fact]
+    public async Task CincoSinaisEm10s_UmaEdicaoImediataEUmaNoFimDaJanela()
     {
         using var ctx = new CtxPainel();
         await ctx.MensagemAsync("/painel");
@@ -125,7 +139,98 @@ public sealed class N8PainelTelegramTests
             ctx.Relogio.Avancar(TimeSpan.FromSeconds(2));
         }
 
+        // Um sinal imediato (fora da janela) e nenhuma edição extra enquanto a janela espera: só UMA reedição agendada.
         Assert.Equal(edicoesAntes + 1, ctx.Transporte.ObterEdicoes().Count);
+        var atraso = Assert.Single(ctx.Agendador.Atrasos);
+        Assert.Equal(TimeSpan.FromSeconds(28), atraso);
+
+        // Fim da janela (T31 + 30 s = T61; relógio está em T39).
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(22));
+        ctx.Agendador.Disparar();
+        await ctx.Gateway.AguardarReedicaoPainelAgendadaAsync();
+
+        Assert.Equal(edicoesAntes + 2, ctx.Transporte.ObterEdicoes().Count);
+    }
+
+    [Fact]
+    public async Task SinalDentroDaJanelaSemNadaDepois_ReeditaNoFimDaJanela()
+    {
+        using var ctx = new CtxPainel();
+        await ctx.MensagemAsync("/painel");
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(31));
+        ctx.Sinal.Sinalizar("Aviso de atenção");
+        await ctx.Gateway.AguardarSinaisPainelAsync();
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(10));
+
+        ctx.Sinal.Sinalizar("Aviso crítico dentro da janela");
+        await ctx.Gateway.AguardarSinaisPainelAsync();
+        // Só a edição imediata até aqui; o segundo sinal ficou pendente com reedição agendada para T61.
+        Assert.Single(ctx.Transporte.ObterEdicoes());
+        Assert.Equal(TimeSpan.FromSeconds(20), Assert.Single(ctx.Agendador.Atrasos));
+
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(20));
+        ctx.Agendador.Disparar();
+        await ctx.Gateway.AguardarReedicaoPainelAgendadaAsync();
+
+        var edicoes = ctx.Transporte.ObterEdicoes();
+        Assert.Equal(2, edicoes.Count);
+        Assert.Contains(edicoes[1].Botoes.SelectMany(l => l), b => b.DadosCallback == "painel:energia");
+    }
+
+    [Fact]
+    public async Task SinalComEnergiaAberta_ReeditaAEnergiaComDadosAtuais()
+    {
+        using var ctx = new CtxPainel();
+        await ctx.MensagemAsync("/painel");
+        var idPainel = ctx.Transporte.ObterEnviosComId()[0].MensagemId;
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(31));
+        await ctx.CallbackAsync("painel:energia", mensagemId: idPainel);
+
+        ctx.Sinal.Sinalizar("Aviso crítico de teste");
+        await ctx.Gateway.AguardarSinaisPainelAsync();
+
+        var edicoes = ctx.Transporte.ObterEdicoes();
+        Assert.Equal(2, edicoes.Count);
+        Assert.Contains("Energia:", edicoes[1].TextoPtBr, StringComparison.Ordinal);
+        Assert.Contains(edicoes[1].Botoes.SelectMany(l => l), b => b.TextoPtBr == "Desligar");
+    }
+
+    [Fact]
+    public async Task ArquivoAntigoSemMenus_LeInicioComoPadrao()
+    {
+        using var ctx = new CtxPainel();
+        await File.WriteAllTextAsync(
+            Path.Combine(ctx.Diretorio, RepositorioPainelTelegram.NomeArquivo),
+            """{"VersaoEsquema":1,"MensagensPorChat":{"4242":777}}""");
+        var repo = new RepositorioPainelTelegram(ctx.Diretorio);
+
+        Assert.Equal(777, await repo.ObterMensagemIdAsync(Dono));
+        Assert.Equal(MenuPainelTelegram.Inicio, await repo.ObterMenuAsync(Dono));
+    }
+
+    [Fact]
+    public async Task Encerramento_CancelaReedicaoAgendada()
+    {
+        using var ctx = new CtxPainel();
+        await ctx.MensagemAsync("/painel");
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(31));
+        ctx.Sinal.Sinalizar("Aviso crítico de teste");
+        await ctx.Gateway.AguardarSinaisPainelAsync();
+        var edicoesAntes = ctx.Transporte.ObterEdicoes().Count;
+
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(2));
+        ctx.Sinal.Sinalizar("Segundo aviso dentro da janela");
+        await ctx.Gateway.AguardarSinaisPainelAsync();
+        Assert.Single(ctx.Agendador.Atrasos);
+
+        ctx.Gateway.EncerrarPainel();
+        Assert.True(ctx.Agendador.UltimoToken.IsCancellationRequested);
+
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(30));
+        ctx.Agendador.Disparar();
+        await ctx.Gateway.AguardarReedicaoPainelAgendadaAsync();
+
+        Assert.Equal(edicoesAntes, ctx.Transporte.ObterEdicoes().Count);
     }
 
     [Fact]
@@ -401,6 +506,7 @@ public sealed class N8PainelTelegramTests
 
             Repositorio = new RepositorioPainelTelegram(Diretorio);
             Sinal = new SinalPainel();
+            Agendador = new AgendadorFalso();
             var roteador = new RoteadorComandosTelegram(relogio: Relogio);
             Gateway = new GatewayTelegram(
                 Relogio,
@@ -410,7 +516,8 @@ public sealed class N8PainelTelegramTests
                 new AvaliadorExpiracaoComandos(Relogio),
                 roteador,
                 repositorioPainel: Repositorio,
-                sinalPainel: Sinal);
+                sinalPainel: Sinal,
+                agendadorReedicaoPainel: Agendador);
         }
 
         public string Diretorio { get; }
@@ -418,6 +525,7 @@ public sealed class N8PainelTelegramTests
         public TransporteTelegramSimulado Transporte { get; }
         public RepositorioPainelTelegram Repositorio { get; }
         public SinalPainel Sinal { get; }
+        public AgendadorFalso Agendador { get; }
         public GatewayTelegram Gateway { get; }
         private long _proximoUpdate = 9000;
 
@@ -499,6 +607,33 @@ public sealed class N8PainelTelegramTests
             if (Directory.Exists(Diretorio))
             {
                 Directory.Delete(Diretorio, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>Agendador falso: registra os atrasos pedidos e só libera a espera quando o teste dispara.</summary>
+    private sealed class AgendadorFalso : IAgendadorReedicaoPainel
+    {
+        private readonly List<TaskCompletionSource> _esperas = [];
+
+        public List<TimeSpan> Atrasos { get; } = [];
+        public CancellationToken UltimoToken { get; private set; }
+
+        public Task AguardarAsync(TimeSpan atraso, CancellationToken cancellationToken)
+        {
+            Atrasos.Add(atraso);
+            UltimoToken = cancellationToken;
+            var espera = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            cancellationToken.Register(() => espera.TrySetCanceled(cancellationToken));
+            _esperas.Add(espera);
+            return espera.Task;
+        }
+
+        public void Disparar()
+        {
+            foreach (var espera in _esperas)
+            {
+                espera.TrySetResult();
             }
         }
     }

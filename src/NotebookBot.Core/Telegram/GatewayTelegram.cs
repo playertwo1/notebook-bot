@@ -45,7 +45,8 @@ public sealed class GatewayTelegram
         IRepositorioControleUpdatesTelegram? repositorioControles = null,
         IFonteAgendamentosConfirmados? fonteAgendamentosConfirmados = null,
         RepositorioPainelTelegram? repositorioPainel = null,
-        ISinalPainel? sinalPainel = null)
+        ISinalPainel? sinalPainel = null,
+        IAgendadorReedicaoPainel? agendadorReedicaoPainel = null)
     {
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _cofre = cofre ?? throw new ArgumentNullException(nameof(cofre));
@@ -60,7 +61,7 @@ public sealed class GatewayTelegram
 
         if (repositorioPainel is not null)
         {
-            _painel = new PainelTelegram(_transporte, _relogio, _roteador, repositorioPainel, EmitirLogSeguro);
+            _painel = new PainelTelegram(_transporte, _relogio, _roteador, repositorioPainel, EmitirLogSeguro, agendadorReedicaoPainel);
             if (sinalPainel is not null)
             {
                 // Sinais são agrupados e reeditam só a tela Início, nunca por timer (N8.5, D3).
@@ -78,6 +79,15 @@ public sealed class GatewayTelegram
         {
             return _cadeiaSinaisPainel;
         }
+    }
+
+    /// <summary>Aguarda a reedição agendada pela janela de 30 s, se houver (uso em testes).</summary>
+    public Task AguardarReedicaoPainelAgendadaAsync() => _painel?.AguardarReedicaoAgendadaAsync() ?? Task.CompletedTask;
+
+    /// <summary>Encerramento do serviço: cancela a reedição do painel agendada para o fim da janela de 30 s.</summary>
+    public void EncerrarPainel()
+    {
+        _painel?.Encerrar();
     }
 
     private void OnSinalPainel(string motivoPtBr)
