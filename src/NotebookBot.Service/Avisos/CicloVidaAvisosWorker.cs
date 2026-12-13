@@ -68,7 +68,7 @@ public sealed class CicloVidaAvisosWorker : BackgroundService
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+        // Marca antes de base.StopAsync: a parada pedida pelo host é encerramento limpo, não falha (D4 item 6).
         try
         {
             _cicloVida.MarcarEncerramentoLimpo();
@@ -77,6 +77,8 @@ public sealed class CicloVidaAvisosWorker : BackgroundService
         {
             _logger.LogWarning(ex, "Falha ao registrar o encerramento limpo em {InstanteUtc}.", _relogio.AgoraUtc);
         }
+
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task CicloAsync(CancellationToken cancellationToken)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core;
@@ -168,8 +169,11 @@ public sealed partial class MonitorAplicativosAgentesWorker : BackgroundService
         {
             if (!string.IsNullOrWhiteSpace(mensagem))
             {
+                // Restauração é uma vez por boot: a chave usa o instante de início do sistema (minuto), não a mensagem.
+                var agora = _relogio.AgoraUtc.ToUniversalTime();
+                var idBoot = (agora - TimeSpan.FromMilliseconds(Environment.TickCount64)).ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
                 await _central.EmitirAsync(
-                    ClassificadorAlertasAvisos.ClassificarAutomacao(mensagem, _relogio.AgoraUtc.ToUniversalTime()),
+                    ClassificadorAlertasAvisos.ClassificarAutomacao("restauracao_boot", idBoot, mensagem, agora),
                     cancellationToken).ConfigureAwait(false);
             }
 

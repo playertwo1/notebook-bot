@@ -130,7 +130,7 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
             var relatorio = await _inteligente.ExecutarCicloAsync(cancellationToken).ConfigureAwait(false);
             if (relatorio.Resultado == ResultadoCicloInteligente.Aplicado)
             {
-                await NotificarProprietarioAsync($"/inteligente: {relatorio.MensagemPtBr}", cancellationToken).ConfigureAwait(false);
+                await NotificarProprietarioAsync("inteligente", relatorio.Resultado.ToString(), $"/inteligente: {relatorio.MensagemPtBr}", cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -161,7 +161,7 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                if (await NotificarProprietarioAsync(aviso.TextoPtBr, cancellationToken).ConfigureAwait(false))
+                if (await NotificarProprietarioAsync("automacao_aviso", aviso.Id.ToString("N"), aviso.TextoPtBr, cancellationToken).ConfigureAwait(false))
                 {
                     _agendador.MarcarAvisoEnviado(aviso.Id);
                 }
@@ -173,7 +173,12 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
         }
     }
 
-    private async Task<bool> NotificarProprietarioAsync(string mensagem, CancellationToken cancellationToken)
+    /// <summary>
+    /// Com a central, só Enviado ou Enfileirado conta como entregue. Suprimido (repetição dentro do cooldown) e
+    /// Desativado (tipo desligado pelo dono) voltam ao log com o motivo e não são reenviados. Só falha de
+    /// registro na central mantém a mensagem pendente para o próximo ciclo.
+    /// </summary>
+    private async Task<bool> NotificarProprietarioAsync(string codigoOrigem, string idOrigem, string mensagem, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(mensagem))
         {
@@ -184,10 +189,15 @@ public sealed class MonitorAutomacoesWorker : BackgroundService
         {
             try
             {
-                // A central persiste o aviso antes de enviar e reenvia sozinha: para o agendador, ele já está aceito.
-                await _central.EmitirAsync(
-                    ClassificadorAlertasAvisos.ClassificarAutomacao(mensagem, _relogio.AgoraUtc.ToUniversalTime()),
+                var resultado = await _central.EmitirAsync(
+                    ClassificadorAlertasAvisos.ClassificarAutomacao(codigoOrigem, idOrigem, mensagem, _relogio.AgoraUtc.ToUniversalTime()),
                     cancellationToken).ConfigureAwait(false);
+
+                if (resultado.Status is not (StatusEmissaoAviso.Enviado or StatusEmissaoAviso.EnfileiradoParaReenvio))
+                {
+                    _logger.LogInformation("Aviso de automação não reenviado: {Status}. {Motivo}", resultado.Status, resultado.MotivoPtBr ?? "sem motivo");
+                }
+
                 return true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

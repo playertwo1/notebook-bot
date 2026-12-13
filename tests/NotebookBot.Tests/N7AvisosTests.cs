@@ -75,19 +75,19 @@ public sealed class N7AvisosTests
                 break;
 
             case 2:
-                await ctx.Ciclo.NotificarContagemIniciadaAsync(ctx.Contagem(TipoAcaoEnergiaCritica.Desligar));
+                await ctx.Ciclo.NotificarContagemExecutadaAsync(ctx.Contagem(TipoAcaoEnergiaCritica.Desligar));
                 break;
 
             case 3:
-                await ctx.Ciclo.NotificarContagemIniciadaAsync(ctx.Contagem(TipoAcaoEnergiaCritica.Reiniciar));
+                await ctx.Ciclo.NotificarContagemExecutadaAsync(ctx.Contagem(TipoAcaoEnergiaCritica.Reiniciar));
                 break;
 
             case 4:
-                await ctx.Ciclo.NotificarSuspensaoAsync(hibernacao: false);
+                await ctx.Ciclo.NotificarSuspensaoAsync();
                 break;
 
             case 5:
-                await ctx.Ciclo.NotificarSuspensaoAsync(hibernacao: true);
+                await ctx.Ciclo.NotificarSuspensaoAsync();
                 ctx.Relogio.Avancar(TimeSpan.FromMinutes(30));
                 await ctx.Ciclo.NotificarRetornoAsync();
                 break;
@@ -187,7 +187,7 @@ public sealed class N7AvisosTests
                 break;
 
             case 23:
-                await ctx.Central.EmitirAsync(ClassificadorAlertasAvisos.ClassificarAutomacao("Confirme /autorizar abc para abrir o app.", BaseUtc));
+                await ctx.Central.EmitirAsync(ClassificadorAlertasAvisos.ClassificarAutomacao("automacao_aviso", "abc", "Confirme /autorizar abc para abrir o app.", BaseUtc));
                 break;
 
             case 24:
@@ -233,7 +233,7 @@ public sealed class N7AvisosTests
     {
         using var ctx = new Ctx();
         ctx.SementarUltimoSinal(BaseUtc.AddMinutes(-2));
-        ctx.Repo.Atualizar(e => e with { EncerramentoLimpoUtc = BaseUtc.AddMinutes(-1) });
+        ctx.Heartbeat.Gravar(new HeartbeatAvisos(BaseUtc.AddMinutes(-2), BaseUtc.AddMinutes(-1)));
 
         await ctx.Ciclo.IniciarAsync();
 
@@ -349,6 +349,7 @@ public sealed class N7AvisosTests
         Assert.Equal(1, ctx.Central.TamanhoOutbox());
         Assert.Empty(ctx.Mensagens());
 
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
         var enviados = await ctx.Central.DrenarAsync();
 
         Assert.Equal(1, enviados);
@@ -364,6 +365,7 @@ public sealed class N7AvisosTests
         await ctx.Central.EmitirAsync(new AvisoSolicitado(TipoAviso.Carregador, "carregador:conectado", "Pendente.", SeveridadeAviso.Informativo, BaseUtc));
 
         var reiniciado = ctx.NovaCentralMesmoDiretorio();
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
         var enviados = await reiniciado.DrenarAsync();
 
         Assert.Equal(1, enviados);
@@ -452,7 +454,7 @@ public sealed class N7AvisosTests
     }
 
     [Fact]
-    public async Task ResumoAoDesligar_ViaGerenciadorDeEnergia_EmiteAvisos2e26()
+    public async Task ResumoAoDesligar_ViaGerenciadorDeEnergia_EmiteAvisos2e26SoNaExecucao()
     {
         using var ctx = new Ctx();
         var energia = new ControleEnergiaFalso();
@@ -461,21 +463,26 @@ public sealed class N7AvisosTests
             ctx.Relogio,
             (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct),
             null,
-            (resumo, ct) => ctx.Relatorios.EmitirResumoAoDesligarAsync(resumo, ct),
-            (contagem, ct) => ctx.Ciclo.NotificarContagemIniciadaAsync(contagem, ct));
+            (contagem, ct) => ctx.AvisarExecucaoAsync(contagem, ct));
 
         var (resultado, contagem) = await gerenciador.IniciarContagemRegressivaAsync(TipoAcaoEnergiaCritica.Desligar, "equilibrado", false);
 
         Assert.NotNull(contagem);
         Assert.True(resultado.Sucesso);
-        Assert.Contains(ctx.Historico.Eventos, e => e.Chave == CatalogoAvisos.ChaveHistorico(TipoAviso.Desligando, $"contagem:{contagem!.Id:N}"));
+        Assert.DoesNotContain(ctx.Historico.Eventos, e => e.Chave == CatalogoAvisos.ChaveHistorico(TipoAviso.Desligando, $"contagem:{contagem!.Id:N}"));
+
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(30));
+        var executada = await gerenciador.ProcessarContagemSeVencidaAsync();
+
+        Assert.NotNull(executada);
+        Assert.Contains(ctx.Historico.Eventos, e => e.Chave == CatalogoAvisos.ChaveHistorico(TipoAviso.Desligando, $"contagem:{contagem.Id:N}"));
         Assert.Contains(ctx.Historico.Eventos, e => e.Chave == CatalogoAvisos.ChaveHistorico(TipoAviso.ResumoAoDesligar, "ao-desligar"));
-        Assert.Equal(0, energia.ChamadasDesligar);
+        Assert.Equal(1, energia.ChamadasDesligar);
     }
 
     // ------------------------------------------------------------------ helpers e fakes
 
-    private static SnapshotSistema Snap(
+    internal static SnapshotSistema Snap(
         DateTimeOffset t,
         double cpu = 20,
         double ram = 50,
@@ -552,19 +559,29 @@ public sealed class N7AvisosTests
         public HistoricoFalso Historico { get; } = new();
         public AnaliticoFalso Analitico { get; } = new();
         public RepositorioEstadoAvisos Repo { get; }
+        public RepositorioHeartbeatAvisos Heartbeat { get; }
         public CentralAvisos Central { get; private set; }
         public MotorAvisosTelemetria Motor { get; private set; }
         public CicloVidaAvisos Ciclo { get; private set; }
         public RelatoriosAvisos Relatorios { get; private set; }
+
+        /// <summary>Mesmo caminho de produção do serviço: encerramento limpo, depois os avisos 2/3 e 26 na execução.</summary>
+        public async Task AvisarExecucaoAsync(ContagemEnergiaPendente contagem, CancellationToken ct)
+        {
+            Ciclo.MarcarEncerramentoLimpo();
+            await Ciclo.NotificarContagemExecutadaAsync(contagem, ct);
+            await Relatorios.EmitirResumoAoDesligarAsync(contagem.Resumo, ct);
+        }
 
         public Ctx()
         {
             Directory.CreateDirectory(Dir);
             Transporte = new TransporteComFalhaControlada(new TransporteTelegramSimulado());
             Repo = new RepositorioEstadoAvisos(Dir, Relogio);
+            Heartbeat = new RepositorioHeartbeatAvisos(Dir);
             Central = new CentralAvisos(Relogio, Repo, Destino, Transporte, Historico);
             Motor = new MotorAvisosTelemetria(Relogio, Central, Historico, Repo, null, () => TimeZoneInfo.Utc);
-            Ciclo = new CicloVidaAvisos(Relogio, Repo, Central, () => TimeZoneInfo.Utc);
+            Ciclo = new CicloVidaAvisos(Relogio, Repo, Heartbeat, Central, () => TimeZoneInfo.Utc);
             Relatorios = new RelatoriosAvisos(Relogio, Repo, Central, Analitico, () => TimeZoneInfo.Utc);
         }
 
@@ -586,7 +603,7 @@ public sealed class N7AvisosTests
 
         public void SementarUltimoSinal(DateTimeOffset ultimoSinal)
         {
-            Repo.Atualizar(e => e with { UltimoHeartbeatUtc = ultimoSinal, EncerramentoLimpoUtc = null });
+            Heartbeat.Gravar(new HeartbeatAvisos(ultimoSinal, null));
         }
 
         public ContagemEnergiaPendente Contagem(TipoAcaoEnergiaCritica acao) => new(
@@ -620,14 +637,14 @@ public sealed class N7AvisosTests
         }
     }
 
-    private sealed class DestinoFalso : IDestinoAvisosDono
+    internal sealed class DestinoFalso : IDestinoAvisosDono
     {
         public DestinoAvisoDono? Destino { get; set; } = new("token-sintetico", 42);
 
         public Task<DestinoAvisoDono?> ObterAsync(CancellationToken cancellationToken = default) => Task.FromResult(Destino);
     }
 
-    private sealed class HistoricoFalso : IRepositorioHistorico
+    internal sealed class HistoricoFalso : IRepositorioHistorico
     {
         public List<EventoHistorico> Eventos { get; } = [];
         public PontoSerie[] SerieBaseline { get; set; } = [];
@@ -657,7 +674,7 @@ public sealed class N7AvisosTests
             => Task.FromResult(new ResultadoManutencaoHistorico(0, 0, 0));
     }
 
-    private sealed class AnaliticoFalso : IAnaliticoHistorico
+    internal sealed class AnaliticoFalso : IAnaliticoHistorico
     {
         public Task<RelatorioPeriodo> GerarRelatorioAsync(PeriodoRelatorio periodo, CancellationToken cancellationToken = default)
             => Task.FromResult(new RelatorioPeriodo(
@@ -712,7 +729,7 @@ public sealed class N7AvisosTests
     }
 
     /// <summary>Controle de energia falso: nenhuma ação real de energia é executada nos testes.</summary>
-    private sealed class ControleEnergiaFalso : IControleEnergia
+    internal sealed class ControleEnergiaFalso : IControleEnergia
     {
         public int ChamadasDesligar { get; private set; }
 

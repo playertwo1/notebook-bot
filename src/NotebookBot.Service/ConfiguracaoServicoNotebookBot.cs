@@ -127,8 +127,7 @@ public static class ConfiguracaoServicoNotebookBot
                 aguardarAsync: null,
                 obterAlertaTrabalhoAtivoAsync: ct =>
                     sp.GetRequiredService<GerenciadorAplicativosEAgentes>().GerarAlertaPreDesligamentoAsync(ct),
-                aoGerarResumoAsync: (resumo, ct) => sp.GetRequiredService<RelatoriosAvisos>().EmitirResumoAoDesligarAsync(resumo, ct),
-                aoIniciarContagemAsync: (contagem, ct) => sp.GetRequiredService<CicloVidaAvisos>().NotificarContagemIniciadaAsync(contagem, ct)));
+                aoExecutarContagemAsync: (contagem, ct) => AvisarExecucaoEnergiaAsync(sp, contagem, ct)));
         services.AddSingleton<IGerenciadorProcessos>(sp =>
         {
             var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
@@ -213,30 +212,36 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<OpcoesHistorico>()));
         // N7.4: central de avisos, motor de telemetria, ciclo de vida e relatórios. Usa o histórico SQLite e o analítico
         // registrados acima.
-        services.AddSingleton(sp => new RepositorioEstadoAvisos(diretorioDados, sp.GetRequiredService<IRelogio>()));
+        services.AddSingleton(sp => new RepositorioEstadoAvisos(diretorioDados, sp.GetRequiredService<IRelogio>(), RegistradorLogAvisos(sp)));
+        services.AddSingleton(new RepositorioHeartbeatAvisos(diretorioDados));
         services.AddSingleton<IDestinoAvisosDono, DestinoAvisosDonoVinculado>();
         services.AddSingleton(sp => new CentralAvisos(
             sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<RepositorioEstadoAvisos>(),
             sp.GetRequiredService<IDestinoAvisosDono>(),
             sp.GetRequiredService<ITransporteTelegram>(),
-            sp.GetRequiredService<IRepositorioHistorico>()));
+            sp.GetRequiredService<IRepositorioHistorico>(),
+            RegistradorLogAvisos(sp)));
         services.AddSingleton<ICentralAvisos>(sp => sp.GetRequiredService<CentralAvisos>());
         services.AddSingleton(sp => new MotorAvisosTelemetria(
             sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<ICentralAvisos>(),
             sp.GetRequiredService<IRepositorioHistorico>(),
             sp.GetRequiredService<RepositorioEstadoAvisos>(),
-            sp.GetRequiredService<OpcoesColetaTelemetria>().Limiares));
+            sp.GetRequiredService<OpcoesColetaTelemetria>().Limiares,
+            () => TimeZoneInfo.Local,
+            RegistradorLogAvisos(sp)));
         services.AddSingleton(sp => new CicloVidaAvisos(
             sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<RepositorioEstadoAvisos>(),
+            sp.GetRequiredService<RepositorioHeartbeatAvisos>(),
             sp.GetRequiredService<ICentralAvisos>()));
         services.AddSingleton(sp => new RelatoriosAvisos(
             sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<RepositorioEstadoAvisos>(),
             sp.GetRequiredService<ICentralAvisos>(),
             sp.GetRequiredService<IAnaliticoHistorico>()));
+        RegistrarFonteEventosEnergia(services);
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();
@@ -252,8 +257,41 @@ public static class ConfiguracaoServicoNotebookBot
         services.AddHostedService<MonitorAplicativosAgentesWorker>();
         services.AddHostedService<MonitorAutomacoesWorker>();
         services.AddHostedService<CicloVidaAvisosWorker>();
+        services.AddHostedService<EventosEnergiaAvisosWorker>();
 
         return services;
+    }
+
+    /// <summary>
+    /// Eventos de energia (avisos 4 e 5): no serviço Windows o lifetime recebe o PBT do SCM; em console não há fonte.
+    /// </summary>
+    private static void RegistrarFonteEventosEnergia(IServiceCollection services)
+    {
+        if (OperatingSystem.IsWindows() && !Environment.UserInteractive)
+        {
+            services.AddSingleton<LifetimeServicoComEnergia>();
+            services.Replace(ServiceDescriptor.Singleton<IHostLifetime>(sp => sp.GetRequiredService<LifetimeServicoComEnergia>()));
+            services.AddSingleton<IFonteEventosEnergiaSistema>(sp => sp.GetRequiredService<LifetimeServicoComEnergia>());
+        }
+        else
+        {
+            services.AddSingleton<IFonteEventosEnergiaSistema, FonteEventosEnergiaNula>();
+        }
+    }
+
+    /// <summary>Avisos de energia no momento da execução real (contagem concluída): encerramento limpo primeiro, depois avisos 2/3 e 26.</summary>
+    private static async Task AvisarExecucaoEnergiaAsync(IServiceProvider sp, ContagemEnergiaPendente contagem, CancellationToken cancellationToken)
+    {
+        // Marcador de encerramento limpo antes do desligar/reiniciar pedido pelo próprio bot (D4 item 6).
+        sp.GetRequiredService<CicloVidaAvisos>().MarcarEncerramentoLimpo();
+        await sp.GetRequiredService<CicloVidaAvisos>().NotificarContagemExecutadaAsync(contagem, cancellationToken).ConfigureAwait(false);
+        await sp.GetRequiredService<RelatoriosAvisos>().EmitirResumoAoDesligarAsync(contagem.Resumo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static Action<string>? RegistradorLogAvisos(IServiceProvider sp)
+    {
+        var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("NotebookBot.Service.Avisos");
+        return logger is null ? null : mensagem => logger.LogWarning("{Mensagem}", mensagem);
     }
 
     public static IHostBuilder CriarConstrutorHost(string[] args, Action<OpcoesIpcServidor>? configurarIpc = null)

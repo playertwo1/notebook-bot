@@ -5,7 +5,11 @@ using NotebookBot.Core.Telemetria;
 
 namespace NotebookBot.Core.Historico;
 
-/// <summary>Aviso aceito pela central que ainda não foi confirmado pelo Telegram (outbox persistido).</summary>
+/// <summary>
+/// Aviso aceito pela central que ainda não foi confirmado pelo Telegram (outbox persistido). Entrega "pelo menos
+/// uma vez": o item só sai da outbox depois do envio confirmado; uma falha após o envio, mas antes da remoção,
+/// pode gerar um reenvio. <see cref="ProximaTentativaEmUtc"/> marca o backoff exponencial do item.
+/// </summary>
 public sealed record AvisoEnfileirado(
     Guid Id,
     TipoAviso Tipo,
@@ -15,7 +19,8 @@ public sealed record AvisoEnfileirado(
     DateTimeOffset OcorridoEmUtc,
     DateTimeOffset EnfileiradoEmUtc,
     int Tentativas,
-    string? UltimoErroPtBr);
+    string? UltimoErroPtBr,
+    DateTimeOffset? ProximaTentativaEmUtc = null);
 
 public sealed record EmissaoAviso(string Chave, DateTimeOffset InstanteUtc);
 
@@ -23,8 +28,9 @@ public sealed record SaudeBateriaDia(DateOnly Dia, double Percentual, OrigemLeit
 
 /// <summary>
 /// Estado persistido dos avisos (N7.4): outbox, cooldown por (tipo, chave), tipos desativados pelo dono,
-/// relatórios já enviados (não duplica após reinício), amostras diárias de saúde da bateria (D4 item 12) e
-/// marcadores de ciclo de vida do serviço (heartbeat e encerramento limpo, D4 itens 1–6).
+/// relatórios já enviados, amostras diárias de saúde da bateria, episódios já avisados (SSD, saúde e RAM) e o
+/// aviso pendente de reinício por quarentena. Heartbeat e encerramento limpo ficam no arquivo próprio
+/// (<see cref="RepositorioHeartbeatAvisos"/>), para não reescrever este estado a cada minuto.
 /// </summary>
 public sealed record EstadoAvisos(
     int Versao,
@@ -34,21 +40,25 @@ public sealed record EstadoAvisos(
     string[] RelatoriosEnviados,
     SaudeBateriaDia[] SaudeBateria,
     DateTimeOffset? InicioSessaoUtc,
-    DateTimeOffset? UltimoHeartbeatUtc,
-    DateTimeOffset? EncerramentoLimpoUtc,
-    DateTimeOffset? InicioSuspensaoUtc)
+    DateTimeOffset? InicioSuspensaoUtc,
+    string[] EpisodiosAvisados,
+    bool ReinicioPorQuarentenaPendente,
+    DateTimeOffset? PrimeiroInicioUtc)
 {
-    public static EstadoAvisos Vazio => new(1, [], [], [], [], [], null, null, null, null);
+    public static EstadoAvisos Vazio => new(RepositorioEstadoAvisos.VersaoAtual, [], [], [], [], [], null, null, [], false, null);
 }
 
 /// <summary>
 /// Persistência atômica (arquivo temporário com flush, ACL restrita e substituição) do <see cref="EstadoAvisos"/>.
-/// Arquivo ilegível vai para quarentena (<c>avisos-estado.corrompido-*.json</c>) e o estado recomeça vazio.
+/// Arquivo ilegível ou de versão futura vai para quarentena (<c>avisos-estado.corrompido-*.json</c>, no máximo 5)
+/// e o estado recomeça vazio com aviso pendente de reinício (aviso 23 no próximo início).
 /// As leituras usam um cache em memória; cada mutação é gravada antes de ficar visível.
 /// </summary>
 public sealed class RepositorioEstadoAvisos
 {
     public const string NomeArquivo = "avisos-estado.json";
+    public const int VersaoAtual = 1;
+    public const int MaximoQuarentenas = 5;
 
     private static readonly JsonSerializerOptions OpcoesJson = new()
     {
@@ -60,10 +70,11 @@ public sealed class RepositorioEstadoAvisos
     private readonly string _caminhoArquivo;
     private readonly object _trava = new();
     private readonly IRelogio _relogio;
+    private readonly Action<string>? _registrarLog;
     private EstadoAvisos? _cache;
     private bool _limpou;
 
-    public RepositorioEstadoAvisos(string diretorioDados, IRelogio? relogio = null)
+    public RepositorioEstadoAvisos(string diretorioDados, IRelogio? relogio = null, Action<string>? registrarLog = null)
     {
         if (string.IsNullOrWhiteSpace(diretorioDados))
         {
@@ -72,6 +83,7 @@ public sealed class RepositorioEstadoAvisos
 
         _caminhoArquivo = Path.Combine(diretorioDados, NomeArquivo);
         _relogio = relogio ?? new RelogioSistema();
+        _registrarLog = registrarLog;
     }
 
     public string CaminhoArquivo => _caminhoArquivo;
@@ -116,34 +128,52 @@ public sealed class RepositorioEstadoAvisos
             return _cache;
         }
 
-        var lido = TentarLer();
-        if (lido is null)
+        var (estado, motivoQuarentena) = TentarLer();
+        if (estado is not null)
         {
-            Quarentenar();
-            _cache = EstadoAvisos.Vazio;
-            SalvarSemTrava(_cache);
+            _cache = estado;
             return _cache;
         }
 
-        _cache = lido;
+        Quarentenar(motivoQuarentena ?? "ilegível");
+        _cache = EstadoAvisos.Vazio with { ReinicioPorQuarentenaPendente = true };
+        try
+        {
+            SalvarSemTrava(_cache);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _registrarLog?.Invoke($"Não foi possível gravar o estado de avisos reiniciado ({ex.GetType().Name}).");
+        }
+
         return _cache;
     }
 
-    private EstadoAvisos? TentarLer()
+    private (EstadoAvisos? Estado, string? Motivo) TentarLer()
     {
         try
         {
             var json = File.ReadAllText(_caminhoArquivo);
             var carregado = JsonSerializer.Deserialize<EstadoAvisos>(json, OpcoesJson);
-            return carregado is null ? null : Normalizar(carregado);
+            if (carregado is null)
+            {
+                return (null, "vazio");
+            }
+
+            if (carregado.Versao > VersaoAtual)
+            {
+                return (null, $"versão futura {carregado.Versao}");
+            }
+
+            return (Normalizar(carregado), null);
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            return null;
+            return (null, $"leitura falhou ({ex.GetType().Name})");
         }
     }
 
-    private void Quarentenar()
+    private void Quarentenar(string motivo)
     {
         var agora = _relogio.AgoraUtc.ToUniversalTime();
         var diretorio = Path.GetDirectoryName(_caminhoArquivo) ?? ".";
@@ -154,7 +184,36 @@ public sealed class RepositorioEstadoAvisos
             destino = Path.Combine(diretorio, $"{baseNome}-{i}.json");
         }
 
-        File.Move(_caminhoArquivo, destino);
+        try
+        {
+            File.Move(_caminhoArquivo, destino);
+            PodarQuarentenas(diretorio);
+            _registrarLog?.Invoke($"Estado de avisos movido para quarentena ({motivo}). Outbox, cooldowns e tipos desativados foram reiniciados.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _registrarLog?.Invoke($"Falha ao mover o estado de avisos para quarentena ({ex.GetType().Name}); o estado será recriado.");
+        }
+    }
+
+    private static void PodarQuarentenas(string diretorio)
+    {
+        var arquivos = Directory.EnumerateFiles(diretorio, "avisos-estado.corrompido-*.json")
+            .Select(f => new FileInfo(f))
+            .OrderByDescending(f => f.CreationTimeUtc)
+            .ThenByDescending(f => f.Name, StringComparer.Ordinal)
+            .Skip(MaximoQuarentenas);
+
+        foreach (var antigo in arquivos)
+        {
+            try
+            {
+                antigo.Delete();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     private void LimparTemporariosOrfaos()
@@ -179,12 +238,13 @@ public sealed class RepositorioEstadoAvisos
 
     private static EstadoAvisos Normalizar(EstadoAvisos e) => e with
     {
-        Versao = 1,
+        Versao = VersaoAtual,
         Outbox = e.Outbox ?? [],
         Emissoes = e.Emissoes ?? [],
         Desativados = e.Desativados ?? [],
         RelatoriosEnviados = e.RelatoriosEnviados ?? [],
-        SaudeBateria = e.SaudeBateria ?? []
+        SaudeBateria = e.SaudeBateria ?? [],
+        EpisodiosAvisados = e.EpisodiosAvisados ?? []
     };
 
     private void SalvarSemTrava(EstadoAvisos estado)

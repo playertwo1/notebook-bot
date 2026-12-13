@@ -60,11 +60,19 @@ public enum SeveridadeAviso { Informativo = 1, Atencao = 2, Critico = 3 }
 
 public sealed record AvisoSolicitado(TipoAviso Tipo, string Chave, string MensagemPtBr, SeveridadeAviso Severidade, DateTimeOffset OcorridoEmUtc);
 
-public enum StatusEmissaoAviso { Enviado = 1, SuprimidoPorCooldown = 2, EnfileiradoParaReenvio = 3, DesativadoPeloDono = 4 }
+/// <summary>
+/// Desfecho de uma emissão. Só <see cref="Enviado"/> e <see cref="EnfileiradoParaReenvio"/> contam como aceitos: o episódio
+/// de origem só fica travado nesses casos. <see cref="Descartado"/> indica erro permanente do Telegram (400/403).
+/// </summary>
+public enum StatusEmissaoAviso { Enviado = 1, SuprimidoPorCooldown = 2, EnfileiradoParaReenvio = 3, DesativadoPeloDono = 4, Descartado = 5 }
 
 public sealed record ResultadoEmissaoAviso(StatusEmissaoAviso Status, string? MotivoPtBr);
 
 public interface ICentralAvisos
 {
     Task<ResultadoEmissaoAviso> EmitirAsync(AvisoSolicitado aviso, CancellationToken cancellationToken = default);
+
+    bool EstaAtivo(TipoAviso tipo);
+
+    bool DefinirAtivo(TipoAviso tipo, bool ativo);
 }

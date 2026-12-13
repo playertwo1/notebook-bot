@@ -30,6 +30,7 @@ public sealed class RoteadorComandosTelegram
     private readonly GerenciadorAplicativosEAgentes? _gerenciadorAplicativos;
     private readonly GerenciadorAgendamentosProtegidos? _gerenciadorAgendamentos;
     private readonly ComandosHistoricoTelegram? _comandosHistorico;
+    private readonly ComandosAvisosTelegram? _comandosAvisos;
 
     public RoteadorComandosTelegram(
         IAgregadorTelemetria? agregadorTelemetria = null,
@@ -40,8 +41,10 @@ public sealed class RoteadorComandosTelegram
         GerenciadorAplicativosEAgentes? gerenciadorAplicativos = null,
         GerenciadorAgendamentosProtegidos? gerenciadorAgendamentos = null,
         IAnaliticoHistorico? analiticoHistorico = null,
-        IRelogio? relogio = null)
+        IRelogio? relogio = null,
+        ICentralAvisos? central = null)
     {
+        _comandosAvisos = central is null ? null : new ComandosAvisosTelegram(central);
         _comandosHistorico = analiticoHistorico is null
             ? null
             : new ComandosHistoricoTelegram(analiticoHistorico, relogio ?? new RelogioSistema());
@@ -116,7 +119,8 @@ public sealed class RoteadorComandosTelegram
         "/autorizar",
         "/grafico",
         "/relatorio",
-        "/exportar"
+        "/exportar",
+        "/avisos"
     };
 
     public event Action<string>? ControleConfirmadoExecutado;
@@ -379,6 +383,9 @@ public sealed class RoteadorComandosTelegram
             case "/inteligente":
                 if (_gerenciadorPerfis is null) return "Gerenciador de perfis não configurado.";
                 return _gerenciadorPerfis.ReativarInteligente().MensagemPtBr;
+
+            case "/avisos":
+                return _comandosAvisos is null ? "Central de avisos não configurada." : _comandosAvisos.Processar(argumentos);
 
             case "/perfis":
                 return await ProcessarComandoPerfisAsync(argumentos, cancellationToken).ConfigureAwait(false);
@@ -669,7 +676,7 @@ public sealed class RoteadorComandosTelegram
             or "/economico" or "/equilibrado" or "/desempenho" or "/modoia" or "/noturno" or "/servidor" or "/inteligente" or "/perfis"
             or "/suspender" or "/hibernar" or "/reiniciar" or "/desligar" or "/cancelar"
             or "/abrir" or "/fechar" or "/reiniciarapp" or "/favoritos" or "/grupos" or "/agendarapp" or "/inicializacao"
-            or "/agendar" or "/cancelaragendamento" or "/autorizar";
+            or "/agendar" or "/cancelaragendamento" or "/autorizar" or "/avisos";
     }
 
     public static bool EhAcaoControleSuportada(string? acaoControle)
@@ -1342,6 +1349,7 @@ public sealed class RoteadorComandosTelegram
                 "/agendarapp <abrir|fechar> <app> <HH:mm|em 30m> — Agenda aplicativo (fechar sempre pede autorização)",
                 "/agendamentos | /cancelaragendamento <id> | /autorizar <id> — Lista, cancela ou autoriza agendamentos (autorizar exige confirmação de 60 s)",
                 "/suspender | /hibernar | /reiniciar | /desligar | /cancelar — Ações de energia",
+                "/avisos | /avisos off <n> | /avisos on <n> — Lista e liga/desliga os 26 avisos (6, 9 e 13 são críticos)",
                 "/grafico <cpu|gpu|ram|temperatura|bateria|energia> [hoje|ontem|7d] — Gráfico PNG do histórico (lacunas = indisponível)",
                 "/relatorio [hoje|ontem|7d|mes] — Indicadores com origem, eventos e gráficos do período",
                 "/exportar <csv|pdf> [hoje|ontem|7d|mes] — Envia o relatório em CSV (UTF-8 com BOM, separador ;) ou PDF",
