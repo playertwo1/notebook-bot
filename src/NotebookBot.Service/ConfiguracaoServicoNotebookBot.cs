@@ -7,6 +7,7 @@ using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telemetria;
@@ -195,6 +196,9 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IRelogio>(),
                 sp.GetRequiredService<IAgregadorTelemetria>(),
                 sp.GetRequiredService<IDetectorAtividade>()));
+        // N7.6: gráficos, relatório e exportação. TryAdd: o analítico real (N7.3, P1) prevalece quando registrado;
+        // sem ele, os comandos respondem com todos os indicadores Indisponivel (nunca zero).
+        services.TryAddSingleton<IAnaliticoHistorico>(sp => new AnaliticoHistoricoIndisponivel(sp.GetRequiredService<IRelogio>()));
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<GerenciadorConfirmacoesCallback>();
         services.AddSingleton<RoteadorComandosTelegram>();

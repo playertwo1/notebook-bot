@@ -28,6 +28,23 @@ public interface ITransporteTelegram
         string? textoAvisoPtBr,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Envia uma foto PNG com legenda pt-BR (N7.6, gráficos do histórico).</summary>
+    Task EnviarFotoAsync(
+        string tokenBot,
+        long chatId,
+        byte[] png,
+        string legendaPtBr,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Envia um documento (CSV ou PDF) com nome de arquivo e legenda pt-BR (N7.6).</summary>
+    Task EnviarDocumentoAsync(
+        string tokenBot,
+        long chatId,
+        byte[] conteudo,
+        string nomeArquivo,
+        string legendaPtBr,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<AtualizacaoTelegram>> ReceberAtualizacoesAsync(
         string tokenBot,
         long offset,

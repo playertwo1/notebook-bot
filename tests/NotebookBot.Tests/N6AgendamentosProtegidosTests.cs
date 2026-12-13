@@ -1915,6 +1915,12 @@ public sealed class N6AgendamentosProtegidosTests
         public Task ResponderCallbackAsync(string tokenBot, string callbackId, string? textoAvisoPtBr, CancellationToken cancellationToken = default)
             => interno.ResponderCallbackAsync(tokenBot, callbackId, textoAvisoPtBr, cancellationToken);
 
+        public Task EnviarFotoAsync(string tokenBot, long chatId, byte[] png, string legendaPtBr, CancellationToken cancellationToken = default)
+            => interno.EnviarFotoAsync(tokenBot, chatId, png, legendaPtBr, cancellationToken);
+
+        public Task EnviarDocumentoAsync(string tokenBot, long chatId, byte[] conteudo, string nomeArquivo, string legendaPtBr, CancellationToken cancellationToken = default)
+            => interno.EnviarDocumentoAsync(tokenBot, chatId, conteudo, nomeArquivo, legendaPtBr, cancellationToken);
+
         public Task<IReadOnlyList<AtualizacaoTelegram>> ReceberAtualizacoesAsync(string tokenBot, long offset, TimeSpan timeoutLongPolling, CancellationToken cancellationToken = default)
             => interno.ReceberAtualizacoesAsync(tokenBot, offset, timeoutLongPolling, cancellationToken);
     }

@@ -12,6 +12,8 @@ internal sealed class TransporteTelegramSimulado : ITransporteTelegram
     private readonly ConcurrentQueue<(string Token, long ChatId, string TextoPtBr)> _mensagensEnviadas = new();
     private readonly ConcurrentQueue<(string Token, long ChatId, string TextoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> Botoes)> _mensagensComBotoes = new();
     private readonly ConcurrentQueue<(string Token, string CallbackId, string? TextoAvisoPtBr)> _callbacksRespondidos = new();
+    private readonly ConcurrentQueue<(string Token, long ChatId, byte[] Png, string LegendaPtBr)> _fotosEnviadas = new();
+    private readonly ConcurrentQueue<(string Token, long ChatId, byte[] Conteudo, string NomeArquivo, string LegendaPtBr)> _documentosEnviados = new();
 
     public void RegistrarBot(string tokenSintetico, IdentidadeBotTelegram identidade)
     {
@@ -68,6 +70,35 @@ internal sealed class TransporteTelegramSimulado : ITransporteTelegram
         CancellationToken cancellationToken = default)
     {
         _callbacksRespondidos.Enqueue((tokenBot, callbackId, textoAvisoPtBr));
+        return Task.CompletedTask;
+    }
+
+    public IReadOnlyList<(string Token, long ChatId, byte[] Png, string LegendaPtBr)> ObterFotosEnviadas() =>
+        [.. _fotosEnviadas];
+
+    public IReadOnlyList<(string Token, long ChatId, byte[] Conteudo, string NomeArquivo, string LegendaPtBr)> ObterDocumentosEnviados() =>
+        [.. _documentosEnviados];
+
+    public Task EnviarFotoAsync(
+        string tokenBot,
+        long chatId,
+        byte[] png,
+        string legendaPtBr,
+        CancellationToken cancellationToken = default)
+    {
+        _fotosEnviadas.Enqueue((tokenBot, chatId, png, legendaPtBr));
+        return Task.CompletedTask;
+    }
+
+    public Task EnviarDocumentoAsync(
+        string tokenBot,
+        long chatId,
+        byte[] conteudo,
+        string nomeArquivo,
+        string legendaPtBr,
+        CancellationToken cancellationToken = default)
+    {
+        _documentosEnviados.Enqueue((tokenBot, chatId, conteudo, nomeArquivo, legendaPtBr));
         return Task.CompletedTask;
     }
 
