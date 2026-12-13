@@ -134,6 +134,18 @@ public static class ConfiguracaoServicoNotebookBot
                 relogio,
                 mensagem => logger?.LogWarning("{Mensagem}", mensagem));
         });
+        services.AddSingleton(OpcoesDetectorAtividade.Padrao);
+        services.AddSingleton<IListadorNomesProcessosSistema, ListadorNomesProcessosSistemaWindows>();
+        services.AddSingleton<IDetectorAtividade>(sp =>
+        {
+            var servidorIpc = sp.GetRequiredService<ServidorIpcNamedPipe>();
+            return new DetectorAtividadeServico(
+                sp.GetRequiredService<IGerenciadorProcessos>(),
+                sp.GetRequiredService<IListadorNomesProcessosSistema>(),
+                async (comando, ct) => await servidorIpc.EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+                sp.GetRequiredService<IRelogio>(),
+                sp.GetRequiredService<OpcoesDetectorAtividade>());
+        });
         services.AddSingleton<IProvedorAgentes, ProvedorAgentesLocal>();
         services.AddSingleton<IProvedorCotasOpenUsage>(sp =>
         {

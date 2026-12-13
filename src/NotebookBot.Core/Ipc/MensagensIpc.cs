@@ -49,7 +49,8 @@ public enum TipoAcaoSessao
     FecharAplicativoAutorizado = 10,
     ReiniciarAplicativoAutorizado = 11,
     ListarProcessosAutorizados = 12,
-    ConsultarCotasOpenUsage = 13
+    ConsultarCotasOpenUsage = 13,
+    ConsultarAtividadeSessao = 14
 }
 
 /// <summary>
@@ -206,7 +207,9 @@ public sealed record EventoSessaoIpc(
     IReadOnlyList<ProcessoAutorizadoEmExecucao>? ProcessosAutorizados = null,
     IReadOnlyList<EvidenciaSaidaProcessoAutorizado>? SaidasObservadas = null,
     ResumoCotasOpenUsage? CotasOpenUsage = null,
-    IReadOnlyList<AplicativoSessaoAutorizado>? AplicativosNaoVerificaveis = null);
+    IReadOnlyList<AplicativoSessaoAutorizado>? AplicativosNaoVerificaveis = null,
+    int? SegundosOcioso = null,
+    int DownloadsParciaisRecentes = 0);
 
 public sealed record ErroProtocoloIpc(
     string Codigo,

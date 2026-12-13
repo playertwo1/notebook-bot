@@ -150,6 +150,20 @@ public sealed class DespachanteAcoesSessaoSimulado : IDespachanteAcoesSessao, IO
                     resumo = "Simulado: consulta de cotas OpenUsage indisponível no modo simulado.";
                     break;
 
+                case TipoAcaoSessao.ConsultarAtividadeSessao:
+                    var semMedicao = new EventoSessaoIpc(
+                        EventoId: Guid.NewGuid(),
+                        ComandoIdCorrelacionado: comando.ComandoId,
+                        Acao: comando.Acao,
+                        AplicativoAlvo: comando.AplicativoAlvo,
+                        Status: StatusExecucaoSessao.SessaoIndisponivel,
+                        ModoSimulado: true,
+                        ResumoSeguro: "Simulado: não foi possível confirmar o término (ociosidade e downloads não são medidos).",
+                        OcorridoEmUtc: _relogio.AgoraUtc);
+                    _historicoEventos.Add(semMedicao);
+                    EventoGerado?.Invoke(semMedicao);
+                    return Task.FromResult(semMedicao);
+
                 default:
                     var rejeitado = new EventoSessaoIpc(
                         EventoId: Guid.NewGuid(),

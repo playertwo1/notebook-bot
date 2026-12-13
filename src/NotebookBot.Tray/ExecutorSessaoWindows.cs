@@ -533,4 +533,7 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
 
     public ResultadoExecutorSessaoWindows ConsultarCotasOpenUsage()
         => _leitorOpenUsage.ConsultarCotasOpenUsage();
+
+    public ResultadoExecutorSessaoWindows ConsultarAtividadeSessao()
+        => SondaAtividadeSessaoWindows.Consultar();
 }
