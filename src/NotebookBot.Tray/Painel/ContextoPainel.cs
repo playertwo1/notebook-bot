@@ -103,8 +103,12 @@ public sealed class ContextoPainel
         ResultadoAcaoPainelIpc resultado;
         try
         {
+            // Sem resposta a tempo, o serviço pode ter executado a ação: o resultado é desconhecido, nunca "nada foi confirmado".
             resultado = await AguardarComTempoLimiteAsync(Cliente.ExecutarAcaoAsync(solicitacao, cts.Token), cts)
-                ?? new ResultadoAcaoPainelIpc(solicitacao.IdSolicitacao, false, "O serviço não respondeu a tempo. Nada foi confirmado.");
+                ?? new ResultadoAcaoPainelIpc(
+                    solicitacao.IdSolicitacao,
+                    false,
+                    "O serviço não respondeu a tempo. O resultado é desconhecido: confira o painel antes de repetir.");
         }
         catch (PainelIndisponivelException ex)
         {

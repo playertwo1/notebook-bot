@@ -12,6 +12,7 @@ using NotebookBot.Service;
 using NotebookBot.Service.Painel;
 using NotebookBot.Tray;
 using NotebookBot.Tray.Painel.ViewModels;
+using NotebookBot.Tray.Temas;
 using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Telemetria;
@@ -479,6 +480,42 @@ public sealed class N8CorrecoesAuditoriaTests
         Assert.Equal(2, analitico.Chamadas);
     }
 
+    // ---------- Item 7: resultado desconhecido quando a ação não tem resposta a tempo ----------
+
+    [Fact]
+    public async Task Item7_TempoEsgotadoEmAcao_DizResultadoDesconhecidoEAtualizaOPainel()
+    {
+        var cliente = new ClienteCp8Falso(EstadoIconeBandeja.Conectado) { AcaoNaoResponde = true };
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), new ConfirmadorCp8Falso(), TimeSpan.FromMilliseconds(50));
+        var temporizador = new TemporizadorCp8Falso();
+        var temas = new GerenciadorTemas(Path.Combine(Path.GetTempPath(), "nb-cp8-" + Guid.NewGuid().ToString("N"), "bandeja.json"));
+        var janela = new JanelaPrincipalViewModel(contexto, temporizador, temas, null, null);
+        janela.DefinirJanelaVisivel(true);
+        await WaitAsync(() => cliente.ChamadasObter >= 1);
+
+        var resultado = await contexto.ExecutarAsync(AcaoPainel.IniciarDesligamento);
+
+        Assert.False(resultado.Sucesso);
+        Assert.Equal("O serviço não respondeu a tempo. O resultado é desconhecido: confira o painel antes de repetir.", resultado.MensagemPtBr);
+        Assert.DoesNotContain("Nada foi confirmado", resultado.MensagemPtBr, StringComparison.Ordinal);
+        Assert.Equal(resultado.MensagemPtBr, contexto.UltimaMensagem);
+        await WaitAsync(() => cliente.ChamadasObter >= 2);
+    }
+
+    private static async Task WaitAsync(Func<bool> condicao)
+    {
+        var limite = DateTime.UtcNow.AddSeconds(3);
+        while (!condicao())
+        {
+            if (DateTime.UtcNow > limite)
+            {
+                throw new TimeoutException("Condição não atendida a tempo.");
+            }
+
+            await Task.Delay(10);
+        }
+    }
+
     // ---------- Fakes e utilitários compartilhados ----------
 
     private sealed record GerenciadorCp8(GerenciadorAplicativosEAgentes Gerenciador);
@@ -797,9 +834,21 @@ public sealed class N8CorrecoesAuditoriaTests
             Agentes: [],
             ContagemEmAndamento: null);
 
+    private sealed class TemporizadorCp8Falso : ITemporizadorPainel
+    {
+        public bool EmExecucao { get; private set; }
+
+        public void Iniciar(TimeSpan intervalo, Action acao) => EmExecucao = true;
+
+        public void Parar() => EmExecucao = false;
+    }
+
     private sealed class ClienteCp8Falso : IClientePainelBandeja
     {
         private readonly EstadoIconeBandeja _estado;
+
+        /// <summary>Quando verdadeiro, a ação nunca recebe resposta (simula serviço travado).</summary>
+        public bool AcaoNaoResponde { get; init; }
 
         public ClienteCp8Falso(EstadoIconeBandeja estado)
         {
@@ -821,7 +870,9 @@ public sealed class N8CorrecoesAuditoriaTests
         }
 
         public Task<ResultadoAcaoPainelIpc> ExecutarAcaoAsync(SolicitacaoAcaoPainelIpc solicitacao, CancellationToken cancellationToken)
-            => Task.FromResult(new ResultadoAcaoPainelIpc(solicitacao.IdSolicitacao, true, "ok"));
+            => AcaoNaoResponde
+                ? new TaskCompletionSource<ResultadoAcaoPainelIpc>().Task
+                : Task.FromResult(new ResultadoAcaoPainelIpc(solicitacao.IdSolicitacao, true, "ok"));
     }
 
     private sealed class ConfirmadorCp8Falso : IConfirmadorLocal
