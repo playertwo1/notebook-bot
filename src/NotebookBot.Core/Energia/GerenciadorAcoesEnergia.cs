@@ -20,12 +20,17 @@ public sealed record ContagemEnergiaPendente(
 
 /// <summary>
 /// Executa ações básicas de energia (suspender, hibernar, reiniciar, desligar) com contagem regressiva
-/// não bloqueante de 30s cancelável e resumo pré-desligamento (N4.6, D11, D17).
-/// Nunca substitui hibernação indisponível por desligamento e nunca suporta despertar remoto.
+/// não bloqueante de 30s cancelável e resumo pré-desligamento (N4.6, D11, D17). Suspender e hibernar também
+/// passam pela contagem quando pedidos pela janela (CP8 item 2). Hibernação indisponível é recusada antes
+/// da contagem e, se ficar indisponível durante ela, não executa nada: nunca vira desligamento.
+/// Nunca suporta despertar remoto.
 /// </summary>
 public sealed class GerenciadorAcoesEnergia : IDisposable
 {
     public static readonly TimeSpan PrazoContagemPadrao = TimeSpan.FromSeconds(30);
+
+    private const string MensagemHibernacaoIndisponivel =
+        "Hibernação indisponível no Windows (powercfg /a). Nenhuma ação foi executada e o desligamento NÃO foi usado como substituto.";
 
     private readonly IControleEnergia _controleEnergia;
     private readonly IRelogio _relogio;
@@ -103,9 +108,15 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         bool modoAutonomoAtivo,
         CancellationToken cancellationToken = default)
     {
-        if (acao is not (TipoAcaoEnergiaCritica.Desligar or TipoAcaoEnergiaCritica.Reiniciar))
+        if (acao is not (TipoAcaoEnergiaCritica.Desligar or TipoAcaoEnergiaCritica.Reiniciar
+            or TipoAcaoEnergiaCritica.Suspender or TipoAcaoEnergiaCritica.Hibernar))
         {
-            return (ResultadoOperacaoEnergia.Falha("A contagem regressiva de 30s aplica-se apenas a desligar ou reiniciar."), null);
+            return (ResultadoOperacaoEnergia.Falha("A contagem regressiva de 30s não se aplica a esta ação."), null);
+        }
+
+        if (acao == TipoAcaoEnergiaCritica.Hibernar && !await HibernacaoDisponivelAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return (ResultadoOperacaoEnergia.Falha(MensagemHibernacaoIndisponivel, avisoIndisponibilidade: true), null);
         }
 
         var resumo = await GerarResumoPreDesligamentoAsync(perfilAtivo, modoAutonomoAtivo, cancellationToken)
@@ -138,7 +149,7 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         _ = ExecutarAposPrazoNaoBloqueanteAsync(contagem.Id, cts.Token);
         _sinalPainel?.Sinalizar($"Contagem de {acao} iniciada.");
 
-        var nomeAcao = acao == TipoAcaoEnergiaCritica.Desligar ? "Desligamento" : "Reinicialização";
+        var nomeAcao = NomeAcao(acao);
         return (
             ResultadoOperacaoEnergia.Ok(
                 $"{nomeAcao} agendado em {PrazoContagemPadrao.TotalSeconds:0}s (cancelável com /cancelar). Resumo: {resumo.ObservacoesPtBr}"),
@@ -210,13 +221,9 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
                 return await _controleEnergia.SuspenderAsync(cancellationToken).ConfigureAwait(false);
 
             case TipoAcaoEnergiaCritica.Hibernar:
-                var disponivel = await _controleEnergia.ConsultarDisponibilidadeHibernacaoAsync(cancellationToken)
-                    .ConfigureAwait(false);
-                if (!disponivel)
+                if (!await HibernacaoDisponivelAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    return ResultadoOperacaoEnergia.Falha(
-                        "Hibernação indisponível no Windows (powercfg /a). Nenhuma ação foi executada e o desligamento NÃO foi usado como substituto.",
-                        avisoIndisponibilidade: true);
+                    return ResultadoOperacaoEnergia.Falha(MensagemHibernacaoIndisponivel, avisoIndisponibilidade: true);
                 }
 
                 return await _controleEnergia.HibernarAsync(cancellationToken).ConfigureAwait(false);
@@ -224,6 +231,16 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
             default:
                 return ResultadoOperacaoEnergia.Falha("Use a contagem regressiva de 30s para desligar ou reiniciar.");
         }
+    }
+
+    private async Task<ResultadoOperacaoEnergia> HibernarNoFimDaContagemAsync(CancellationToken cancellationToken)
+    {
+        if (!await HibernacaoDisponivelAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return ResultadoOperacaoEnergia.Falha(MensagemHibernacaoIndisponivel, avisoIndisponibilidade: true);
+        }
+
+        return await _controleEnergia.HibernarAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ExecutarAposPrazoNaoBloqueanteAsync(Guid contagemId, CancellationToken cancellationToken)
@@ -240,6 +257,27 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         {
         }
     }
+
+    private async Task<bool> HibernacaoDisponivelAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _controleEnergia.ConsultarDisponibilidadeHibernacaoAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Sem leitura confiável, a hibernação é tratada como indisponível: nada é executado.
+            return false;
+        }
+    }
+
+    private static string NomeAcao(TipoAcaoEnergiaCritica acao) => acao switch
+    {
+        TipoAcaoEnergiaCritica.Desligar => "Desligamento",
+        TipoAcaoEnergiaCritica.Reiniciar => "Reinicialização",
+        TipoAcaoEnergiaCritica.Suspender => "Suspensão",
+        _ => "Hibernação"
+    };
 
     private async Task<ResultadoOperacaoEnergia?> ConcluirContagemAsync(Guid contagemId, CancellationToken cancellationToken)
     {
@@ -258,8 +296,9 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
             alvo = _contagemAtual;
         }
 
-        // Momento real da execução: o gancho roda antes da ação de energia (marcador de encerramento limpo e avisos 2/3/26).
-        if (_aoExecutarContagemAsync is not null)
+        // Momento real da execução: o gancho roda antes do desligar/reiniciar (marcador de encerramento limpo e avisos
+        // 2/3/26). Suspender e hibernar não são encerramento, então não passam pelo gancho.
+        if (_aoExecutarContagemAsync is not null && alvo.Acao is TipoAcaoEnergiaCritica.Desligar or TipoAcaoEnergiaCritica.Reiniciar)
         {
             try
             {
@@ -271,9 +310,13 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
             }
         }
 
-        var resultado = alvo.Acao == TipoAcaoEnergiaCritica.Desligar
-            ? await _controleEnergia.DesligarAsync(cancellationToken).ConfigureAwait(false)
-            : await _controleEnergia.ReiniciarAsync(cancellationToken).ConfigureAwait(false);
+        var resultado = alvo.Acao switch
+        {
+            TipoAcaoEnergiaCritica.Desligar => await _controleEnergia.DesligarAsync(cancellationToken).ConfigureAwait(false),
+            TipoAcaoEnergiaCritica.Reiniciar => await _controleEnergia.ReiniciarAsync(cancellationToken).ConfigureAwait(false),
+            TipoAcaoEnergiaCritica.Suspender => await _controleEnergia.SuspenderAsync(cancellationToken).ConfigureAwait(false),
+            _ => await HibernarNoFimDaContagemAsync(cancellationToken).ConfigureAwait(false)
+        };
 
         ContagemConcluida?.Invoke(alvo, resultado);
         _sinalPainel?.Sinalizar($"Contagem de {alvo.Acao} concluída.");

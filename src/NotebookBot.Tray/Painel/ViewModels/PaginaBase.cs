@@ -93,6 +93,7 @@ public abstract class PaginaBase : ObservableObject
             "min" => Formatacao.Minutos(v),
             "kWh" => Formatacao.Numero(v, "0.00", " kWh"),
             "" => Formatacao.Numero(v, "0"),
+            "bool" => v >= 1 ? "Sim" : "Não",
             _ => Formatacao.Numero(v, "0.0", " " + indicador.Unidade)
         };
     }

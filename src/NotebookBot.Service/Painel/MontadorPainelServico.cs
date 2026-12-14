@@ -75,6 +75,10 @@ public sealed class MontadorPainelServico
 
         var estadoTela = await TentarAsync("tela", ct => _controleTela.ConsultarEstadoTelaAsync(ct), cancellationToken);
         var estadoEnergia = await TentarAsync("energia", ct => _controleEnergia.ConsultarEstadoEnergiaAsync(ct), cancellationToken);
+        var hibernacaoDisponivel = await TentarBoolAsync(
+            "hibernação",
+            ct => _controleEnergia.ConsultarDisponibilidadeHibernacaoAsync(ct),
+            cancellationToken);
         var eventos = await TentarAsync(
             "eventos do histórico",
             ct => _historico.ObterEventosAsync(agora.Subtract(JanelaAvisosRecentes), agora, ct),
@@ -111,7 +115,7 @@ public sealed class MontadorPainelServico
             ModoAutonomoAtivo: modoAutonomo,
             TelaApagada: estadoTela?.TelaApagada ?? false,
             EstadoTampaPtBr: MontarEstadoTampa(estadoEnergia),
-            Indicadores: MontarIndicadores(snapshot, relatorioHoje),
+            Indicadores: MontarIndicadores(snapshot, relatorioHoje, hibernacaoDisponivel),
             SeriesUltimaHora: series,
             Perfis: MontarPerfis(perfilAtivoId),
             Agendamentos: MontarAgendamentos(),
@@ -241,7 +245,10 @@ public sealed class MontadorPainelServico
             _ => "Tampa não informada"
         };
 
-    private static IReadOnlyList<IndicadorPainel> MontarIndicadores(SnapshotSistema? snapshot, RelatorioPeriodo? relatorioHoje)
+    private static IReadOnlyList<IndicadorPainel> MontarIndicadores(
+        SnapshotSistema? snapshot,
+        RelatorioPeriodo? relatorioHoje,
+        bool? hibernacaoDisponivel)
     {
         var desempenho = snapshot?.Desempenho;
         var bateria = snapshot?.Bateria;
@@ -276,7 +283,8 @@ public sealed class MontadorPainelServico
             Telemetria(ContratoPainel.ChaveSsdLivre, "SSD livre", "%", discoLivre, motivoSnapshot, v => v),
             Telemetria(ContratoPainel.ChaveSsdLivreGb, "SSD livre", "GB", desempenho?.DiscoLivreGb, motivoSnapshot, v => v),
             Analitico(ContratoPainel.ChaveConsumoHojeKwh, "Consumo de hoje", "kWh", relatorioHoje, "consumo_kwh"),
-            Analitico(ContratoPainel.ChaveCustoHoje, "Custo de hoje", "R$", relatorioHoje, "custo_reais")
+            Analitico(ContratoPainel.ChaveCustoHoje, "Custo de hoje", "R$", relatorioHoje, "custo_reais"),
+            Hibernacao(hibernacaoDisponivel)
         ];
     }
 
@@ -301,6 +309,14 @@ public sealed class MontadorPainelServico
             valor.Origem == OrigemLeituraSensor.Estimado ? OrigemValor.Estimado : OrigemValor.Medido,
             null);
     }
+
+    private static IndicadorPainel Hibernacao(bool? disponivel)
+        => disponivel switch
+        {
+            true => new(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", 1, "bool", OrigemValor.Medido, "Aceita pelo Windows (powercfg /a)."),
+            false => new(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", null, "bool", OrigemValor.Indisponivel, "Indisponível no Windows (powercfg /a). Não substituída por desligamento."),
+            null => Indisponivel(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", "bool", "Consulta de hibernação indisponível.")
+        };
 
     private static IndicadorPainel Indisponivel(string chave, string nome, string unidade, string motivo)
         => new(chave, nome, null, unidade, OrigemValor.Indisponivel, motivo);
@@ -373,9 +389,15 @@ public sealed class MontadorPainelServico
             return null;
         }
 
-        return new ContagemEnergiaPainel(
-            contagem.Acao == TipoAcaoEnergiaCritica.Desligar ? "Desligamento" : "Reinício",
-            contagem.ExecutaEmUtc);
+        var nomeAcao = contagem.Acao switch
+        {
+            TipoAcaoEnergiaCritica.Desligar => "Desligamento",
+            TipoAcaoEnergiaCritica.Suspender => "Suspensão",
+            TipoAcaoEnergiaCritica.Hibernar => "Hibernação",
+            _ => "Reinício"
+        };
+
+        return new ContagemEnergiaPainel(nomeAcao, contagem.ExecutaEmUtc);
     }
 
     private T? Tentar<T>(string nome, Func<T> fonte) where T : class?
@@ -401,6 +423,25 @@ public sealed class MontadorPainelServico
         {
             _registrarLog?.Invoke($"Painel: fonte '{nome}' indisponível ({ex.GetType().Name}).");
             return false;
+        }
+    }
+
+    private async Task<bool?> TentarBoolAsync(string nome, Func<CancellationToken, Task<bool>> fonte, CancellationToken cancellationToken)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(TempoLimiteFonte);
+        try
+        {
+            return await fonte(cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _registrarLog?.Invoke($"Painel: fonte '{nome}' indisponível ({ex.GetType().Name}).");
+            return null;
         }
     }
 
