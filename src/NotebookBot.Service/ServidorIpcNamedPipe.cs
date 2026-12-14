@@ -28,7 +28,10 @@ public sealed partial class ServidorIpcNamedPipe
     private static readonly TimeSpan IntervaloDebounceInvalidacaoPainel = TimeSpan.FromSeconds(2);
     private bool _invalidacaoPainelAgendada;
     private string _motivoInvalidacaoPainel = string.Empty;
-    private CancellationToken _tokenExecucao = CancellationToken.None;
+    /// <summary>Token de parada guardado em referência, para leitura volátil entre threads.</summary>
+    private sealed record TokenExecucaoIpc(CancellationToken Token);
+
+    private TokenExecucaoIpc _tokenExecucao = new(CancellationToken.None);
     private readonly ConcurrentDictionary<long, Task> _clientesAtivos = new();
     private TaskCompletionSource<bool> _servidorProntoTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource<bool> _sessaoConectadaTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -101,7 +104,7 @@ public sealed partial class ServidorIpcNamedPipe
         string nomePipe;
         SecurityIdentifier sidProprietario;
         SecurityIdentifier sidCriador;
-        _tokenExecucao = stoppingToken;
+        Volatile.Write(ref _tokenExecucao, new TokenExecucaoIpc(stoppingToken));
 
         try
         {
@@ -781,10 +784,29 @@ public sealed partial class ServidorIpcNamedPipe
             _invalidacaoPainelAgendada = true;
         }
 
-        _ = EnviarPainelInvalidadoAposDebounceAsync(_tokenExecucao);
+        _ = EnviarPainelInvalidadoAposDebounceAsync(Volatile.Read(ref _tokenExecucao).Token);
     }
 
+    /// <summary>
+    /// Tarefa disparada sem await: observa todas as exceções (log sem conteúdo sensível), para nunca virar falha não observada.
+    /// </summary>
     private async Task EnviarPainelInvalidadoAposDebounceAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await EnviarPainelInvalidadoAposDebounceCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Encerramento do serviço: nada a fazer.
+        }
+        catch (Exception ex)
+        {
+            LogFalhaEnvioPainelInvalidado(_logger, ex.GetType().Name);
+        }
+    }
+
+    private async Task EnviarPainelInvalidadoAposDebounceCoreAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -981,4 +1003,7 @@ public sealed partial class ServidorIpcNamedPipe
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Servidor IPC Named Pipe encerrado.")]
     private static partial void LogServidorEncerrado(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Envio de aviso de painel ao cliente falhou ({TipoExcecao}); o cliente busca o painel ao reconectar.")]
+    private static partial void LogFalhaEnvioPainelInvalidado(ILogger logger, string tipoExcecao);
 }
