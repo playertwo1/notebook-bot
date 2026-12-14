@@ -8,4 +8,9 @@ public static class ChavesIndicadoresPainelEnergia
 {
     /// <summary>1 quando o Windows aceita hibernação (powercfg /a); sem leitura, origem Indisponível.</summary>
     public const string HibernacaoDisponivel = "hibernacao_disponivel";
+
+    /// <summary>
+    /// Tela apagada (1) ou acesa (0). Sem leitura, origem Indisponível: a interface diz "Desconhecido", nunca "acesa".
+    /// </summary>
+    public const string TelaEstado = "tela_estado";
 }

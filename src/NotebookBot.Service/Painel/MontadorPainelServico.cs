@@ -138,7 +138,7 @@ public sealed class MontadorPainelServico
             ModoAutonomoAtivo: modoAutonomo,
             TelaApagada: estadoTela?.TelaApagada ?? false,
             EstadoTampaPtBr: MontarEstadoTampa(estadoEnergia),
-            Indicadores: MontarIndicadores(snapshot, relatorioHoje, hibernacaoDisponivel),
+            Indicadores: MontarIndicadores(snapshot, relatorioHoje, hibernacaoDisponivel, estadoTela?.TelaApagada),
             SeriesUltimaHora: series,
             Perfis: MontarPerfis(perfilAtivoId),
             Agendamentos: MontarAgendamentos(),
@@ -315,7 +315,8 @@ public sealed class MontadorPainelServico
     private static IReadOnlyList<IndicadorPainel> MontarIndicadores(
         SnapshotSistema? snapshot,
         RelatorioPeriodo? relatorioHoje,
-        bool? hibernacaoDisponivel)
+        bool? hibernacaoDisponivel,
+        bool? telaApagada)
     {
         var desempenho = snapshot?.Desempenho;
         var bateria = snapshot?.Bateria;
@@ -351,7 +352,8 @@ public sealed class MontadorPainelServico
             Telemetria(ContratoPainel.ChaveSsdLivreGb, "SSD livre", "GB", desempenho?.DiscoLivreGb, motivoSnapshot, v => v),
             Analitico(ContratoPainel.ChaveConsumoHojeKwh, "Consumo de hoje", "kWh", relatorioHoje, "consumo_kwh"),
             Analitico(ContratoPainel.ChaveCustoHoje, "Custo de hoje", "R$", relatorioHoje, "custo_reais"),
-            Hibernacao(hibernacaoDisponivel)
+            Hibernacao(hibernacaoDisponivel),
+            EstadoTela(telaApagada)
         ];
     }
 
@@ -384,6 +386,17 @@ public sealed class MontadorPainelServico
             false => new(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", null, "bool", OrigemValor.Indisponivel, "Indisponível no Windows (powercfg /a). Não substituída por desligamento."),
             null => Indisponivel(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", "bool", "Consulta de hibernação indisponível.")
         };
+
+    private static IndicadorPainel EstadoTela(bool? telaApagada)
+        => telaApagada is null
+            ? Indisponivel(ChavesIndicadoresPainelEnergia.TelaEstado, "Tela", "tela", "Estado da tela não lido nesta fotografia.")
+            : new IndicadorPainel(
+                ChavesIndicadoresPainelEnergia.TelaEstado,
+                "Tela",
+                telaApagada.Value ? 1 : 0,
+                "tela",
+                OrigemValor.Medido,
+                null);
 
     private static IndicadorPainel Indisponivel(string chave, string nome, string unidade, string motivo)
         => new(chave, nome, null, unidade, OrigemValor.Indisponivel, motivo);

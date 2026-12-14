@@ -516,6 +516,69 @@ public sealed class N8CorrecoesAuditoriaTests
         }
     }
 
+    // ---------- Item 8: estado da tela desconhecido não vira "acesa" ----------
+
+    [Fact]
+    public void Item8_TelaSemLeitura_PaginaMostraDesconhecidoENaoAcesa()
+    {
+        var contexto = new ContextoPainel(new ClienteCp8Falso(EstadoIconeBandeja.Conectado), new RelogioFalso(InicioUtc), new ConfirmadorCp8Falso());
+        var pagina = new PaginaTelaTampaViewModel(contexto);
+
+        pagina.Atualizar(PainelCp8(EstadoIconeBandeja.Conectado, [
+            new IndicadorPainel(ChavesIndicadoresPainelEnergia.TelaEstado, "Tela", null, "tela", OrigemValor.Indisponivel, "Sem leitura.")
+        ]));
+
+        var tela = pagina.Cartoes.Single(c => c.Titulo == "Tela");
+        Assert.Equal("Desconhecido", tela.Valor);
+        Assert.Contains("Estado da tela desconhecido", tela.Detalhe, StringComparison.Ordinal);
+        Assert.DoesNotContain("Acesa", pagina.Cartoes.Select(c => c.Valor));
+    }
+
+    [Fact]
+    public void Item8_TelaComLeitura_PaginaMostraApagadaOuAcesa()
+    {
+        var contexto = new ContextoPainel(new ClienteCp8Falso(EstadoIconeBandeja.Conectado), new RelogioFalso(InicioUtc), new ConfirmadorCp8Falso());
+        var pagina = new PaginaTelaTampaViewModel(contexto);
+
+        pagina.Atualizar(PainelCp8(EstadoIconeBandeja.Conectado, [
+            new IndicadorPainel(ChavesIndicadoresPainelEnergia.TelaEstado, "Tela", 0, "tela", OrigemValor.Medido, null)
+        ]));
+        Assert.Equal("Acesa", pagina.Cartoes.Single(c => c.Titulo == "Tela").Valor);
+
+        pagina.Atualizar(PainelCp8(EstadoIconeBandeja.Conectado, [
+            new IndicadorPainel(ChavesIndicadoresPainelEnergia.TelaEstado, "Tela", 1, "tela", OrigemValor.Medido, null)
+        ]));
+        Assert.Equal("Apagada", pagina.Cartoes.Single(c => c.Titulo == "Tela").Valor);
+    }
+
+    [Fact]
+    public async Task Item8_Montador_LeituraDaTelaFalha_IndicadorFicaIndisponivel()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var energia = new EnergiaCp8Falsa(hibernacaoDisponivel: true);
+        var tela = new TelaCp8Falsa { FalharConsultaEstado = true };
+        var acoes = new GerenciadorAcoesEnergia(energia, relogio, aguardarAsync: (_, ct) => Task.Delay(Timeout.Infinite, ct));
+        var montador = new MontadorPainelServico(
+            relogio,
+            () => null,
+            new HistoricoCp8Falso(),
+            new AnaliticoCp8Falso(),
+            new GerenciadorPerfisEnergia(tela, energia),
+            new AgendamentosCp8Falsos(),
+            new AplicativosCp8Falsos(relogio),
+            () => new EstadoModosEnergia(false, false, null, null, 0, false, null, null),
+            tela,
+            energia,
+            acoes,
+            nomeDispositivo: () => "Teste");
+
+        var painel = await montador.MontarAsync(CancellationToken.None);
+
+        var indicador = Assert.Single(painel.Indicadores, i => i.Chave == ChavesIndicadoresPainelEnergia.TelaEstado);
+        Assert.Equal(OrigemValor.Indisponivel, indicador.Origem);
+        Assert.Null(indicador.Valor);
+    }
+
     // ---------- Fakes e utilitários compartilhados ----------
 
     private sealed record GerenciadorCp8(GerenciadorAplicativosEAgentes Gerenciador);
@@ -677,7 +740,9 @@ public sealed class N8CorrecoesAuditoriaTests
     private sealed class TelaCp8Falsa : IControleTela
     {
         public Task<EstadoTela> ConsultarEstadoTelaAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(new EstadoTela(
+            => FalharConsultaEstado
+                ? throw new InvalidOperationException("Leitura da tela indisponível (falso).")
+                : Task.FromResult(new EstadoTela(
                 TelaApagada: false,
                 SessaoBloqueada: false,
                 BrilhoPercentual: null,
@@ -686,6 +751,8 @@ public sealed class N8CorrecoesAuditoriaTests
                 SuspensaoInibida: false,
                 MotivoInibicaoSuspensao: null,
                 ModoSimulado: true));
+
+        public bool FalharConsultaEstado { get; init; }
 
         public Task<ResultadoOperacaoEnergia> ApagarTelaSemBloquearAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(ResultadoOperacaoEnergia.Ok("Tela apagada (falsa).", modoSimulado: true));

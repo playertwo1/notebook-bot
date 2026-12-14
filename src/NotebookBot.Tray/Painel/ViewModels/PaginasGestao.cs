@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows.Input;
+using NotebookBot.Core;
 using NotebookBot.Core.Historico;
 using NotebookBot.Core.Painel;
 using NotebookBot.Tray.Temas;
@@ -161,7 +162,16 @@ public sealed class PaginaTelaTampaViewModel : PaginaBase
     {
         Limpar();
 
-        Cartoes.Add(new CartaoPagina("Tela", painel.TelaApagada ? "Apagada" : "Ligada", "Sessão continua desbloqueada", string.Empty, Tons.Neutro, Array.Empty<double?>()));
+        // CP8 item 8: sem leitura da tela, não se afirma "acesa". O contrato TelaApagada é ignorado nesse caso.
+        var tela = Indicador(painel, ChavesIndicadoresPainelEnergia.TelaEstado);
+        var telaConhecida = tela is { Valor: not null, Origem: not OrigemValor.Indisponivel };
+        Cartoes.Add(new CartaoPagina(
+            "Tela",
+            telaConhecida ? (tela!.Valor >= 1 ? "Apagada" : "Acesa") : "Desconhecido",
+            telaConhecida ? "Sessão continua desbloqueada" : "Estado da tela desconhecido: leitura indisponível",
+            string.Empty,
+            Tons.Neutro,
+            Array.Empty<double?>()));
         Cartoes.Add(new CartaoPagina("Tampa", painel.EstadoTampaPtBr, "Política definida no serviço", string.Empty, Tons.Neutro, Array.Empty<double?>()));
         Cartoes.Add(new CartaoPagina(
             "Modo autônomo",
