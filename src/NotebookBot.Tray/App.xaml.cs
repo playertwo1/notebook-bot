@@ -94,7 +94,8 @@ public partial class App : Application
 
         _painelCompacto?.Close();
         _iconeBandeja?.Dispose();
-        _serviceProvider?.Dispose();
+        // GerenciadorConexaoIpcBandeja só implementa IAsyncDisposable: Dispose() síncrono lançaria no encerramento.
+        _serviceProvider?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         base.OnExit(e);
     }
 

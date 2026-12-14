@@ -1,14 +1,20 @@
 using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
+using NotebookBot.Core.Telegram;
+using NotebookBot.Service;
+using NotebookBot.Service.Painel;
+using NotebookBot.Tray;
+using NotebookBot.Tray.Painel.ViewModels;
 using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Painel;
-using NotebookBot.Service.Painel;
 using NotebookBot.Tray.Painel;
-using NotebookBot.Tray.Painel.ViewModels;
 using Xunit;
 
 namespace NotebookBot.Tests;
@@ -302,6 +308,80 @@ public sealed class N8CorrecoesAuditoriaTests
 
         Assert.True(resultado.Sucesso);
         Assert.Contains(AplicativoSessaoAutorizado.Claude, processos.ChamadasFecharNormal);
+    }
+
+    // ---------- Item 4: DI completa com validação de build e de escopo ----------
+
+    [Fact]
+    public async Task Item4_DiDoServico_ValidaNoBuildEResolveOsPontosPrincipais()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"NotebookBot_CP8_DI_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AdicionarServicosNotebookBot(opcoes =>
+            {
+                opcoes.CaminhoDiretorioDados = dir;
+                opcoes.NomePipe = $"NotebookBot.Test.{Guid.NewGuid():N}";
+                opcoes.SidProprietarioAutorizado = FabricaAclPipeWindows.ObterSidUsuarioAtual().Value;
+            });
+
+            await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+            {
+                ValidateOnBuild = true,
+                ValidateScopes = true
+            });
+
+            await Task.Run(() =>
+            {
+                Assert.NotNull(provider.GetRequiredService<ServidorIpcNamedPipe>());
+                Assert.NotNull(provider.GetRequiredService<MontadorPainelServico>());
+                Assert.NotNull(provider.GetRequiredService<ProcessadorAcoesPainel>());
+                Assert.NotNull(provider.GetRequiredService<GatewayTelegram>());
+                Assert.NotEmpty(provider.GetServices<IHostedService>());
+            }).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Item4_DiDaBandeja_ValidaNoBuildEResolveClienteIpcEViewModels()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"NotebookBot_CP8_DIBandeja_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var services = new ServiceCollection();
+            services.AdicionarServicosBandeja(opcoes =>
+            {
+                opcoes.CaminhoDiretorioDados = dir;
+            });
+
+            await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+            {
+                ValidateOnBuild = true,
+                ValidateScopes = true
+            });
+
+            await Task.Run(() =>
+            {
+                Assert.IsType<ClientePainelBandejaIpc>(provider.GetRequiredService<IClientePainelBandeja>());
+                Assert.NotNull(provider.GetRequiredService<PainelBandejaViewModel>());
+                Assert.NotNull(provider.GetRequiredService<JanelaPrincipalViewModel>());
+                Assert.NotNull(provider.GetRequiredService<PainelCompactoViewModel>());
+                Assert.NotNull(provider.GetRequiredService<ContextoPainel>());
+                Assert.NotNull(provider.GetRequiredService<GerenciadorConexaoIpcBandeja>());
+            }).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     // ---------- Fakes e utilitários compartilhados ----------
