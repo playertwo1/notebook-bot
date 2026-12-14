@@ -417,6 +417,68 @@ public sealed class N8CorrecoesAuditoriaTests
         Assert.Contains("expir", expirado.RespostaEnviadaPtBr, StringComparison.OrdinalIgnoreCase);
     }
 
+    // ---------- Item 6: montagem do painel sem travar o IPC ----------
+
+    [Fact]
+    public async Task Item6_FonteLenta_PainelVoltaNoOrcamentoComAFonteIndisponivel()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var energia = new EnergiaCp8Falsa(hibernacaoDisponivel: true) { AtrasoConsultaEstado = TimeSpan.FromSeconds(10) };
+        var tela = new TelaCp8Falsa();
+        var acoes = new GerenciadorAcoesEnergia(energia, relogio, aguardarAsync: (_, ct) => Task.Delay(Timeout.Infinite, ct));
+        var montador = new MontadorPainelServico(
+            relogio,
+            () => null,
+            new HistoricoCp8Falso(),
+            new AnaliticoCp8Falso(),
+            new GerenciadorPerfisEnergia(tela, energia),
+            new AgendamentosCp8Falsos(),
+            new AplicativosCp8Falsos(relogio),
+            () => new EstadoModosEnergia(false, false, null, null, 0, false, null, null),
+            tela,
+            energia,
+            acoes,
+            nomeDispositivo: () => "Teste");
+
+        var cronometro = System.Diagnostics.Stopwatch.StartNew();
+        var painel = await montador.MontarAsync(CancellationToken.None);
+        cronometro.Stop();
+
+        Assert.True(cronometro.Elapsed < TimeSpan.FromSeconds(2.5), $"Montagem levou {cronometro.Elapsed.TotalSeconds:0.00} s.");
+        Assert.Equal("Tampa não informada", painel.EstadoTampaPtBr);
+    }
+
+    [Fact]
+    public async Task Item6_RelatorioDoDia_FicaEmCacheDe60Segundos()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var energia = new EnergiaCp8Falsa(hibernacaoDisponivel: true);
+        var tela = new TelaCp8Falsa();
+        var acoes = new GerenciadorAcoesEnergia(energia, relogio, aguardarAsync: (_, ct) => Task.Delay(Timeout.Infinite, ct));
+        var analitico = new AnaliticoContadorCp8(relogio);
+        var montador = new MontadorPainelServico(
+            relogio,
+            () => null,
+            new HistoricoCp8Falso(),
+            analitico,
+            new GerenciadorPerfisEnergia(tela, energia),
+            new AgendamentosCp8Falsos(),
+            new AplicativosCp8Falsos(relogio),
+            () => new EstadoModosEnergia(false, false, null, null, 0, false, null, null),
+            tela,
+            energia,
+            acoes,
+            nomeDispositivo: () => "Teste");
+
+        await montador.MontarAsync(CancellationToken.None);
+        await montador.MontarAsync(CancellationToken.None);
+        Assert.Equal(1, analitico.Chamadas);
+
+        relogio.Avancar(TimeSpan.FromSeconds(61));
+        await montador.MontarAsync(CancellationToken.None);
+        Assert.Equal(2, analitico.Chamadas);
+    }
+
     // ---------- Fakes e utilitários compartilhados ----------
 
     private sealed record GerenciadorCp8(GerenciadorAplicativosEAgentes Gerenciador);
@@ -558,6 +620,17 @@ public sealed class N8CorrecoesAuditoriaTests
             => throw new NotSupportedException("Histórico indisponível neste teste.");
     }
 
+    private sealed class AnaliticoContadorCp8(IRelogio relogio) : IAnaliticoHistorico
+    {
+        public int Chamadas { get; private set; }
+
+        public Task<RelatorioPeriodo> GerarRelatorioAsync(PeriodoRelatorio periodo, CancellationToken cancellationToken = default)
+        {
+            Chamadas++;
+            return Task.FromResult(new RelatorioPeriodo(periodo, relogio.AgoraUtc, relogio.AgoraUtc, "Hoje", [], [], []));
+        }
+    }
+
     private sealed class AnaliticoCp8Falso : IAnaliticoHistorico
     {
         public Task<RelatorioPeriodo> GerarRelatorioAsync(PeriodoRelatorio periodo, CancellationToken cancellationToken = default)
@@ -641,6 +714,9 @@ public sealed class N8CorrecoesAuditoriaTests
 
         public bool HibernacaoDisponivel { get; set; }
 
+        /// <summary>Atraso simulado da leitura de energia. Ignora o cancelamento de propósito, como uma fonte presa.</summary>
+        public TimeSpan AtrasoConsultaEstado { get; set; }
+
         public int SuspenderChamadas { get; private set; }
 
         public int HibernarChamadas { get; private set; }
@@ -649,8 +725,14 @@ public sealed class N8CorrecoesAuditoriaTests
 
         public int DesligarChamadas { get; private set; }
 
-        public Task<EstadoEnergiaSistema> ConsultarEstadoEnergiaAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(new EstadoEnergiaSistema(
+        public async Task<EstadoEnergiaSistema> ConsultarEstadoEnergiaAsync(CancellationToken cancellationToken = default)
+        {
+            if (AtrasoConsultaEstado > TimeSpan.Zero)
+            {
+                await Task.Delay(AtrasoConsultaEstado);
+            }
+
+            return new EstadoEnergiaSistema(
                 AcaoTampaTomada: null,
                 AcaoTampaBateria: null,
                 EstadoTampa: EstadoTampa.Fechada,
@@ -658,7 +740,8 @@ public sealed class N8CorrecoesAuditoriaTests
                 HibernacaoDisponivel: HibernacaoDisponivel,
                 NaTomada: true,
                 NivelBateriaPercentual: null,
-                ModoSimulado: true));
+                ModoSimulado: true);
+        }
 
         public Task<bool> ConsultarDisponibilidadeHibernacaoAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(HibernacaoDisponivel);

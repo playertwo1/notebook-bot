@@ -14,7 +14,7 @@ namespace NotebookBot.Service.Painel;
 /// </summary>
 public sealed class MontadorPainelServico
 {
-    private static readonly TimeSpan TempoLimiteFonte = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan TempoLimiteFonte = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan JanelaAvisosRecentes = TimeSpan.FromHours(24);
     private static readonly TimeSpan JanelaAlertaIcone = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan JanelaSerie = TimeSpan.FromHours(1);
@@ -32,6 +32,8 @@ public sealed class MontadorPainelServico
     private readonly GerenciadorAcoesEnergia _acoesEnergia;
     private readonly Func<string> _nomeDispositivo;
     private readonly Action<string>? _registrarLog;
+    private readonly object _travaCacheRelatorio = new();
+    private (DateTimeOffset ObtidoEmUtc, DateOnly Dia, RelatorioPeriodo Relatorio)? _cacheRelatorioHoje;
 
     public MontadorPainelServico(
         IRelogio relogio,
@@ -63,9 +65,19 @@ public sealed class MontadorPainelServico
         _registrarLog = registrarLog;
     }
 
+    /// <summary>Orçamento total da fotografia (CP8 item 6). Quem não responde nesse prazo sai como Indisponível.</summary>
+    public static readonly TimeSpan OrcamentoTotalMontagem = TimeSpan.FromSeconds(2);
+
+    /// <summary>O relatório do dia (consumo e custo) é reaproveitado por este prazo (CP8 item 6).</summary>
+    public static readonly TimeSpan TempoCacheRelatorioHoje = TimeSpan.FromSeconds(60);
+
     public async Task<PainelServicoIpc> MontarAsync(CancellationToken cancellationToken = default)
     {
         var agora = _relogio.AgoraUtc.ToUniversalTime();
+        using var orcamento = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        orcamento.CancelAfter(OrcamentoTotalMontagem);
+        var ct = orcamento.Token;
+
         var snapshot = Tentar("telemetria", _obterSnapshot);
         var modos = Tentar("modos de energia", _obterModos);
         var perfilAtivoId = Tentar("perfil ativo", () => _perfis.PerfilAtivoId) ?? "equilibrado";
@@ -73,22 +85,38 @@ public sealed class MontadorPainelServico
         var modoAutonomo = (modos?.ModoAutonomoAtivo ?? false)
             || TentarBool("precedência", () => _perfis.ModoPrecedencia == ModoPrecedenciaPerfil.InteligenteAtivo);
 
-        var estadoTela = await TentarAsync("tela", ct => _controleTela.ConsultarEstadoTelaAsync(ct), cancellationToken);
-        var estadoEnergia = await TentarAsync("energia", ct => _controleEnergia.ConsultarEstadoEnergiaAsync(ct), cancellationToken);
-        var hibernacaoDisponivel = await TentarBoolAsync(
-            "hibernação",
-            ct => _controleEnergia.ConsultarDisponibilidadeHibernacaoAsync(ct),
-            cancellationToken);
-        var eventos = await TentarAsync(
+        // Todas as fontes correm em paralelo sob o mesmo orçamento: nenhuma atrasa a resposta do IPC além dele.
+        var tarefaTela = TentarAsync("tela", t => _controleTela.ConsultarEstadoTelaAsync(t), ct);
+        var tarefaEnergia = TentarAsync("energia", t => _controleEnergia.ConsultarEstadoEnergiaAsync(t), ct);
+        var tarefaHibernacao = TentarBoolAsync("hibernação", t => _controleEnergia.ConsultarDisponibilidadeHibernacaoAsync(t), ct);
+        var tarefaEventos = TentarAsync(
             "eventos do histórico",
-            ct => _historico.ObterEventosAsync(agora.Subtract(JanelaAvisosRecentes), agora, ct),
-            cancellationToken);
-        var relatorioHoje = await TentarAsync(
-            "relatório de hoje",
-            ct => _analitico.GerarRelatorioAsync(PeriodoRelatorio.Hoje, ct),
-            cancellationToken);
-        var agentes = await TentarAsync("agentes", ct => _aplicativos.ConsultarAgentesAsync(ct), cancellationToken);
-        var aplicativos = await MontarAplicativosAsync(cancellationToken);
+            t => _historico.ObterEventosAsync(agora.Subtract(JanelaAvisosRecentes), agora, t),
+            ct);
+        var tarefaRelatorio = ObterRelatorioHojeAsync(agora, ct);
+        var tarefaAgentes = TentarAsync("agentes", t => _aplicativos.ConsultarAgentesAsync(t), ct);
+        var tarefaAplicativos = MontarAplicativosAsync(ct);
+        var tarefasSeries = MetricasSerie
+            .Select(m => (Metrica: m, Tarefa: TentarAsync(
+                $"série {m}",
+                t => _historico.ObterSerieAsync(m, agora.Subtract(JanelaSerie), agora, t),
+                ct)))
+            .ToArray();
+
+        var estadoTela = await AguardarOrcamentoAsync(tarefaTela, ct, cancellationToken);
+        var estadoEnergia = await AguardarOrcamentoAsync(tarefaEnergia, ct, cancellationToken);
+        var hibernacaoDisponivel = await AguardarOrcamentoAsync(tarefaHibernacao, ct, cancellationToken);
+        var eventos = await AguardarOrcamentoAsync(tarefaEventos, ct, cancellationToken);
+        var relatorioHoje = await AguardarOrcamentoAsync(tarefaRelatorio, ct, cancellationToken);
+        var agentes = await AguardarOrcamentoAsync(tarefaAgentes, ct, cancellationToken);
+        var aplicativos = await AguardarOrcamentoAsync(tarefaAplicativos, ct, cancellationToken)
+            ?? AplicativosSemLeitura();
+
+        var series = new List<SeriePainel>();
+        foreach (var (metrica, tarefa) in tarefasSeries)
+        {
+            series.Add(MontarSeriePainel(metrica, agora, await AguardarOrcamentoAsync(tarefa, ct, cancellationToken)));
+        }
 
         var avisosRecentes = MontarAvisosRecentes(eventos);
         var alerta = avisosRecentes.Any(a => a.Severidade != SeveridadeAviso.Informativo
@@ -97,12 +125,6 @@ public sealed class MontadorPainelServico
         var estadoIcone = alerta
             ? EstadoIconeBandeja.Alerta
             : modoAutonomo ? EstadoIconeBandeja.ModoAutonomo : EstadoIconeBandeja.Conectado;
-
-        var series = new List<SeriePainel>();
-        foreach (var metrica in MetricasSerie)
-        {
-            series.Add(await MontarSerieAsync(metrica, agora, cancellationToken));
-        }
 
         var contagem = Tentar("contagem de energia", () => _acoesEnergia.ObterContagemPendente());
 
@@ -126,6 +148,55 @@ public sealed class MontadorPainelServico
             ContagemEmAndamento: MontarContagem(contagem));
     }
 
+    /// <summary>Espera a tarefa até o orçamento. Esgotado, devolve nulo e a tarefa segue em segundo plano sem travar a montagem.</summary>
+    private static async Task<T?> AguardarOrcamentoAsync<T>(Task<T> tarefa, CancellationToken orcamento, CancellationToken cancelamentoExterno)
+    {
+        try
+        {
+            return await tarefa.WaitAsync(orcamento).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (orcamento.IsCancellationRequested && !cancelamentoExterno.IsCancellationRequested)
+        {
+            // Falha tardia da tarefa abandonada é observada aqui, sem virar exceção não tratada.
+            _ = tarefa.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            return default;
+        }
+    }
+
+    private async Task<RelatorioPeriodo?> ObterRelatorioHojeAsync(DateTimeOffset agora, CancellationToken cancellationToken)
+    {
+        var dia = DateOnly.FromDateTime(agora.ToLocalTime().DateTime);
+        lock (_travaCacheRelatorio)
+        {
+            if (_cacheRelatorioHoje is { } cache
+                && cache.Dia == dia
+                && agora - cache.ObtidoEmUtc < TempoCacheRelatorioHoje)
+            {
+                return cache.Relatorio;
+            }
+        }
+
+        var relatorio = await TentarAsync(
+            "relatório de hoje",
+            ct => _analitico.GerarRelatorioAsync(PeriodoRelatorio.Hoje, ct),
+            cancellationToken);
+
+        if (relatorio is not null)
+        {
+            lock (_travaCacheRelatorio)
+            {
+                _cacheRelatorioHoje = (agora, dia, relatorio);
+            }
+        }
+
+        return relatorio;
+    }
+
+    private static IReadOnlyList<AplicativoPainel> AplicativosSemLeitura()
+        => CatalogoAplicativosAutorizados.Todos
+            .Select(d => new AplicativoPainel(d.Slug, d.NomeExibicao, "Estado desconhecido", false, false, false))
+            .ToArray();
+
     private static readonly MetricaHistorico[] MetricasSerie =
     [
         MetricaHistorico.CpuPercentual,
@@ -134,13 +205,8 @@ public sealed class MontadorPainelServico
         MetricaHistorico.PotenciaWatts
     ];
 
-    private async Task<SeriePainel> MontarSerieAsync(MetricaHistorico metrica, DateTimeOffset agora, CancellationToken cancellationToken)
+    private static SeriePainel MontarSeriePainel(MetricaHistorico metrica, DateTimeOffset agora, SerieHistorico? serie)
     {
-        var serie = await TentarAsync(
-            $"série {metrica}",
-            ct => _historico.ObterSerieAsync(metrica, agora.Subtract(JanelaSerie), agora, ct),
-            cancellationToken);
-
         var porMinuto = new Dictionary<long, double?>();
         foreach (var ponto in serie?.Pontos ?? Array.Empty<PontoSerie>())
         {
