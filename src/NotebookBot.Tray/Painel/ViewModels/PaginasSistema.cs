@@ -137,8 +137,21 @@ public sealed class PaginaEnergiaViewModel : PaginaBase
             "O notebook será desligado após a contagem de 30 s, que pode ser cancelada. Confirmar?"));
         Acoes.Add(ComandoConfirmado("Reiniciar", AcaoPainel.IniciarReinicio, "Reiniciar o notebook",
             "O notebook será reiniciado após a contagem de 30 s. Aplicativos abertos podem perder trabalho não salvo. Confirmar?"));
-        Acoes.Add(ComandoConfirmado("Hibernar", AcaoPainel.IniciarHibernacao, "Hibernar o notebook",
-            "O notebook entrará em hibernação após a contagem de 30 s. Confirmar?", perigo: false));
+        // CP8 item 2: o botão de hibernar só aparece quando o Windows aceita hibernação. Indisponível: botão oculto com dica.
+        var hibernacao = Indicador(painel, ChavesIndicadoresPainelEnergia.HibernacaoDisponivel);
+        if (hibernacao is { Valor: >= 1, Origem: not OrigemValor.Indisponivel })
+        {
+            Acoes.Add(ComandoConfirmado("Hibernar", AcaoPainel.IniciarHibernacao, "Hibernar o notebook",
+                "O notebook entrará em hibernação após a contagem de 30 s. Confirmar?", perigo: false));
+        }
+        else
+        {
+            Faixas.Add(new FaixaPagina(
+                "Hibernação indisponível no Windows (powercfg /a): o botão está oculto. O desligamento nunca substitui a hibernação.",
+                Tons.Neutro,
+                null));
+        }
+
         Acoes.Add(ComandoConfirmado("Suspender", AcaoPainel.IniciarSuspensao, "Suspender o notebook",
             "O notebook será suspenso após a contagem de 30 s. Confirmar?", perigo: false));
 

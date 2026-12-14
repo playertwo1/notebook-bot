@@ -49,8 +49,16 @@ public partial class App : Application
         contexto.EstadoIconeAlterado += estado =>
             Dispatcher.BeginInvoke(() => _iconeBandeja?.AtualizarEstado(estado));
 
+        // CP8 item 1: o ícone reflete o serviço (Conectado, ModoAutonomo, Alerta) por evento, sem timer.
+        var sincronizadorIcone = new SincronizadorIconeBandeja(contexto);
+
         gerenciadorIpc.EstadoAlterado += estado =>
         {
+            if (estado == EstadoConexaoIpcBandeja.Conectado)
+            {
+                _ = sincronizadorIcone.AoConectarAsync();
+            }
+
             Dispatcher.BeginInvoke(() =>
             {
                 _iconeBandeja?.AtualizarEstadoConexao(viewModel.TextoEstadoConexao);
@@ -60,6 +68,8 @@ public partial class App : Application
                 }
             });
         };
+
+        gerenciadorIpc.PainelInvalidado += () => _ = sincronizadorIcone.AoPainelInvalidadoAsync();
 
         _ctsIpc = new CancellationTokenSource();
         _tarefaLoopIpc = Task.Run(() => gerenciadorIpc.ExecutarLoopAsync(_ctsIpc.Token));
@@ -84,7 +94,8 @@ public partial class App : Application
 
         _painelCompacto?.Close();
         _iconeBandeja?.Dispose();
-        _serviceProvider?.Dispose();
+        // GerenciadorConexaoIpcBandeja só implementa IAsyncDisposable: Dispose() síncrono lançaria no encerramento.
+        _serviceProvider?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         base.OnExit(e);
     }
 

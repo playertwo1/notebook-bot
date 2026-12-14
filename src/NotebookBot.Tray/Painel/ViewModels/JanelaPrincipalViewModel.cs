@@ -58,6 +58,8 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
 
         _contexto.Cliente.PainelInvalidado += AoPainelInvalidado;
         _contexto.MensagemAlterada += AoMensagemAlterada;
+        // Toda ação (inclusive a que não teve resposta a tempo) pede nova leitura do painel, como na bandeja compacta.
+        _contexto.AcaoConcluida += AoAcaoConcluida;
     }
 
     /// <summary>Pedido para ocultar a janela na bandeja (a janela decide como esconder).</summary>
@@ -230,7 +232,16 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
         _temporizador.Parar();
         _contexto.Cliente.PainelInvalidado -= AoPainelInvalidado;
         _contexto.MensagemAlterada -= AoMensagemAlterada;
+        _contexto.AcaoConcluida -= AoAcaoConcluida;
     }
+
+    private void AoAcaoConcluida() => _contexto.DespacharUi(() =>
+    {
+        if (_visivel)
+        {
+            _ = AtualizarAsync();
+        }
+    });
 
     private void AoPainelInvalidado() => _contexto.DespacharUi(() =>
     {

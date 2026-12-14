@@ -23,6 +23,9 @@ public interface IFonteAplicativosPainel
 {
     EstadoCatalogoAplicativos ObterEstadoAtual();
 
+    /// <summary>Estado real dos processos autorizados (em execução, não verificáveis). Usado pela fotografia do painel.</summary>
+    Task<SnapshotProcessosSessao> ConsultarProgramasAsync(CancellationToken cancellationToken = default);
+
     Task<ResultadoOperacaoAplicativo> AbrirAplicativoAsync(string? identificadorApp, CancellationToken cancellationToken = default);
 
     Task<ResultadoOperacaoAplicativo> FecharAplicativoAsync(

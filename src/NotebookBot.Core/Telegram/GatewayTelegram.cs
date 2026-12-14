@@ -269,6 +269,9 @@ public sealed class GatewayTelegram
 
         // 4. Fluxo de CallbackQuery: permite navegação em painel antigo; controles exigem confirmação de uso único (60s)
         // e proteção durável pré-efeito por (BotId, UpdateId).
+        // Callbacks chegam sem EnviadoEmUtc, porque o Telegram não informa o horário do clique. Por isso a expiração D20
+        // de botões é garantida pela confirmação de uso único de 60 s (ações do painel e controles), e não pelo relógio.
+        // Navegação de painel é leitura e segue aceita; quando um horário explícito existir, ele é checado como antes.
         if (atualizacao.Tipo == TipoAtualizacaoTelegram.CallbackQuery)
         {
             return await ProcessarCallbackAutorizadoAsync(

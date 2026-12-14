@@ -30,7 +30,7 @@ public sealed class N8PainelIpcTests
         Assert.Equal("Dispositivo de teste", painel.NomeDispositivo);
         Assert.Equal("equilibrado", cenario.Perfis.PerfilAtivoId);
         Assert.Contains(painel.Perfis, p => p.Id == "equilibrado" && p.Ativo);
-        Assert.Equal(17, painel.Indicadores.Count);
+        Assert.Equal(19, painel.Indicadores.Count); // 17 + hibernação disponível (CP8 item 2) + estado da tela (CP8 item 8)
         Assert.Equal(4, painel.SeriesUltimaHora.Count);
         Assert.All(painel.SeriesUltimaHora, s => Assert.Equal(ContratoPainel.MaximoPontosSerie, s.Pontos.Count));
 
@@ -50,7 +50,8 @@ public sealed class N8PainelIpcTests
 
         var painel = await cenario.Cliente.ObterPainelAsync(CancellationToken.None);
 
-        Assert.All(painel.Indicadores, i =>
+        // Telemetria ausente zera os indicadores. O estado da tela (CP8 item 8) vem de outra leitura e segue o fake.
+        Assert.All(painel.Indicadores.Where(i => i.Chave != ChavesIndicadoresPainelEnergia.TelaEstado), i =>
         {
             Assert.Null(i.Valor);
             Assert.Equal(OrigemValor.Indisponivel, i.Origem);
@@ -143,6 +144,7 @@ public sealed class N8PainelIpcTests
     [Fact]
     public async Task HibernacaoOuSuspensao_NaoExecutaDiretoNemViraDesligar()
     {
+        // CP8 item 2: suspender entra na contagem de 30 s; hibernar indisponível (fake) é recusada antes dela.
         await using var cenario = await Cenario.CriarAsync();
 
         var hibernar = await cenario.Cliente.ExecutarAcaoPainelAsync(
@@ -153,11 +155,11 @@ public sealed class N8PainelIpcTests
             CancellationToken.None);
 
         Assert.False(hibernar.Sucesso);
-        Assert.False(suspender.Sucesso);
+        Assert.True(suspender.Sucesso);
         Assert.Equal(0, cenario.Energia.HibernarChamadas);
         Assert.Equal(0, cenario.Energia.SuspenderChamadas);
         Assert.Equal(0, cenario.Energia.DesligarChamadas);
-        Assert.Null(cenario.Acoes.ObterContagemPendente());
+        Assert.Equal(TipoAcaoEnergiaCritica.Suspender, cenario.Acoes.ObterContagemPendente()!.Acao);
     }
 
     [Fact]
@@ -565,5 +567,8 @@ public sealed class N8PainelIpcTests
 
         public Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<DiagnosticoAgente>>([]);
+
+        public Task<SnapshotProcessosSessao> ConsultarProgramasAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new SnapshotProcessosSessao([], []));
     }
 }

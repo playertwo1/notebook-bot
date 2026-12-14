@@ -130,11 +130,10 @@ public sealed class ProcessadorAcoesPainel
                 return await IniciarContagemAsync(id, TipoAcaoEnergiaCritica.Reiniciar, cancellationToken).ConfigureAwait(false);
 
             case AcaoPainel.IniciarHibernacao:
+                return await IniciarContagemAsync(id, TipoAcaoEnergiaCritica.Hibernar, cancellationToken).ConfigureAwait(false);
+
             case AcaoPainel.IniciarSuspensao:
-                // Sem contagem cancelável de 30 s para estas ações no gerenciador: falha fechada, sem execução direta.
-                return Falha(
-                    id,
-                    "Suspensão e hibernação ainda não têm contagem cancelável de 30 s no painel. Nada foi executado.");
+                return await IniciarContagemAsync(id, TipoAcaoEnergiaCritica.Suspender, cancellationToken).ConfigureAwait(false);
 
             case AcaoPainel.CancelarContagem:
             {

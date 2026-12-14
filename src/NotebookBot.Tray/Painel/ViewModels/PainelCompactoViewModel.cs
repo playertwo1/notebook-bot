@@ -118,11 +118,12 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         _visivel = visivel;
         if (visivel)
         {
-            _ = AtualizarAsync();
+            _ = AtualizarAsync(manual: false);
         }
     }
 
-    public async Task AtualizarAsync()
+    /// <summary>Atualiza a bandeja compacta. "manual" vale só para o botão de atualizar; as atualizações automáticas dizem "Atualizado às HH:mm".</summary>
+    public async Task AtualizarAsync(bool manual = true)
     {
         if (_atualizando || _disposed)
         {
@@ -139,7 +140,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
                 TomEstado = Tons.Vermelho;
                 EstadoLinha = "Sem contato com o serviço";
                 Barras.Clear();
-                AtualizadoTexto = $"Atualizado manualmente · {Formatacao.Hora(_contexto.Relogio.AgoraUtc)}";
+                AtualizadoTexto = TextoAtualizado(manual);
                 return;
             }
 
@@ -149,13 +150,22 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
             EstadoLinha = $"Conectado · {painel.NomeDispositivo}";
             PreencherBarras(painel);
             PreencherPerfis(painel);
-            TextoAgentes = $"{painel.Agentes.Count} agentes ativos";
-            AtualizadoTexto = $"Atualizado manualmente · {Formatacao.Hora(_contexto.Relogio.AgoraUtc)}";
+            // Só agentes em estado ativo entram na contagem (AgentePainel.EstadoPtBr = "Em execução" quando ativo).
+            TextoAgentes = $"{painel.Agentes.Count(a => a.EstadoPtBr == EstadoAgenteAtivo)} agentes ativos";
+            AtualizadoTexto = TextoAtualizado(manual);
         }
         finally
         {
             _atualizando = false;
         }
+    }
+
+    private const string EstadoAgenteAtivo = "Em execução";
+
+    private string TextoAtualizado(bool manual)
+    {
+        var hora = Formatacao.Hora(_contexto.Relogio.AgoraUtc);
+        return manual ? $"Atualizado manualmente · {hora}" : $"Atualizado às {hora}";
     }
 
     public void Dispose()
@@ -225,7 +235,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     {
         if (_visivel)
         {
-            _ = AtualizarAsync();
+            _ = AtualizarAsync(manual: false);
         }
     });
 
@@ -233,7 +243,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     {
         if (_visivel)
         {
-            _ = AtualizarAsync();
+            _ = AtualizarAsync(manual: false);
         }
     });
 }
