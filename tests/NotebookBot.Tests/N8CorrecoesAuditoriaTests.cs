@@ -579,6 +579,42 @@ public sealed class N8CorrecoesAuditoriaTests
         Assert.Null(indicador.Valor);
     }
 
+    // ---------- Item 10: painel compacto conta agentes ativos e diz se a atualização foi manual ----------
+
+    [Fact]
+    public async Task Item10_ContagemDeAgentes_SoContaAgentesAtivos()
+    {
+        var cliente = new ClienteCp8Falso(EstadoIconeBandeja.Conectado)
+        {
+            PainelFixo = PainelCp8(EstadoIconeBandeja.Conectado, agentes: [
+                new AgentePainel("claude", "Claude", "Em execução", null),
+                new AgentePainel("codex", "Codex", "Parado", null),
+                new AgentePainel("orca", "Orca", "Em execução", null)
+            ])
+        };
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), new ConfirmadorCp8Falso());
+        var compacto = new PainelCompactoViewModel(contexto);
+
+        await compacto.AtualizarAsync(manual: false);
+
+        Assert.Equal("2 agentes ativos", compacto.TextoAgentes);
+    }
+
+    [Fact]
+    public async Task Item10_TextoDeAtualizacao_ManualSoQuandoFoiManual()
+    {
+        var cliente = new ClienteCp8Falso(EstadoIconeBandeja.Conectado);
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), new ConfirmadorCp8Falso());
+        var compacto = new PainelCompactoViewModel(contexto);
+        var hora = Formatacao.Hora(InicioUtc);
+
+        await compacto.AtualizarAsync(manual: false);
+        Assert.Equal($"Atualizado às {hora}", compacto.AtualizadoTexto);
+
+        await compacto.AtualizarAsync(manual: true);
+        Assert.Equal($"Atualizado manualmente · {hora}", compacto.AtualizadoTexto);
+    }
+
     // ---------- Fakes e utilitários compartilhados ----------
 
     private sealed record GerenciadorCp8(GerenciadorAplicativosEAgentes Gerenciador);
@@ -881,7 +917,10 @@ public sealed class N8CorrecoesAuditoriaTests
         }
     }
 
-    private static PainelServicoIpc PainelCp8(EstadoIconeBandeja estado, IReadOnlyList<IndicadorPainel>? indicadores = null)
+    private static PainelServicoIpc PainelCp8(
+        EstadoIconeBandeja estado,
+        IReadOnlyList<IndicadorPainel>? indicadores = null,
+        IReadOnlyList<AgentePainel>? agentes = null)
         => new(
             Versao: ContratoPainel.Versao,
             GeradoEmUtc: InicioUtc,
@@ -898,7 +937,7 @@ public sealed class N8CorrecoesAuditoriaTests
             Agendamentos: [],
             AvisosRecentes: [],
             Aplicativos: [],
-            Agentes: [],
+            Agentes: agentes ?? [],
             ContagemEmAndamento: null);
 
     private sealed class TemporizadorCp8Falso : ITemporizadorPainel
@@ -917,6 +956,9 @@ public sealed class N8CorrecoesAuditoriaTests
         /// <summary>Quando verdadeiro, a ação nunca recebe resposta (simula serviço travado).</summary>
         public bool AcaoNaoResponde { get; init; }
 
+        /// <summary>Painel devolvido na próxima leitura; nulo usa o painel padrão do estado.</summary>
+        public PainelServicoIpc? PainelFixo { get; init; }
+
         public ClienteCp8Falso(EstadoIconeBandeja estado)
         {
             _estado = estado;
@@ -933,7 +975,7 @@ public sealed class N8CorrecoesAuditoriaTests
         public Task<PainelServicoIpc> ObterPainelAsync(CancellationToken cancellationToken)
         {
             ChamadasObter++;
-            return Task.FromResult(PainelCp8(_estado));
+            return Task.FromResult(PainelFixo ?? PainelCp8(_estado));
         }
 
         public Task<ResultadoAcaoPainelIpc> ExecutarAcaoAsync(SolicitacaoAcaoPainelIpc solicitacao, CancellationToken cancellationToken)
