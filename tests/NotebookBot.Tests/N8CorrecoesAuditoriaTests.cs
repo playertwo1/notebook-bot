@@ -5,7 +5,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
+using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telegram;
+using NotebookBot.Core.Telegram.Painel;
 using NotebookBot.Service;
 using NotebookBot.Service.Painel;
 using NotebookBot.Tray;
@@ -384,6 +386,37 @@ public sealed class N8CorrecoesAuditoriaTests
         }
     }
 
+    // ---------- Item 5: callback sem horário de envio (como em produção) ----------
+
+    [Fact]
+    public async Task Item5_CallbackSemEnviadoEmUtc_NavegacaoEhLeituraEAcaoSoGeraConfirmacao()
+    {
+        using var ctx = new HarnessCp8Telegram();
+        await ctx.MensagemAsync("/painel");
+        var idPainel = ctx.Transporte.ObterEnviosComId()[0].MensagemId;
+        var edicoesAntes = ctx.Transporte.ObterEdicoes().Count;
+
+        // O transporte real entrega callbacks sem EnviadoEmUtc: o Telegram não informa o horário do clique.
+        var navegacao = await ctx.CallbackAsync("painel:energia", mensagemId: idPainel, enviadoEmUtc: null);
+
+        Assert.False(navegacao.DescartadaPorExpiracao);
+        Assert.True(ctx.Transporte.ObterEdicoes().Count > edicoesAntes);
+
+        var acao = await ctx.CallbackAsync("painel:acao:aplicar_perfil_economico", enviadoEmUtc: null);
+
+        Assert.False(acao.DescartadaPorExpiracao);
+        Assert.Contains("Confirmação necessária", acao.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        var botoes = ctx.Transporte.ObterMensagensComBotoes().Last().Botoes.SelectMany(l => l).ToArray();
+        var confirmar = Assert.Single(botoes, b => b.DadosCallback.StartsWith("confirmar:", StringComparison.Ordinal));
+
+        // A expiração de botões é a confirmação de uso único de 60 s: passado o prazo, o "confirmar" não executa.
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(61));
+        var expirado = await ctx.CallbackAsync(confirmar.DadosCallback, enviadoEmUtc: null);
+
+        Assert.DoesNotContain("Perfil aplicado", expirado.RespostaEnviadaPtBr, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("expir", expirado.RespostaEnviadaPtBr, StringComparison.OrdinalIgnoreCase);
+    }
+
     // ---------- Fakes e utilitários compartilhados ----------
 
     private sealed record GerenciadorCp8(GerenciadorAplicativosEAgentes Gerenciador);
@@ -711,5 +744,117 @@ public sealed class N8CorrecoesAuditoriaTests
     private sealed class ConfirmadorCp8Falso : IConfirmadorLocal
     {
         public bool Confirmar(string titulo, string mensagem) => false;
+    }
+
+    private sealed class HarnessCp8Telegram : IDisposable
+    {
+        private const long Dono = 4242;
+        private const string TokenSintetico = "123:token-teste";
+        private static readonly DateTimeOffset AgoraUtc = new(2026, 12, 13, 18, 0, 0, TimeSpan.Zero);
+        private readonly string _diretorio;
+        private readonly CofreTokenCp8 _cofre;
+        private readonly GerenciadorVinculoTelegram _vinculo;
+        private long _proximoUpdate = 9000;
+
+        public HarnessCp8Telegram()
+        {
+            _diretorio = Path.Combine(Path.GetTempPath(), $"notebook-bot-cp8-telegram-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(_diretorio);
+            Relogio = new RelogioFalso(AgoraUtc);
+            Transporte = new TransporteTelegramSimulado();
+            Transporte.RegistrarBot(TokenSintetico, new IdentidadeBotTelegram(999, "notebook_bot_teste", "Notebook Bot Teste"));
+            _cofre = new CofreTokenCp8(TokenSintetico);
+            _vinculo = new GerenciadorVinculoTelegram(Relogio, _cofre, new RepositorioConfiguracaoSegura(_diretorio), Transporte);
+            VincularDono();
+
+            Gateway = new GatewayTelegram(
+                Relogio,
+                _cofre,
+                Transporte,
+                _vinculo,
+                new AvaliadorExpiracaoComandos(Relogio),
+                new RoteadorComandosTelegram(relogio: Relogio),
+                repositorioPainel: new RepositorioPainelTelegram(_diretorio),
+                sinalPainel: new SinalPainel(),
+                agendadorReedicaoPainel: new AgendadorCp8Falso());
+        }
+
+        public RelogioFalso Relogio { get; }
+
+        public TransporteTelegramSimulado Transporte { get; }
+
+        public GatewayTelegram Gateway { get; }
+
+        public Task<ResultadoProcessamentoAtualizacao> MensagemAsync(string texto)
+        {
+            var id = ++_proximoUpdate;
+            return Gateway.ProcessarAtualizacaoAsync(new AtualizacaoTelegram(
+                AtualizacaoId: id,
+                Tipo: TipoAtualizacaoTelegram.Mensagem,
+                ChatId: Dono,
+                TipoChat: TipoChatTelegram.Privado,
+                UserId: Dono,
+                Username: "rafa",
+                NomeExibicao: "Rafa",
+                TextoMensagem: texto,
+                CallbackId: null,
+                DadosCallback: null,
+                EnviadoEmUtc: Relogio.AgoraUtc));
+        }
+
+        public Task<ResultadoProcessamentoAtualizacao> CallbackAsync(string dados, long? mensagemId = null, DateTimeOffset? enviadoEmUtc = null)
+        {
+            var id = ++_proximoUpdate;
+            return Gateway.ProcessarAtualizacaoAsync(new AtualizacaoTelegram(
+                AtualizacaoId: id,
+                Tipo: TipoAtualizacaoTelegram.CallbackQuery,
+                ChatId: Dono,
+                TipoChat: TipoChatTelegram.Privado,
+                UserId: Dono,
+                Username: "rafa",
+                NomeExibicao: "Rafa",
+                TextoMensagem: null,
+                CallbackId: $"cb-{id}",
+                DadosCallback: dados,
+                EnviadoEmUtc: enviadoEmUtc,
+                DataMensagemOrigemUtc: null,
+                MensagemId: mensagemId));
+        }
+
+        public void Dispose()
+        {
+            if (Directory.Exists(_diretorio))
+            {
+                Directory.Delete(_diretorio, recursive: true);
+            }
+        }
+
+        private void VincularDono()
+        {
+            var desafio = _vinculo.GerarDesafioLocal();
+            var (aceito, solicitacao, _) = _vinculo.ProcessarTentativaDesafioTelegram(
+                new AtualizacaoTelegram(1, TipoAtualizacaoTelegram.Mensagem, Dono, TipoChatTelegram.Privado, Dono, "rafa", "Rafa",
+                    $"/vincular {desafio.CodigoTemporario}", null, null, Relogio.AgoraUtc),
+                desafio.CodigoTemporario);
+            var (vinculado, _, _) = _vinculo.ConfirmarVinculoLocalAsync(solicitacao!.SolicitacaoId, Dono).GetAwaiter().GetResult();
+            if (!aceito || !vinculado)
+            {
+                throw new InvalidOperationException("Vínculo de teste não concluído.");
+            }
+        }
+    }
+
+    private sealed class CofreTokenCp8(string token) : ICofreCredenciais
+    {
+        public Task SalvarTokenAsync(string tokenBot, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<string?> ObterTokenAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>(token);
+        public Task<bool> PossuiTokenAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task RemoverTokenAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class AgendadorCp8Falso : IAgendadorReedicaoPainel
+    {
+        public Task AguardarAsync(TimeSpan atraso, CancellationToken cancellationToken)
+            => Task.Delay(Timeout.Infinite, cancellationToken);
     }
 }
