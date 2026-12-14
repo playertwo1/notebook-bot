@@ -566,5 +566,8 @@ public sealed class N8PainelIpcTests
 
         public Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<DiagnosticoAgente>>([]);
+
+        public Task<SnapshotProcessosSessao> ConsultarProgramasAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new SnapshotProcessosSessao([], []));
     }
 }

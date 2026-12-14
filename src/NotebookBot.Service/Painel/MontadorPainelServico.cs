@@ -88,6 +88,7 @@ public sealed class MontadorPainelServico
             ct => _analitico.GerarRelatorioAsync(PeriodoRelatorio.Hoje, ct),
             cancellationToken);
         var agentes = await TentarAsync("agentes", ct => _aplicativos.ConsultarAgentesAsync(ct), cancellationToken);
+        var aplicativos = await MontarAplicativosAsync(cancellationToken);
 
         var avisosRecentes = MontarAvisosRecentes(eventos);
         var alerta = avisosRecentes.Any(a => a.Severidade != SeveridadeAviso.Informativo
@@ -120,7 +121,7 @@ public sealed class MontadorPainelServico
             Perfis: MontarPerfis(perfilAtivoId),
             Agendamentos: MontarAgendamentos(),
             AvisosRecentes: avisosRecentes,
-            Aplicativos: MontarAplicativos(),
+            Aplicativos: aplicativos,
             Agentes: MontarAgentes(agentes),
             ContagemEmAndamento: MontarContagem(contagem));
     }
@@ -357,18 +358,53 @@ public sealed class MontadorPainelServico
             .ToArray();
     }
 
-    private IReadOnlyList<AplicativoPainel> MontarAplicativos()
+    /// <summary>
+    /// Aplicativos com o estado real do gerenciador (CP8 item 3): processos em execução e configuração local.
+    /// Abrir só vale para app configurado e fechado; fechar só para app em execução. Sem leitura, estado desconhecido
+    /// e nenhuma ação. Fechar continua passando pela regra de segurança N5 (tarefa ativa mantém aberto).
+    /// </summary>
+    private async Task<IReadOnlyList<AplicativoPainel>> MontarAplicativosAsync(CancellationToken cancellationToken)
     {
         var estado = Tentar("aplicativos", () => _aplicativos.ObterEstadoAtual());
+        var processos = await TentarAsync("processos dos aplicativos", ct => _aplicativos.ConsultarProgramasAsync(ct), cancellationToken);
+
         return CatalogoAplicativosAutorizados.Todos
-            .Select(definicao => new AplicativoPainel(
-                definicao.Slug,
-                definicao.NomeExibicao,
-                "Autorizado",
-                estado?.Aplicativos.FirstOrDefault(c => c.Aplicativo == definicao.Id)?.Favorito ?? false,
-                PodeAbrir: true,
-                PodeFechar: true))
+            .Select(definicao =>
+            {
+                var config = estado?.Aplicativos.FirstOrDefault(c => c.Aplicativo == definicao.Id);
+                var (estadoPtBr, podeAbrir, podeFechar) = AvaliarAplicativo(definicao, config, processos);
+                return new AplicativoPainel(
+                    definicao.Slug,
+                    definicao.NomeExibicao,
+                    estadoPtBr,
+                    config?.Favorito ?? false,
+                    PodeAbrir: podeAbrir,
+                    PodeFechar: podeFechar);
+            })
             .ToArray();
+    }
+
+    private static (string EstadoPtBr, bool PodeAbrir, bool PodeFechar) AvaliarAplicativo(
+        DefinicaoAplicativoAutorizado definicao,
+        ConfiguracaoAplicativoAutorizado? config,
+        SnapshotProcessosSessao? processos)
+    {
+        if (processos is null || (processos.AplicativosNaoVerificaveis?.Contains(definicao.Id) ?? false))
+        {
+            return ("Estado desconhecido", false, false);
+        }
+
+        if (processos.EmExecucao.Any(p => p.Aplicativo == definicao.Id))
+        {
+            return ("Em execução", false, true);
+        }
+
+        if (string.IsNullOrWhiteSpace(config?.CaminhoExecutavelLocal))
+        {
+            return ("Não configurado", false, false);
+        }
+
+        return ("Fechado", true, false);
     }
 
     private static IReadOnlyList<AgentePainel> MontarAgentes(IReadOnlyList<DiagnosticoAgente>? agentes)

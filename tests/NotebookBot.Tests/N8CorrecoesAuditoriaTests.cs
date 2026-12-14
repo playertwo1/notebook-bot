@@ -3,6 +3,8 @@ using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Historico;
+using NotebookBot.Core.Ipc;
+using NotebookBot.Core.Telemetria;
 using NotebookBot.Core.Painel;
 using NotebookBot.Service.Painel;
 using NotebookBot.Tray.Painel;
@@ -230,7 +232,224 @@ public sealed class N8CorrecoesAuditoriaTests
         Assert.DoesNotContain(pagina.Faixas, f => f.Texto.Contains("Hibernação indisponível"));
     }
 
+    // ---------- Item 3: aplicativos com estado real e fechar pela regra N5 ----------
+
+    [Fact]
+    public async Task Item3_Painel_MostraEstadoRealDosAplicativos()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var processos = new ProcessosCp8Falsos();
+        processos.DefinirEmExecucao(new ProcessoAutorizadoEmExecucao(AplicativoSessaoAutorizado.Claude, 10, "Claude", true, null, null, null));
+        processos.NaoVerificaveis.Add(AplicativoSessaoAutorizado.Antigravity);
+        var gerenciador = CriarGerenciadorCp8(relogio, processos, new AgentesCp8Falsos());
+        var montador = CriarMontadorCp8(relogio, gerenciador.Gerenciador, out _);
+
+        var painel = await montador.MontarAsync(CancellationToken.None);
+
+        var claude = painel.Aplicativos.Single(a => a.Id == "claude");
+        Assert.Equal("Em execução", claude.EstadoPtBr);
+        Assert.True(claude.PodeFechar);
+        Assert.False(claude.PodeAbrir);
+
+        var openUsage = painel.Aplicativos.Single(a => a.Id == "openusage");
+        Assert.Equal("Fechado", openUsage.EstadoPtBr);
+        Assert.True(openUsage.PodeAbrir);
+        Assert.False(openUsage.PodeFechar);
+
+        var codex = painel.Aplicativos.Single(a => a.Id == "codex");
+        Assert.Equal("Não configurado", codex.EstadoPtBr);
+        Assert.False(codex.PodeAbrir);
+        Assert.False(codex.PodeFechar);
+
+        var antigravity = painel.Aplicativos.Single(a => a.Id == "antigravity");
+        Assert.Equal("Estado desconhecido", antigravity.EstadoPtBr);
+        Assert.False(antigravity.PodeAbrir);
+        Assert.False(antigravity.PodeFechar);
+    }
+
+    [Fact]
+    public async Task Item3_FecharComTarefaAtiva_NaoFechaERecusaComOMotivo()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var processos = new ProcessosCp8Falsos();
+        var agentes = new AgentesCp8Falsos();
+        agentes.DefinirEstado(AplicativoSessaoAutorizado.Claude, emExecucao: true, EstadoTarefaAgente.EmExecucao);
+        var gerenciador = CriarGerenciadorCp8(relogio, processos, agentes).Gerenciador;
+        var processador = CriarProcessadorCp8(relogio, gerenciador);
+
+        var resultado = await processador.ProcessarAsync(
+            new SolicitacaoAcaoPainelIpc(Guid.NewGuid(), AcaoPainel.FecharAplicativo, "claude", true, InicioUtc));
+
+        Assert.False(resultado.Sucesso);
+        Assert.Contains("mantido aberto", resultado.MensagemPtBr, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Claude", resultado.MensagemPtBr);
+        Assert.Empty(processos.ChamadasFecharNormal);
+    }
+
+    [Fact]
+    public async Task Item3_FecharSemTarefaAtiva_FechaPeloCaminhoDoGerenciador()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var processos = new ProcessosCp8Falsos();
+        processos.DefinirEmExecucao(new ProcessoAutorizadoEmExecucao(AplicativoSessaoAutorizado.Claude, 10, "Claude", true, null, null, null));
+        var agentes = new AgentesCp8Falsos();
+        agentes.DefinirEstado(AplicativoSessaoAutorizado.Claude, emExecucao: true, EstadoTarefaAgente.Ocioso);
+        var gerenciador = CriarGerenciadorCp8(relogio, processos, agentes).Gerenciador;
+        var processador = CriarProcessadorCp8(relogio, gerenciador);
+
+        var resultado = await processador.ProcessarAsync(
+            new SolicitacaoAcaoPainelIpc(Guid.NewGuid(), AcaoPainel.FecharAplicativo, "claude", true, InicioUtc));
+
+        Assert.True(resultado.Sucesso);
+        Assert.Contains(AplicativoSessaoAutorizado.Claude, processos.ChamadasFecharNormal);
+    }
+
     // ---------- Fakes e utilitários compartilhados ----------
+
+    private sealed record GerenciadorCp8(GerenciadorAplicativosEAgentes Gerenciador);
+
+    private static GerenciadorCp8 CriarGerenciadorCp8(IRelogio relogio, ProcessosCp8Falsos processos, AgentesCp8Falsos agentes)
+    {
+        var repositorio = new RepositorioCp8Memoria(new EstadoCatalogoAplicativos(
+            Versao: 1,
+            Aplicativos:
+            [
+                new ConfiguracaoAplicativoAutorizado(AplicativoSessaoAutorizado.Claude, CaminhoExecutavelLocal: @"C:\Teste\claude.exe"),
+                new ConfiguracaoAplicativoAutorizado(AplicativoSessaoAutorizado.OpenUsage, CaminhoExecutavelLocal: @"C:\Teste\openusage.exe"),
+                new ConfiguracaoAplicativoAutorizado(AplicativoSessaoAutorizado.Antigravity, CaminhoExecutavelLocal: @"C:\Teste\agy.exe")
+            ],
+            Grupos: [],
+            GrupoRestauracaoPosReinicio: null,
+            Agendamentos: [],
+            RestauracaoPosReinicioPendente: false,
+            FechamentosVoluntariosRecentes: [],
+            AtualizadoEmUtc: relogio.AgoraUtc));
+
+        return new GerenciadorCp8(new GerenciadorAplicativosEAgentes(
+            repositorio,
+            processos,
+            agentes,
+            new CotasCp8Falsas(),
+            relogio));
+    }
+
+    private static MontadorPainelServico CriarMontadorCp8(IRelogio relogio, IFonteAplicativosPainel aplicativos, out EnergiaCp8Falsa energia)
+    {
+        energia = new EnergiaCp8Falsa(hibernacaoDisponivel: true);
+        var tela = new TelaCp8Falsa();
+        var acoes = new GerenciadorAcoesEnergia(energia, relogio, aguardarAsync: (_, ct) => Task.Delay(Timeout.Infinite, ct));
+        return new MontadorPainelServico(
+            relogio,
+            () => null,
+            new HistoricoCp8Falso(),
+            new AnaliticoCp8Falso(),
+            new GerenciadorPerfisEnergia(tela, energia),
+            new AgendamentosCp8Falsos(),
+            aplicativos,
+            () => new EstadoModosEnergia(false, false, null, null, 0, false, null, null),
+            tela,
+            energia,
+            acoes,
+            nomeDispositivo: () => "Teste");
+    }
+
+    private static ProcessadorAcoesPainel CriarProcessadorCp8(IRelogio relogio, IFonteAplicativosPainel aplicativos)
+    {
+        var energia = new EnergiaCp8Falsa(hibernacaoDisponivel: true);
+        var tela = new TelaCp8Falsa();
+        var acoes = new GerenciadorAcoesEnergia(energia, relogio, aguardarAsync: (_, ct) => Task.Delay(Timeout.Infinite, ct));
+        return new ProcessadorAcoesPainel(relogio, acoes, new GerenciadorPerfisEnergia(tela, energia), new AgendamentosCp8Falsos(), aplicativos, tela);
+    }
+
+    private sealed class ProcessosCp8Falsos : IGerenciadorProcessos
+    {
+        private List<ProcessoAutorizadoEmExecucao> _emExecucao = [];
+
+        public List<AplicativoSessaoAutorizado> NaoVerificaveis { get; } = [];
+
+        public List<AplicativoSessaoAutorizado> ChamadasFecharNormal { get; } = [];
+
+        public void DefinirEmExecucao(params ProcessoAutorizadoEmExecucao[] processos) => _emExecucao = [.. processos];
+
+        public Task<IReadOnlyList<ProcessoAutorizadoEmExecucao>> ListarProcessosAutorizadosAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<ProcessoAutorizadoEmExecucao>>(_emExecucao.ToArray());
+
+        public Task<SnapshotProcessosSessao> ConsultarProcessosAutorizadosAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new SnapshotProcessosSessao(_emExecucao.ToArray(), [], NaoVerificaveis.ToArray()));
+
+        public Task<ResultadoOperacaoAplicativo> AbrirAplicativoAsync(AplicativoSessaoAutorizado aplicativo, CancellationToken cancellationToken = default)
+            => Task.FromResult(ResultadoOperacaoAplicativo.Ok("Aberto (falso)."));
+
+        public Task<ResultadoOperacaoAplicativo> FecharAplicativoNormalAsync(AplicativoSessaoAutorizado aplicativo, CancellationToken cancellationToken = default)
+        {
+            ChamadasFecharNormal.Add(aplicativo);
+            return Task.FromResult(ResultadoOperacaoAplicativo.Ok("Fechado (falso)."));
+        }
+
+        public Task<ResultadoOperacaoAplicativo> ReiniciarAplicativoAsync(AplicativoSessaoAutorizado aplicativo, CancellationToken cancellationToken = default)
+            => Task.FromResult(ResultadoOperacaoAplicativo.Ok("Reiniciado (falso)."));
+    }
+
+    private sealed class AgentesCp8Falsos : IProvedorAgentes
+    {
+        private readonly Dictionary<AplicativoSessaoAutorizado, DiagnosticoAgente> _estados = [];
+
+        public void DefinirEstado(AplicativoSessaoAutorizado app, bool emExecucao, EstadoTarefaAgente estado)
+        {
+            _estados[app] = new DiagnosticoAgente(app, emExecucao, estado, 0, 0, 0, true, "Estado falso.");
+        }
+
+        public Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<DiagnosticoAgente>>(_estados.Values.ToArray());
+
+        public Task<DiagnosticoAgente> ConsultarAgenteAsync(AplicativoSessaoAutorizado aplicativo, CancellationToken cancellationToken = default)
+            => Task.FromResult(_estados.TryGetValue(aplicativo, out var estado)
+                ? estado
+                : new DiagnosticoAgente(aplicativo, false, EstadoTarefaAgente.Ocioso, 0, 0, 0, true, "Sem tarefas."));
+    }
+
+    private sealed class CotasCp8Falsas : IProvedorCotasOpenUsage
+    {
+        public Task<ResumoCotasOpenUsage> ConsultarCotasAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new ResumoCotasOpenUsage(false, null, [], "Cotas indisponíveis (falso)."));
+    }
+
+    private sealed class RepositorioCp8Memoria(EstadoCatalogoAplicativos estado) : IRepositorioEstadoAplicativos
+    {
+        private EstadoCatalogoAplicativos _estado = estado;
+
+        public EstadoCatalogoAplicativos CarregarOuCriarPadrao() => _estado;
+
+        public void Salvar(EstadoCatalogoAplicativos novo) => _estado = novo;
+    }
+
+    private sealed class HistoricoCp8Falso : IRepositorioHistorico
+    {
+        public Task RegistrarAmostrasAsync(IReadOnlyList<AmostraHistorico> amostras, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task RegistrarEventoAsync(EventoHistorico evento, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<SerieHistorico> ObterSerieAsync(MetricaHistorico metrica, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Histórico indisponível neste teste.");
+
+        public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Histórico indisponível neste teste.");
+
+        public Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Histórico indisponível neste teste.");
+
+        public Task<IReadOnlyList<ResumoMensal>> ObterResumosMensaisAsync(int anoInicio, int mesInicio, int anoFim, int mesFim, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Histórico indisponível neste teste.");
+
+        public Task<ResultadoManutencaoHistorico> ConsolidarEExpurgarAsync(DateTimeOffset agoraUtc, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Histórico indisponível neste teste.");
+    }
+
+    private sealed class AnaliticoCp8Falso : IAnaliticoHistorico
+    {
+        public Task<RelatorioPeriodo> GerarRelatorioAsync(PeriodoRelatorio periodo, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Relatório indisponível neste teste.");
+    }
 
     private sealed class TelaCp8Falsa : IControleTela
     {
@@ -295,6 +514,9 @@ public sealed class N8CorrecoesAuditoriaTests
 
         public Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<DiagnosticoAgente>>([]);
+
+        public Task<SnapshotProcessosSessao> ConsultarProgramasAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new SnapshotProcessosSessao([], []));
     }
 
     private sealed class EnergiaCp8Falsa : IControleEnergia
