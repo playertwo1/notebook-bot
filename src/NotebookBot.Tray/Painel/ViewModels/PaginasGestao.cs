@@ -1,7 +1,10 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Input;
 using NotebookBot.Core;
 using NotebookBot.Core.Historico;
+using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Painel;
 using NotebookBot.Tray.Temas;
 
@@ -191,7 +194,14 @@ public sealed class PaginaTelaTampaViewModel : PaginaBase
 /// </summary>
 public sealed class PaginaConfiguracoesViewModel : PaginaBase
 {
+    public static readonly TimeSpan TimeoutOperacaoVinculoPadrao = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan TimeoutRotacaoTokenPadrao = TimeSpan.FromSeconds(10);
+
     private readonly GerenciadorTemas _temas;
+    private readonly IOperacoesVinculoIpc? _operacoesVinculo;
+    private readonly TimeSpan _timeoutVinculo;
+    private readonly TimeSpan _timeoutRotacaoToken;
+    private readonly Action<string> _copiarParaAreaTransferencia;
     private PreferenciasTema _preferencias;
     private string _mensagemTema = string.Empty;
 
@@ -199,24 +209,47 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         ContextoPainel contexto,
         GerenciadorTemas temas,
         PainelBandejaViewModel? vinculo,
-        GerenciadorConexaoIpcBandeja? gerenciador)
+        IOperacoesVinculoIpc? operacoesVinculo,
+        TimeSpan? timeoutVinculo = null,
+        TimeSpan? timeoutRotacaoToken = null,
+        Action<string>? copiarParaAreaTransferencia = null)
         : base(contexto, "configuracoes", "Configurações", "Tema, cor de destaque, vínculo do Telegram e executáveis locais.")
     {
         _temas = temas ?? throw new ArgumentNullException(nameof(temas));
+        _operacoesVinculo = operacoesVinculo;
+        _timeoutVinculo = timeoutVinculo ?? TimeoutOperacaoVinculoPadrao;
+        _timeoutRotacaoToken = timeoutRotacaoToken ?? TimeoutRotacaoTokenPadrao;
+        _copiarParaAreaTransferencia = copiarParaAreaTransferencia ?? Clipboard.SetText;
         _preferencias = temas.Carregar();
         Vinculo = vinculo;
-        Gerenciador = gerenciador;
         DefinirTemaCommand = new RelayCommand(p => { DefinirTema(p as string); return Task.CompletedTask; });
         DefinirDestaqueCommand = new RelayCommand(p => { DefinirDestaque(p as string); return Task.CompletedTask; });
+        GerarDesafioVinculoCommand = new RelayCommand(_ => GerarDesafioVinculoAsync());
+        ConfirmarVinculoCommand = new RelayCommand(_ => ConfirmarVinculoAsync());
+        RejeitarVinculoCommand = new RelayCommand(_ => RejeitarVinculoAsync());
+        RotacionarTokenCommand = new RelayCommand(p => RotacionarTokenAsync(p as string));
+        CopiarCodigoDesafioCommand = new RelayCommand(_ => { CopiarCodigoDesafio(); return Task.CompletedTask; });
     }
+
+    public override bool FuncionaSemContato => true;
 
     public PainelBandejaViewModel? Vinculo { get; }
 
-    public GerenciadorConexaoIpcBandeja? Gerenciador { get; }
+    public GerenciadorConexaoIpcBandeja? Gerenciador => _operacoesVinculo as GerenciadorConexaoIpcBandeja;
 
     public ICommand DefinirTemaCommand { get; }
 
     public ICommand DefinirDestaqueCommand { get; }
+
+    public ICommand GerarDesafioVinculoCommand { get; }
+
+    public ICommand ConfirmarVinculoCommand { get; }
+
+    public ICommand RejeitarVinculoCommand { get; }
+
+    public ICommand RotacionarTokenCommand { get; }
+
+    public ICommand CopiarCodigoDesafioCommand { get; }
 
     public string TemaAtual => _preferencias.Tema switch
     {
@@ -242,6 +275,141 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
     public override void Atualizar(PainelServicoIpc painel)
     {
         // A configuração não depende da fotografia do serviço.
+    }
+
+    public Task GerarDesafioVinculoAsync()
+    {
+        if (_operacoesVinculo is null)
+        {
+            PublicarErroVinculo("Serviço indisponível: não foi possível conectar ao canal local. Tente novamente quando o serviço estiver ativo.");
+            return Task.CompletedTask;
+        }
+
+        return ExecutarOperacaoVinculoAsync(
+            ct => _operacoesVinculo.GerarDesafioVinculoAsync(ehTrocaProprietario: false, ct),
+            _timeoutVinculo,
+            "gerar o código de vínculo");
+    }
+
+    public Task ConfirmarVinculoAsync()
+    {
+        var pendente = Vinculo?.SolicitacaoPendente;
+        if (pendente is null)
+        {
+            PublicarErroVinculo("Nenhuma solicitação de vínculo pendente para confirmar.");
+            return Task.CompletedTask;
+        }
+
+        if (_operacoesVinculo is null)
+        {
+            PublicarErroVinculo("Serviço indisponível: não foi possível conectar ao canal local. Tente novamente quando o serviço estiver ativo.");
+            return Task.CompletedTask;
+        }
+
+        return ExecutarOperacaoVinculoAsync(
+            ct => _operacoesVinculo.ConfirmarVinculoAsync(pendente.SolicitacaoId, pendente.UserId, ct),
+            _timeoutVinculo,
+            "confirmar o vínculo");
+    }
+
+    public Task RejeitarVinculoAsync()
+    {
+        var pendente = Vinculo?.SolicitacaoPendente;
+        if (pendente is null)
+        {
+            PublicarErroVinculo("Nenhuma solicitação de vínculo pendente para rejeitar.");
+            return Task.CompletedTask;
+        }
+
+        if (_operacoesVinculo is null)
+        {
+            PublicarErroVinculo("Serviço indisponível: não foi possível conectar ao canal local. Tente novamente quando o serviço estiver ativo.");
+            return Task.CompletedTask;
+        }
+
+        return ExecutarOperacaoVinculoAsync(
+            ct => _operacoesVinculo.RejeitarVinculoAsync(pendente.SolicitacaoId, ct),
+            _timeoutVinculo,
+            "rejeitar o vínculo");
+    }
+
+    public Task RotacionarTokenAsync(string? novoTokenBot)
+    {
+        if (string.IsNullOrWhiteSpace(novoTokenBot))
+        {
+            PublicarErroVinculo("Informe o novo token do bot antes de rotacionar.");
+            return Task.CompletedTask;
+        }
+
+        if (_operacoesVinculo is null)
+        {
+            PublicarErroVinculo("Serviço indisponível: não foi possível conectar ao canal local. Tente novamente quando o serviço estiver ativo.");
+            return Task.CompletedTask;
+        }
+
+        return ExecutarOperacaoVinculoAsync(
+            ct => _operacoesVinculo.RotacionarTokenAsync(novoTokenBot, ct),
+            _timeoutRotacaoToken,
+            "rotacionar o token do bot");
+    }
+
+    public bool CopiarCodigoDesafio()
+    {
+        var codigo = Vinculo?.CodigoDesafioTemporario;
+        if (string.IsNullOrWhiteSpace(codigo))
+        {
+            PublicarErroVinculo("Nenhum código de vínculo ativo para copiar.");
+            return false;
+        }
+
+        try
+        {
+            _copiarParaAreaTransferencia(codigo);
+            Vinculo?.RegistrarMensagemOperacaoVinculo("Código de vínculo copiado para a área de transferência.", ehErro: false);
+            return true;
+        }
+        catch (ExternalException)
+        {
+            PublicarErroVinculo("Não foi possível acessar a área de transferência. Selecione e copie o código manualmente.");
+            return false;
+        }
+    }
+
+    private async Task ExecutarOperacaoVinculoAsync(
+        Func<CancellationToken, Task> operacao,
+        TimeSpan timeout,
+        string acaoDescricao)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(timeout);
+            await operacao(cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            PublicarErroVinculo($"Tempo esgotado ao {acaoDescricao}. Verifique se o serviço Notebook Bot está ativo e tente novamente.");
+        }
+        catch (TimeoutException)
+        {
+            PublicarErroVinculo($"Tempo esgotado ao {acaoDescricao}. Verifique se o serviço Notebook Bot está ativo e tente novamente.");
+        }
+        catch (IOException)
+        {
+            PublicarErroVinculo("Serviço indisponível: não foi possível conectar ao canal local. Tente novamente quando o serviço estiver ativo.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            var detalhe = SanitizadorLogSeguro.SanitizarTexto(ex.Message, 180);
+            var mensagem = string.IsNullOrWhiteSpace(detalhe)
+                ? $"Não foi possível {acaoDescricao}. Tente novamente."
+                : $"Não foi possível {acaoDescricao}: {detalhe}";
+            PublicarErroVinculo(mensagem);
+        }
+    }
+
+    private void PublicarErroVinculo(string mensagemPtBr)
+    {
+        Vinculo?.RegistrarMensagemOperacaoVinculo(mensagemPtBr, ehErro: true);
     }
 
     public void DefinirTema(string? nome)

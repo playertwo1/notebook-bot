@@ -48,6 +48,9 @@ public abstract class PaginaBase : ObservableObject
     /// <summary>Glifo da barra lateral (fonte do sistema).</summary>
     public string Icone => Iconografia.Pagina(Id);
 
+    /// <summary>Indica se a página pode ser usada localmente mesmo sem contato com o serviço.</summary>
+    public virtual bool FuncionaSemContato => false;
+
     public ObservableCollection<ComandoPagina> Acoes { get; } = [];
 
     public ObservableCollection<FaixaPagina> Faixas { get; } = [];
