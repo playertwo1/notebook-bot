@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using NotebookBot.Core.Aplicativos;
+using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 
 namespace NotebookBot.Tray;
@@ -908,7 +909,7 @@ internal sealed class ProcessoSistemaReal : IProcessoSistemaInspecionado
             return false;
         }
 
-        if (!OpenProcessToken(_handle, TokenQuery, out var tokenHandle))
+        if (!NativosEnergiaWindows.OpenProcessToken(_handle, TokenQuery, out var tokenHandle))
         {
             return false;
         }
@@ -1094,11 +1095,6 @@ internal sealed class ProcessoSistemaReal : IProcessoSistemaInspecionado
     [DllImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern uint WaitForSingleObject(SafeProcessHandle hHandle, uint dwMilliseconds);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool OpenProcessToken(SafeProcessHandle processHandle, uint desiredAccess, out SafeAccessTokenHandle tokenHandle);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
