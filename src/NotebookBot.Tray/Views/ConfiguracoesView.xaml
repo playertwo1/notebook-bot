@@ -22,21 +22,28 @@
                     <TextBlock Text="{Binding TemaAtual, StringFormat='Tema atual: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,8" />
                     <WrapPanel>
                         <Button Style="{StaticResource EstiloBotao}" Content="Escuro"
+                                AutomationProperties.Name="Tema Escuro"
                                 Command="{Binding DefinirTemaCommand}" CommandParameter="Escuro" />
                         <Button Style="{StaticResource EstiloBotao}" Content="Claro"
+                                AutomationProperties.Name="Tema Claro"
                                 Command="{Binding DefinirTemaCommand}" CommandParameter="Claro" />
                         <Button Style="{StaticResource EstiloBotao}" Content="AMOLED"
+                                AutomationProperties.Name="Tema AMOLED"
                                 Command="{Binding DefinirTemaCommand}" CommandParameter="Amoled" />
                     </WrapPanel>
                     <TextBlock Text="{Binding DestaqueAtual, StringFormat='Cor de destaque: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,8,0,8" />
                     <WrapPanel>
                         <Button Style="{StaticResource EstiloBotao}" Content="Verde padrão"
+                                AutomationProperties.Name="Cor de destaque Verde padrão"
                                 Command="{Binding DefinirDestaqueCommand}" CommandParameter="Verde" />
                         <Button Style="{StaticResource EstiloBotao}" Content="Azul"
+                                AutomationProperties.Name="Cor de destaque Azul"
                                 Command="{Binding DefinirDestaqueCommand}" CommandParameter="Azul" />
                         <Button Style="{StaticResource EstiloBotao}" Content="Roxo"
+                                AutomationProperties.Name="Cor de destaque Roxo"
                                 Command="{Binding DefinirDestaqueCommand}" CommandParameter="Roxo" />
                         <Button Style="{StaticResource EstiloBotao}" Content="Âmbar"
+                                AutomationProperties.Name="Cor de destaque Âmbar"
                                 Command="{Binding DefinirDestaqueCommand}" CommandParameter="Ambar" />
                     </WrapPanel>
                     <TextBlock Text="{Binding MensagemTema}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,0" />
@@ -51,16 +58,33 @@
                     <TextBlock Margin="0,4,0,6" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.TextoSolicitacaoPendente}" />
 
                     <WrapPanel Margin="0,0,0,8">
-                        <Button Style="{StaticResource EstiloBotao}" Content="Gerar código (5 min)" Click="AoGerarDesafioVinculoClick" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Confirmar vínculo" Click="AoConfirmarVinculoClick"
+                        <Button Style="{StaticResource EstiloBotao}" Content="Gerar código (5 min)"
+                                AutomationProperties.Name="Gerar código de vínculo (5 minutos)"
+                                Click="AoGerarDesafioVinculoClick" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Confirmar vínculo"
+                                AutomationProperties.Name="Confirmar vínculo do Telegram"
+                                Click="AoConfirmarVinculoClick"
                                 IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Rejeitar" Click="AoRejeitarVinculoClick"
+                        <Button Style="{StaticResource EstiloBotao}" Content="Rejeitar"
+                                AutomationProperties.Name="Rejeitar solicitação de vínculo"
+                                Click="AoRejeitarVinculoClick"
                                 IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
                     </WrapPanel>
 
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
-                        <PasswordBox x:Name="CaixaTokenBot" Width="260" Margin="0,0,8,0" VerticalContentAlignment="Center" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Rotacionar token" Click="AoRotacionarTokenClick" />
+                    <TextBlock x:Name="RotuloTokenBot"
+                               Text="Token do bot do Telegram"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Margin="0,4,0,4" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <PasswordBox x:Name="CaixaTokenBot"
+                                     Width="260"
+                                     Margin="0,0,8,0"
+                                     VerticalContentAlignment="Center"
+                                     AutomationProperties.LabeledBy="{Binding ElementName=RotuloTokenBot}"
+                                     AutomationProperties.Name="Token do bot do Telegram" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Rotacionar token"
+                                AutomationProperties.Name="Rotacionar token do bot"
+                                Click="AoRotacionarTokenClick" />
                     </StackPanel>
 
                     <TextBlock Margin="0,4,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.MensagemOperacaoVinculo}" />
@@ -71,24 +95,41 @@
                 <StackPanel>
                     <TextBlock FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"
                                Text="Executáveis locais autorizados (.exe, somente interface local)" />
-                    <ComboBox Margin="0,8,0,8"
+                    <TextBlock x:Name="RotuloAplicativoAutorizado"
+                               Text="Aplicativo autorizado"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Margin="0,8,0,4" />
+                    <ComboBox Margin="0,0,0,8"
+                              AutomationProperties.LabeledBy="{Binding ElementName=RotuloAplicativoAutorizado}"
+                              AutomationProperties.Name="Aplicativo autorizado"
                               ItemsSource="{Binding Vinculo.AplicativosAutorizados}"
                               DisplayMemberPath="NomeExibicao"
                               SelectedValuePath="Id"
                               SelectedValue="{Binding Vinculo.AplicativoConfigSelecionado, Mode=TwoWay}" />
+                    <TextBlock x:Name="RotuloCaminhoExecutavel"
+                               Text="Caminho do executável (.exe)"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Margin="0,0,0,4" />
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox Grid.Column="0" Margin="0,0,6,0" VerticalContentAlignment="Center"
+                                 AutomationProperties.LabeledBy="{Binding ElementName=RotuloCaminhoExecutavel}"
+                                 AutomationProperties.Name="Caminho do executável (.exe)"
                                  Text="{Binding Vinculo.CaminhoExecutavelConfigurado, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         <Button Grid.Column="1" Style="{StaticResource EstiloBotao}" Content="Procurar .exe..."
+                                AutomationProperties.Name="Procurar arquivo executável (.exe)"
                                 Click="AoProcurarExecutavelClick" />
                     </Grid>
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotao}" Content="Salvar caminho" Click="AoSalvarCaminhoExecutavelClick" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Remover caminho" Click="AoLimparCaminhoExecutavelClick" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Salvar caminho"
+                                AutomationProperties.Name="Salvar caminho do executável"
+                                Click="AoSalvarCaminhoExecutavelClick" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Remover caminho"
+                                AutomationProperties.Name="Remover caminho do executável"
+                                Click="AoLimparCaminhoExecutavelClick" />
                     </WrapPanel>
                     <TextBlock Margin="0,2,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.MensagemConfiguracaoExecutavel}" />
                 </StackPanel>

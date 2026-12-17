@@ -4,17 +4,22 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Xml.Linq;
 using NotebookBot.Core;
 using NotebookBot.Core.Historico;
 using NotebookBot.Core.Painel;
 using NotebookBot.Tray.Painel;
 using NotebookBot.Tray.Painel.ViewModels;
 using NotebookBot.Tray.Temas;
+using NotebookBot.Tray.Views;
 using Xunit;
 
 namespace NotebookBot.Tests;
@@ -22,6 +27,49 @@ namespace NotebookBot.Tests;
 public sealed class N8InterfaceWpfTests
 {
     private static readonly DateTimeOffset InicioUtc = new(2026, 12, 13, 14, 32, 0, TimeSpan.Zero);
+
+    private static readonly string[] SuperficiesTexto =
+    [
+        "PincelCartao",
+        "PincelSuperficie",
+        "PincelFundoJanela",
+    ];
+
+    private static readonly string[] PinceisTextoBase =
+    [
+        "PincelTexto",
+        "PincelTextoSecundario",
+        "PincelAmbarTexto",
+        "PincelVermelho",
+        "PincelAzul",
+        "PincelRoxo",
+    ];
+
+    private static readonly string[] ArquivosViewsWpf =
+    [
+        "ConfiguracoesView.xaml",
+        "JanelaPrincipalView.xaml",
+        "PaginaGenericaView.xaml",
+        "PainelCompactoView.xaml",
+    ];
+
+    private static readonly HashSet<string> ControlesInterativosXaml = new(StringComparer.Ordinal)
+    {
+        "Button",
+        "ComboBox",
+        "TextBox",
+        "PasswordBox",
+        "ListBox",
+        "CheckBox",
+        "RadioButton",
+    };
+
+    private static readonly HashSet<string> ControlesEntradaFormulario = new(StringComparer.Ordinal)
+    {
+        "ComboBox",
+        "TextBox",
+        "PasswordBox",
+    };
 
     [Fact]
     public async Task IndicadorNulo_MostraTracoComDicaIndisponivel()
@@ -219,19 +267,178 @@ public sealed class N8InterfaceWpfTests
             foreach (var tema in Enum.GetValues<TemaAplicativo>())
             {
                 var basico = LerTema(tema);
-                var cartao = CorDo(basico, "PincelCartao");
-                Assert.True(Contraste(CorDo(basico, "PincelTexto"), cartao) >= 4.5, $"Texto em {tema}");
-                Assert.True(Contraste(CorDo(basico, "PincelTextoSecundario"), cartao) >= 4.5, $"Texto secundário em {tema}");
-                Assert.True(Contraste(CorDo(basico, "PincelAmbarTexto"), cartao) >= 4.5, $"Âmbar em {tema}");
-                Assert.True(Contraste(CorDo(basico, "PincelVermelho"), cartao) >= 4.5, $"Vermelho em {tema}");
+                foreach (var chaveSuperficie in SuperficiesTexto)
+                {
+                    var superficie = CorDo(basico, chaveSuperficie);
+                    foreach (var chaveTexto in PinceisTextoBase)
+                    {
+                        var contraste = Contraste(CorDo(basico, chaveTexto), superficie);
+                        Assert.True(
+                            contraste >= 4.5,
+                            $"{chaveTexto} em {tema} sobre {chaveSuperficie}: {contraste:0.00}:1 (< 4.5:1)");
+                    }
+                }
 
                 foreach (var acento in GerenciadorTemas.AcentosDisponiveis)
                 {
                     var destaque = GerenciadorTemas.CriarDicionarioDestaque(tema, acento);
                     var texto = CorDo(destaque, "PincelDestaqueTexto");
-                    Assert.True(Contraste(texto, cartao) >= 4.5, $"Destaque {acento} em {tema}");
+                    var fundoDestaque = CorDo(destaque, "PincelFundoDestaque");
+
+                    var contrasteDestaque = Contraste(texto, fundoDestaque);
+                    Assert.True(
+                        contrasteDestaque >= 4.5,
+                        $"Destaque {acento} em {tema} sobre PincelFundoDestaque: {contrasteDestaque:0.00}:1 (< 4.5:1)");
+
+                    foreach (var chaveSuperficie in SuperficiesTexto)
+                    {
+                        var superficie = CorDo(basico, chaveSuperficie);
+                        var contraste = Contraste(texto, superficie);
+                        Assert.True(
+                            contraste >= 4.5,
+                            $"Destaque {acento} em {tema} sobre {chaveSuperficie}: {contraste:0.00}:1 (< 4.5:1)");
+                    }
                 }
             }
+        });
+    }
+
+    [Fact]
+    public void ViewsWpf_ControlesInterativosExpoemAutomationPropertiesELabels()
+    {
+        XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var totalInterativos = 0;
+
+        foreach (var arquivo in ArquivosViewsWpf)
+        {
+            var documento = XDocument.Load(CaminhoView(arquivo));
+            var nomesElementos = documento.Descendants()
+                .Select(e => e.Attribute(xNs + "Name")?.Value)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .ToHashSet(StringComparer.Ordinal);
+
+            var interativos = documento.Descendants()
+                .Where(e => ControlesInterativosXaml.Contains(e.Name.LocalName))
+                .ToList();
+            totalInterativos += interativos.Count;
+
+            foreach (var controle in interativos)
+            {
+                var nomeAcessivel = controle.Attribute("AutomationProperties.Name")?.Value;
+                Assert.False(
+                    string.IsNullOrWhiteSpace(nomeAcessivel),
+                    $"Controle <{controle.Name.LocalName}> sem AutomationProperties.Name em {arquivo}.");
+
+                if (ControlesEntradaFormulario.Contains(controle.Name.LocalName))
+                {
+                    var labeledBy = controle.Attribute("AutomationProperties.LabeledBy")?.Value;
+                    Assert.False(
+                        string.IsNullOrWhiteSpace(labeledBy),
+                        $"Campo <{controle.Name.LocalName}> sem AutomationProperties.LabeledBy em {arquivo}.");
+
+                    var correspondencia = Regex.Match(labeledBy!, @"ElementName=(\w+)");
+                    Assert.True(
+                        correspondencia.Success && nomesElementos.Contains(correspondencia.Groups[1].Value),
+                        $"AutomationProperties.LabeledBy '{labeledBy}' não aponta para um x:Name válido em {arquivo}.");
+                }
+            }
+
+            var textBlocksDeIcone = documento.Descendants()
+                .Where(e => e.Name.LocalName == "TextBlock"
+                            && string.Equals(e.Attribute("Text")?.Value, "{Binding Icone}", StringComparison.Ordinal))
+                .ToList();
+            Assert.Empty(textBlocksDeIcone);
+        }
+
+        Assert.Equal(31, totalInterativos);
+    }
+
+    [Fact]
+    public void ComumXaml_TemplatesPersonalizadosPossuemGatilhoDeFocoDeTeclado()
+    {
+        XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var documento = XDocument.Load(CaminhoRecurso("Comum.xaml"));
+        var estilos = documento.Root!.Elements()
+            .Where(e => e.Name.LocalName == "Style")
+            .ToList();
+
+        var alvosObrigatorios = new (string Descricao, Func<XElement, bool> Predicado)[]
+        {
+            ("EstiloBotao", e => string.Equals(e.Attribute(xNs + "Key")?.Value, "EstiloBotao", StringComparison.Ordinal)),
+            ("EstiloItemMenu", e => string.Equals(e.Attribute(xNs + "Key")?.Value, "EstiloItemMenu", StringComparison.Ordinal)),
+            ("TextBox", e => e.Attribute(xNs + "Key") is null && string.Equals(e.Attribute("TargetType")?.Value, "TextBox", StringComparison.Ordinal)),
+            ("PasswordBox", e => e.Attribute(xNs + "Key") is null && string.Equals(e.Attribute("TargetType")?.Value, "PasswordBox", StringComparison.Ordinal)),
+            ("CheckBox", e => e.Attribute(xNs + "Key") is null && string.Equals(e.Attribute("TargetType")?.Value, "CheckBox", StringComparison.Ordinal)),
+            ("RadioButton", e => e.Attribute(xNs + "Key") is null && string.Equals(e.Attribute("TargetType")?.Value, "RadioButton", StringComparison.Ordinal)),
+            ("ComboBox", e => e.Attribute(xNs + "Key") is null && string.Equals(e.Attribute("TargetType")?.Value, "ComboBox", StringComparison.Ordinal)),
+        };
+
+        foreach (var (descricao, predicado) in alvosObrigatorios)
+        {
+            var estilo = estilos.Single(predicado);
+            var gatilhosFoco = estilo.Descendants()
+                .Where(e => e.Name.LocalName == "Trigger"
+                            && string.Equals(e.Attribute("Value")?.Value, "True", StringComparison.Ordinal)
+                            && (string.Equals(e.Attribute("Property")?.Value, "IsKeyboardFocused", StringComparison.Ordinal)
+                                || string.Equals(e.Attribute("Property")?.Value, "IsKeyboardFocusWithin", StringComparison.Ordinal)))
+                .ToList();
+
+            Assert.NotEmpty(gatilhosFoco);
+            Assert.Contains(
+                gatilhosFoco.SelectMany(g => g.Elements().Where(s => s.Name.LocalName == "Setter")),
+                s => s.Attribute("Value")?.Value.Contains("PincelDestaque", StringComparison.Ordinal) == true);
+        }
+    }
+
+    [Fact]
+    public void ControlesDesenho_AutomationPeersExpoemNomesValoresEOcultamIconeDecorativo()
+    {
+        RodarEmSta(() =>
+        {
+            var grafico = new ControleGrafico
+            {
+                Valores = [18.0, null, 42.0, 24.0],
+                Unidade = "%",
+            };
+            AutomationProperties.SetName(grafico, "CPU");
+            var peerGrafico = UIElementAutomationPeer.CreatePeerForElement(grafico);
+            Assert.NotNull(peerGrafico);
+            Assert.True(peerGrafico!.IsControlElement());
+            var nomeGrafico = peerGrafico.GetName();
+            Assert.Contains("CPU", nomeGrafico, StringComparison.Ordinal);
+            Assert.Contains("24%", nomeGrafico, StringComparison.Ordinal);
+            Assert.Contains("18%", nomeGrafico, StringComparison.Ordinal);
+            Assert.Contains("42%", nomeGrafico, StringComparison.Ordinal);
+
+            var provedorGrafico = Assert.IsAssignableFrom<IValueProvider>(peerGrafico.GetPattern(PatternInterface.Value));
+            Assert.True(provedorGrafico.IsReadOnly);
+            Assert.Contains("24%", provedorGrafico.Value, StringComparison.Ordinal);
+
+            var graficoVazio = new ControleGrafico { Valores = [null, null], Unidade = "%" };
+            var peerGraficoVazio = UIElementAutomationPeer.CreatePeerForElement(graficoVazio);
+            Assert.NotNull(peerGraficoVazio);
+            Assert.Contains("sem dados", peerGraficoVazio!.GetName(), StringComparison.OrdinalIgnoreCase);
+
+            var barra = new ControleBarraProgresso { Fracao = 0.82 };
+            AutomationProperties.SetName(barra, "Bateria (tomada)");
+            var peerBarra = UIElementAutomationPeer.CreatePeerForElement(barra);
+            Assert.NotNull(peerBarra);
+            Assert.Equal(AutomationControlType.ProgressBar, peerBarra!.GetAutomationControlType());
+            Assert.Contains("Bateria (tomada)", peerBarra.GetName(), StringComparison.Ordinal);
+            Assert.Contains("82%", peerBarra.GetName(), StringComparison.Ordinal);
+
+            var provedorBarra = Assert.IsAssignableFrom<IRangeValueProvider>(peerBarra.GetPattern(PatternInterface.RangeValue));
+            Assert.True(provedorBarra.IsReadOnly);
+            Assert.Equal(0, provedorBarra.Minimum);
+            Assert.Equal(100, provedorBarra.Maximum);
+            Assert.Equal(82.0, provedorBarra.Value);
+
+            var icone = new IconeDecorativo { Text = Iconografia.Cpu };
+            var peerIcone = UIElementAutomationPeer.CreatePeerForElement(icone);
+            Assert.NotNull(peerIcone);
+            Assert.False(peerIcone!.IsControlElement());
+            Assert.False(peerIcone.IsContentElement());
+            Assert.Equal(string.Empty, peerIcone.GetName());
         });
     }
 
@@ -500,7 +707,13 @@ public sealed class N8InterfaceWpfTests
         return (ResourceDictionary)XamlReader.Load(stream);
     }
 
-    private static string CaminhoRecurso(string nomeArquivo)
+    private static string CaminhoRecurso(string nomeArquivo) =>
+        Path.Combine(DiretorioTray(), "Themes", nomeArquivo);
+
+    private static string CaminhoView(string nomeArquivo) =>
+        Path.Combine(DiretorioTray(), "Views", nomeArquivo);
+
+    private static string DiretorioTray()
     {
         var atual = new DirectoryInfo(AppContext.BaseDirectory);
         while (atual is not null && !Directory.Exists(Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Themes")))
@@ -509,7 +722,7 @@ public sealed class N8InterfaceWpfTests
         }
 
         Assert.NotNull(atual);
-        return Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Themes", nomeArquivo);
+        return Path.Combine(atual.FullName, "src", "NotebookBot.Tray");
     }
 
     private static Color CorDo(ResourceDictionary dicionario, string chave) =>

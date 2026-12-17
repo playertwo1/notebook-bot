@@ -12,7 +12,7 @@
     <SolidColorBrush x:Key="PincelDestaqueTexto" Color="#0B7A52" />
     <SolidColorBrush x:Key="PincelFundoDestaque" Color="#DCF4EA" />
     <SolidColorBrush x:Key="PincelRoxo" Color="#6D5AE6" />
-    <SolidColorBrush x:Key="PincelAzul" Color="#2B74DA" />
+    <SolidColorBrush x:Key="PincelAzul" Color="#1D5BB8" />
     <SolidColorBrush x:Key="PincelAmbar" Color="#C97A12" />
     <SolidColorBrush x:Key="PincelAmbarTexto" Color="#8F5C0C" />
     <SolidColorBrush x:Key="PincelVermelho" Color="#C93C3C" />
