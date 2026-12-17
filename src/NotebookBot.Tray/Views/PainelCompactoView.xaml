@@ -41,8 +41,18 @@
                     <DataTemplate>
                         <StackPanel Margin="0,0,0,12">
                             <Grid>
-                                <TextBlock Text="{Binding Rotulo}" Style="{StaticResource EstiloRotuloSecundario}" />
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding Rotulo}"
+                                           Style="{StaticResource EstiloRotuloSecundario}"
+                                           TextWrapping="NoWrap"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding Valor}" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding Origem}" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
                                                Style="{StaticResource EstiloRotuloSecundario}" />
@@ -84,6 +94,18 @@
                           SelectedValuePath="Id"
                           SelectedValue="{Binding PerfilSelecionadoId, Mode=TwoWay}" />
             </Grid>
+
+            <Border Background="{DynamicResource PincelSuperficie}"
+                    BorderBrush="{DynamicResource PincelBorda}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12,8"
+                    Margin="0,0,0,12"
+                    Visibility="{Binding MensagemAcao, Converter={StaticResource ConversorNaoNulo}}">
+                <TextBlock Text="{Binding MensagemAcao}"
+                           FontSize="12"
+                           TextWrapping="Wrap" />
+            </Border>
 
             <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Abrir painel completo"
                     AutomationProperties.Name="Abrir painel completo"

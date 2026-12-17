@@ -157,7 +157,7 @@
                                 <Setter Property="Opacity" Value="1" />
                                 <Setter Property="Visibility" Value="Visible" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SemContato}" Value="True">
+                                    <DataTrigger Binding="{Binding EsmaecerPaginaAtual}" Value="True">
                                         <Setter Property="Opacity" Value="0.4" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding SemPainelNenhum}" Value="True">
