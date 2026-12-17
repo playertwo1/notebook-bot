@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows.Input;
+using NotebookBot.Core;
+using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Tray.Painel.ViewModels;
@@ -311,7 +313,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         var total = Indicador(painel, ContratoPainel.ChaveRamTotalGb);
         var gpu = Indicador(painel, ContratoPainel.ChaveGpu);
 
-        Barras.Add(Barra("Bateria (tomada)", bateria, Formatacao.TomBateria(bateria?.Valor)));
+        Barras.Add(Barra("Bateria", bateria, Formatacao.TomBateria(bateria?.Valor)));
         Barras.Add(Barra($"CPU · {Formatacao.Numero(temperatura?.Valor, "0", "°C")}", cpu, Tons.Azul));
         Barras.Add(Barra($"RAM · {Formatacao.Numero(usada?.Valor, "0.0")} / {Formatacao.Numero(total?.Valor, "0", " GB")}", ram, Tons.Roxo));
         Barras.Add(Barra("GPU integrada", gpu, Tons.Destaque));
@@ -367,10 +369,21 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         }
     });
 
-    private void AoExecutandoAcaoAlterado(bool executando) => _contexto.DespacharUi(() => EstaExecutandoAcao = executando);
+    private void AoExecutandoAcaoAlterado(bool executando) => _contexto.DespacharUi(() =>
+    {
+        if (!_disposed)
+        {
+            EstaExecutandoAcao = executando;
+        }
+    });
 
     private void AoMensagemAlterada(NotificacaoStatusPainel? notificacao) => _contexto.DespacharUi(() =>
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         CancelarAutoLimpeza();
         NotificacaoAcao = notificacao;
 

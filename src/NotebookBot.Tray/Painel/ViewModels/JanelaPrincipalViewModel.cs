@@ -35,7 +35,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
         ITemporizadorPainel temporizador,
         GerenciadorTemas temas,
         PainelBandejaViewModel? vinculo,
-        IClienteVinculoTelegramBandeja? gerenciador,
+        IOperacoesVinculoIpc? gerenciador,
         bool demonstracao = false,
         TimeSpan? duracaoAutoLimpezaSucesso = null)
     {
@@ -91,6 +91,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             }
 
             Definir(ref _paginaSelecionada, value);
+            NotificarEstadoContato();
         }
     }
 
@@ -140,11 +141,14 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
     /// <summary>Há um painel recebido nesta sessão. Pode estar desatualizado.</summary>
     public bool PossuiPainelAnterior => _contexto.UltimoSucessoUtc is not null;
 
-    /// <summary>Sem contato e sem nenhum painel recebido: o corpo mostra a mensagem centralizada.</summary>
-    public bool SemPainelNenhum => SemContato && !PossuiPainelAnterior;
+    /// <summary>Sem contato e sem nenhum painel recebido em página dependente do serviço: o corpo mostra a mensagem centralizada.</summary>
+    public bool SemPainelNenhum => SemContato && !PossuiPainelAnterior && !_paginaSelecionada.FuncionaSemContato;
 
-    /// <summary>Sem contato com um painel anterior: faixa de aviso, páginas esmaecidas com o último estado.</summary>
-    public bool MostrarBannerSemContato => SemContato && PossuiPainelAnterior;
+    /// <summary>Sem contato com painel anterior ou em página utilizável offline: faixa de aviso no topo com Tentar novamente.</summary>
+    public bool MostrarBannerSemContato => SemContato && (PossuiPainelAnterior || _paginaSelecionada.FuncionaSemContato);
+
+    /// <summary>Sem contato em página dependente do serviço: a página fica esmaecida.</summary>
+    public bool EsmaecerPaginaAtual => SemContato && !_paginaSelecionada.FuncionaSemContato;
 
     /// <summary>Texto da faixa de aviso, com o horário do último estado recebido.</summary>
     public string TextoSemContato
@@ -396,5 +400,6 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
         Notificar(nameof(PossuiPainelAnterior));
         Notificar(nameof(SemPainelNenhum));
         Notificar(nameof(MostrarBannerSemContato));
+        Notificar(nameof(EsmaecerPaginaAtual));
     }
 }

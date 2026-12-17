@@ -22,6 +22,7 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
     private string _estadoVinculoTelegram = "Telegram não vinculado localmente.";
     private string _codigoDesafioTemporario = string.Empty;
     private string _mensagemOperacaoVinculo = string.Empty;
+    private string _tomMensagemOperacaoVinculo = "Neutro";
     private SolicitacaoVinculoPendente? _solicitacaoPendente;
     private AplicativoSessaoAutorizado _aplicativoConfigSelecionado = AplicativoSessaoAutorizado.T3Code;
     private string _caminhoExecutavelConfigurado = string.Empty;
@@ -163,8 +164,11 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
 
             _codigoDesafioTemporario = value;
             NotificarPropriedade();
+            NotificarPropriedade(nameof(PossuiCodigoDesafio));
         }
     }
+
+    public bool PossuiCodigoDesafio => !string.IsNullOrWhiteSpace(_codigoDesafioTemporario);
 
     public string MensagemOperacaoVinculo
     {
@@ -177,6 +181,21 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
             }
 
             _mensagemOperacaoVinculo = value;
+            NotificarPropriedade();
+        }
+    }
+
+    public string TomMensagemOperacaoVinculo
+    {
+        get => _tomMensagemOperacaoVinculo;
+        private set
+        {
+            if (_tomMensagemOperacaoVinculo == value)
+            {
+                return;
+            }
+
+            _tomMensagemOperacaoVinculo = value;
             NotificarPropriedade();
         }
     }
@@ -359,20 +378,9 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
         ExecutarNoContextoUi(() =>
         {
             CodigoDesafioTemporario = desafio.CodigoTemporario;
+            TomMensagemOperacaoVinculo = "Neutro";
             MensagemOperacaoVinculo = $"Código temporário gerado (expira em 5 min: {desafio.ExpiraEmUtc:HH:mm:ss} UTC).";
             SolicitacaoPendente = null;
-            _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
-            NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
-        });
-    }
-
-    public void RegistrarMensagemOperacaoVinculo(string mensagemPtBr)
-    {
-        ArgumentNullException.ThrowIfNull(mensagemPtBr);
-
-        ExecutarNoContextoUi(() =>
-        {
-            MensagemOperacaoVinculo = SanitizadorLogSeguro.SanitizarTexto(mensagemPtBr);
             _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
             NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
         });
@@ -384,6 +392,7 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
 
         ExecutarNoContextoUi(() =>
         {
+            TomMensagemOperacaoVinculo = resultado.Sucesso ? "Neutro" : "Vermelho";
             MensagemOperacaoVinculo = SanitizadorLogSeguro.SanitizarTexto(resultado.MensagemSeguraPtBr);
             if (resultado.StatusAtualizado is not null)
             {
@@ -397,6 +406,20 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
                 }
             }
 
+            _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
+            NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
+        });
+    }
+
+    public void RegistrarMensagemOperacaoVinculo(string mensagemPtBr, bool ehErro = false)
+    {
+        ArgumentNullException.ThrowIfNull(mensagemPtBr);
+
+        var mensagemSegura = SanitizadorLogSeguro.SanitizarTexto(mensagemPtBr);
+        ExecutarNoContextoUi(() =>
+        {
+            TomMensagemOperacaoVinculo = ehErro ? "Vermelho" : "Neutro";
+            MensagemOperacaoVinculo = mensagemSegura;
             _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
             NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
         });

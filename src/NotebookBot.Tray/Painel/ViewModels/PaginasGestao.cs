@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using NotebookBot.Core;
@@ -205,8 +207,10 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
     public static readonly TimeSpan TimeoutRotacaoTokenPadrao = TimeSpan.FromSeconds(10);
 
     private readonly GerenciadorTemas _temas;
+    private readonly IOperacoesVinculoIpc? _operacoesVinculo;
     private readonly TimeSpan _timeoutOperacaoVinculo;
     private readonly TimeSpan _timeoutRotacaoToken;
+    private readonly Action<string> _copiarParaAreaTransferencia;
     private readonly RelayCommand _gerarDesafioVinculoCommand;
     private readonly RelayCommand _confirmarVinculoCommand;
     private readonly RelayCommand _rejeitarVinculoCommand;
@@ -219,20 +223,23 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         ContextoPainel contexto,
         GerenciadorTemas temas,
         PainelBandejaViewModel? vinculo,
-        IClienteVinculoTelegramBandeja? gerenciador,
+        IOperacoesVinculoIpc? operacoesVinculo,
         TimeSpan? timeoutOperacaoVinculo = null,
-        TimeSpan? timeoutRotacaoToken = null)
+        TimeSpan? timeoutRotacaoToken = null,
+        Action<string>? copiarParaAreaTransferencia = null)
         : base(contexto, "configuracoes", "Configurações", "Tema, cor de destaque, vínculo do Telegram e executáveis locais.")
     {
         _temas = temas ?? throw new ArgumentNullException(nameof(temas));
-        _preferencias = temas.Carregar();
-        Vinculo = vinculo;
-        Gerenciador = gerenciador;
+        _operacoesVinculo = operacoesVinculo;
         _timeoutOperacaoVinculo = timeoutOperacaoVinculo ?? TimeoutOperacaoVinculoPadrao;
         _timeoutRotacaoToken = timeoutRotacaoToken ?? TimeoutRotacaoTokenPadrao;
+        _copiarParaAreaTransferencia = copiarParaAreaTransferencia ?? Clipboard.SetText;
+        _preferencias = temas.Carregar();
+        Vinculo = vinculo;
 
         DefinirTemaCommand = new RelayCommand(p => { DefinirTema(p as string); return Task.CompletedTask; });
         DefinirDestaqueCommand = new RelayCommand(p => { DefinirDestaque(p as string); return Task.CompletedTask; });
+        CopiarCodigoDesafioCommand = new RelayCommand(_ => { CopiarCodigoDesafio(); return Task.CompletedTask; });
 
         _gerarDesafioVinculoCommand = new RelayCommand(_ => GerarDesafioVinculoAsync(), () => !EstaExecutandoOperacaoVinculo);
         _confirmarVinculoCommand = new RelayCommand(_ => ConfirmarVinculoAsync(), () => !EstaExecutandoOperacaoVinculo && Vinculo?.PossuiSolicitacaoPendente == true);
@@ -250,9 +257,11 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         }
     }
 
+    public override bool FuncionaSemContato => true;
+
     public PainelBandejaViewModel? Vinculo { get; }
 
-    public IClienteVinculoTelegramBandeja? Gerenciador { get; }
+    public IOperacoesVinculoIpc? Gerenciador => _operacoesVinculo;
 
     public ICommand DefinirTemaCommand { get; }
 
@@ -265,6 +274,8 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
     public ICommand RejeitarVinculoCommand { get; }
 
     public ICommand RotacionarTokenCommand { get; }
+
+    public ICommand CopiarCodigoDesafioCommand { get; }
 
     public bool EstaExecutandoOperacaoVinculo
     {
@@ -310,7 +321,7 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
             "gerar o código de vínculo",
             async ct =>
             {
-                await Gerenciador!.GerarDesafioVinculoAsync(ehTrocaProprietario: false, ct).ConfigureAwait(false);
+                await _operacoesVinculo!.GerarDesafioVinculoAsync(ehTrocaProprietario: false, ct).ConfigureAwait(false);
                 return true;
             });
 
@@ -319,6 +330,7 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         var pendente = Vinculo?.SolicitacaoPendente;
         if (pendente is null)
         {
+            RegistrarMensagemVinculo("Nenhuma solicitação de vínculo pendente para confirmar.", ehErro: true);
             return Task.FromResult(false);
         }
 
@@ -327,7 +339,7 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
             "confirmar o vínculo do Telegram",
             async ct =>
             {
-                var resultado = await Gerenciador!.ConfirmarVinculoAsync(pendente.SolicitacaoId, pendente.UserId, ct).ConfigureAwait(false);
+                var resultado = await _operacoesVinculo!.ConfirmarVinculoAsync(pendente.SolicitacaoId, pendente.UserId, ct).ConfigureAwait(false);
                 return resultado.Sucesso;
             });
     }
@@ -337,6 +349,7 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         var pendente = Vinculo?.SolicitacaoPendente;
         if (pendente is null)
         {
+            RegistrarMensagemVinculo("Nenhuma solicitação de vínculo pendente para rejeitar.", ehErro: true);
             return Task.FromResult(false);
         }
 
@@ -345,7 +358,7 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
             "rejeitar a solicitação de vínculo",
             async ct =>
             {
-                var resultado = await Gerenciador!.RejeitarVinculoAsync(pendente.SolicitacaoId, ct).ConfigureAwait(false);
+                var resultado = await _operacoesVinculo!.RejeitarVinculoAsync(pendente.SolicitacaoId, ct).ConfigureAwait(false);
                 return resultado.Sucesso;
             });
     }
@@ -354,7 +367,7 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
     {
         if (string.IsNullOrWhiteSpace(novoTokenBot))
         {
-            RegistrarMensagemVinculo("Informe o novo token do bot antes de rotacionar.");
+            RegistrarMensagemVinculo("Informe o novo token do bot antes de rotacionar.", ehErro: true);
             return Task.FromResult(false);
         }
 
@@ -363,7 +376,7 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
             "rotacionar o token do bot",
             async ct =>
             {
-                var resultado = await Gerenciador!.RotacionarTokenAsync(novoTokenBot, ct).ConfigureAwait(false);
+                var resultado = await _operacoesVinculo!.RotacionarTokenAsync(novoTokenBot, ct).ConfigureAwait(false);
                 if (resultado.Sucesso && limparEntrada is not null)
                 {
                     Contexto.DespacharUi(limparEntrada);
@@ -371,6 +384,28 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
 
                 return resultado.Sucesso;
             });
+    }
+
+    public bool CopiarCodigoDesafio()
+    {
+        var codigo = Vinculo?.CodigoDesafioTemporario;
+        if (string.IsNullOrWhiteSpace(codigo))
+        {
+            RegistrarMensagemVinculo("Nenhum código de vínculo ativo para copiar.", ehErro: true);
+            return false;
+        }
+
+        try
+        {
+            _copiarParaAreaTransferencia(codigo);
+            RegistrarMensagemVinculo("Código de vínculo copiado para a área de transferência.", ehErro: false);
+            return true;
+        }
+        catch (ExternalException)
+        {
+            RegistrarMensagemVinculo("Não foi possível acessar a área de transferência. Selecione e copie o código manualmente.", ehErro: true);
+            return false;
+        }
     }
 
     public void DefinirTema(string? nome)
@@ -423,14 +458,14 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
             return false;
         }
 
-        if (Gerenciador is null)
+        if (_operacoesVinculo is null)
         {
-            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: o serviço do Notebook Bot não está disponível nesta sessão.");
+            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: o serviço do Notebook Bot não está disponível nesta sessão.", ehErro: true);
             return false;
         }
 
         Contexto.DespacharUi(() => EstaExecutandoOperacaoVinculo = true);
-        RegistrarMensagemVinculo($"Aguardando resposta do serviço para {descricaoOperacaoPtBr}...");
+        RegistrarMensagemVinculo($"Aguardando resposta do serviço para {descricaoOperacaoPtBr}...", ehErro: false);
 
         try
         {
@@ -439,23 +474,23 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         }
         catch (OperationCanceledException)
         {
-            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: o serviço não respondeu em {timeout.TotalSeconds:0} segundos. Tente novamente.");
+            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: o serviço não respondeu em {timeout.TotalSeconds:0} segundos. Tente novamente.", ehErro: true);
             return false;
         }
         catch (TimeoutException)
         {
-            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: tempo limite esgotado ao aguardar o serviço. Tente novamente.");
+            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: tempo limite esgotado ao aguardar o serviço. Tente novamente.", ehErro: true);
             return false;
         }
         catch (IOException)
         {
-            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: sem contato com o serviço Notebook Bot. Verifique se o serviço está em execução.");
+            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: sem contato com o serviço Notebook Bot. Verifique se o serviço está em execução.", ehErro: true);
             return false;
         }
         catch (InvalidOperationException ex)
         {
             var detalhe = SanitizadorLogSeguro.SanitizarTexto(ex.Message, 160);
-            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: {detalhe}");
+            RegistrarMensagemVinculo($"Não foi possível {descricaoOperacaoPtBr}: {detalhe}", ehErro: true);
             return false;
         }
         finally
@@ -464,8 +499,8 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         }
     }
 
-    private void RegistrarMensagemVinculo(string mensagemPtBr) =>
-        Vinculo?.RegistrarMensagemOperacaoVinculo(mensagemPtBr);
+    private void RegistrarMensagemVinculo(string mensagemPtBr, bool ehErro = false) =>
+        Vinculo?.RegistrarMensagemOperacaoVinculo(mensagemPtBr, ehErro);
 
     private void AoPropriedadeVinculoAlterada(object? sender, PropertyChangedEventArgs e)
     {

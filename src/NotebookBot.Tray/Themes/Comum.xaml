@@ -130,6 +130,7 @@
 
     <Style x:Key="EstiloBotaoPerigo" TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
         <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
     </Style>
 
     <Style x:Key="EstiloItemMenu" TargetType="ListBoxItem">

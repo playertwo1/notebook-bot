@@ -68,31 +68,6 @@ public sealed class RepositorioConfiguracaoSegura
         return ValidarESanitizar(configuracao);
     }
 
-    public async Task<ConfiguracaoSegurancaPersistida?> CarregarSeExistirAsync(CancellationToken cancellationToken = default)
-    {
-        await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (!File.Exists(_caminhoArquivo))
-            {
-                return null;
-            }
-
-            var json = await File.ReadAllTextAsync(_caminhoArquivo, cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return null;
-            }
-
-            var configuracao = JsonSerializer.Deserialize<ConfiguracaoSegurancaPersistida>(json, OpcoesJson);
-            return configuracao is null ? null : ValidarESanitizar(configuracao);
-        }
-        finally
-        {
-            _semaforo.Release();
-        }
-    }
-
     public async Task SalvarAsync(
         ConfiguracaoSegurancaPersistida configuracao,
         CancellationToken cancellationToken = default)
@@ -105,23 +80,11 @@ public sealed class RepositorioConfiguracaoSegura
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(_caminhoDiretorio, _sidCriador);
-
-            var caminhoTemporario = Path.Combine(_caminhoDiretorio, $".tmp-{Guid.NewGuid():N}.json");
-            try
-            {
-                await File.WriteAllTextAsync(caminhoTemporario, json, cancellationToken).ConfigureAwait(false);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, _sidCriador);
-                File.Move(caminhoTemporario, _caminhoArquivo, overwrite: true);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo, _sidCriador);
-            }
-            finally
-            {
-                if (File.Exists(caminhoTemporario))
-                {
-                    File.Delete(caminhoTemporario);
-                }
-            }
+            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+                _caminhoArquivo,
+                json,
+                _sidCriador,
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {

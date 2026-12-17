@@ -16,8 +16,10 @@ public enum EstadoConexaoIpcBandeja
     VersaoIncompativel = 6
 }
 
-/// <summary>Operações IPC de vínculo do Telegram e rotação de token usadas pela página Configurações.</summary>
-public interface IClienteVinculoTelegramBandeja
+/// <summary>
+/// Operações de vínculo do Telegram e rotação de token enviadas ao serviço via IPC local.
+/// </summary>
+public interface IOperacoesVinculoIpc
 {
     Task<DesafioVinculoGeradoIpc> GerarDesafioVinculoAsync(bool ehTrocaProprietario, CancellationToken cancellationToken);
 
@@ -26,6 +28,11 @@ public interface IClienteVinculoTelegramBandeja
     Task<ResultadoOperacaoVinculoIpc> RejeitarVinculoAsync(Guid solicitacaoId, CancellationToken cancellationToken);
 
     Task<ResultadoOperacaoVinculoIpc> RotacionarTokenAsync(string novoTokenBot, CancellationToken cancellationToken);
+}
+
+/// <summary>Operações IPC de vínculo do Telegram e rotação de token usadas pela página Configurações.</summary>
+public interface IClienteVinculoTelegramBandeja : IOperacoesVinculoIpc
+{
 }
 
 /// <summary>
