@@ -57,7 +57,9 @@ public static class ArmazenamentoArquivoJsonAtomico
         SecurityIdentifier? sidCriador = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoArquivo);
         ArgumentNullException.ThrowIfNull(valor);
+        cancellationToken.ThrowIfCancellationRequested();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(valor, opcoesJson);
         return EscreverBytesAtomicamenteAsync(caminhoArquivo, bytes, sidCriador, cancellationToken);
     }
@@ -153,13 +155,14 @@ public static class ArmazenamentoArquivoJsonAtomico
         ArgumentException.ThrowIfNullOrWhiteSpace(caminhoArquivo);
         ArgumentNullException.ThrowIfNull(operacoes);
 
-        var diretorio = Path.GetDirectoryName(caminhoArquivo);
+        var caminhoCompleto = Path.GetFullPath(caminhoArquivo);
+        var diretorio = Path.GetDirectoryName(caminhoCompleto);
         if (!string.IsNullOrWhiteSpace(diretorio))
         {
             operacoes.GarantirDiretorioRestrito(diretorio, sidCriador);
         }
 
-        var caminhoTemporario = $"{caminhoArquivo}.{Guid.NewGuid():N}.tmp";
+        var caminhoTemporario = $"{caminhoCompleto}.{Guid.NewGuid():N}.tmp";
         try
         {
             using (var fluxo = new FileStream(
@@ -175,8 +178,8 @@ public static class ArmazenamentoArquivoJsonAtomico
             }
 
             operacoes.AplicarAclArquivoRestrito(caminhoTemporario, sidCriador);
-            operacoes.MoverArquivo(caminhoTemporario, caminhoArquivo);
-            operacoes.AplicarAclArquivoRestrito(caminhoArquivo, sidCriador);
+            operacoes.MoverArquivo(caminhoTemporario, caminhoCompleto);
+            operacoes.AplicarAclArquivoRestrito(caminhoCompleto, sidCriador);
         }
         finally
         {
@@ -193,14 +196,16 @@ public static class ArmazenamentoArquivoJsonAtomico
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(caminhoArquivo);
         ArgumentNullException.ThrowIfNull(operacoes);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var diretorio = Path.GetDirectoryName(caminhoArquivo);
+        var caminhoCompleto = Path.GetFullPath(caminhoArquivo);
+        var diretorio = Path.GetDirectoryName(caminhoCompleto);
         if (!string.IsNullOrWhiteSpace(diretorio))
         {
             operacoes.GarantirDiretorioRestrito(diretorio, sidCriador);
         }
 
-        var caminhoTemporario = $"{caminhoArquivo}.{Guid.NewGuid():N}.tmp";
+        var caminhoTemporario = $"{caminhoCompleto}.{Guid.NewGuid():N}.tmp";
         try
         {
             await using (var fluxo = new FileStream(
@@ -217,8 +222,8 @@ public static class ArmazenamentoArquivoJsonAtomico
             }
 
             operacoes.AplicarAclArquivoRestrito(caminhoTemporario, sidCriador);
-            operacoes.MoverArquivo(caminhoTemporario, caminhoArquivo);
-            operacoes.AplicarAclArquivoRestrito(caminhoArquivo, sidCriador);
+            operacoes.MoverArquivo(caminhoTemporario, caminhoCompleto);
+            operacoes.AplicarAclArquivoRestrito(caminhoCompleto, sidCriador);
         }
         finally
         {

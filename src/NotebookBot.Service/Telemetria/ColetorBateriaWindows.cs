@@ -1,5 +1,5 @@
 using System.Management;
-using System.Runtime.InteropServices;
+using NotebookBot.Core.Energia;
 using NotebookBot.Core.Telemetria;
 
 namespace NotebookBot.Service.Telemetria;
@@ -31,7 +31,7 @@ public sealed class ColetorBateriaWindows : IColetorBateria
         bool? flagDescarregando = null;
         int? minutosRestantesWindows = null;
 
-        if (GetSystemPowerStatus(out var sps))
+        if (NativosEnergiaWindows.GetSystemPowerStatus(out var sps))
         {
             if (sps.BatteryLifePercent <= 100)
             {
@@ -186,19 +186,4 @@ public sealed class ColetorBateriaWindows : IColetorBateria
             return ValorTelemetria<double>.Indisponivel($"{propriedade} indisponível", unidade);
         }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SYSTEM_POWER_STATUS
-    {
-        public byte ACLineStatus;
-        public byte BatteryFlag;
-        public byte BatteryLifePercent;
-        public byte SystemStatusFlag;
-        public uint BatteryLifeTime;
-        public uint BatteryFullLifeTime;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
 }

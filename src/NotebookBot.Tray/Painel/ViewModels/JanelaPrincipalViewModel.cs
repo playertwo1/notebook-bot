@@ -78,6 +78,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             }
 
             Definir(ref _paginaSelecionada, value);
+            NotificarEstadoContato();
         }
     }
 
@@ -97,11 +98,14 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
     /// <summary>Há um painel recebido nesta sessão. Pode estar desatualizado.</summary>
     public bool PossuiPainelAnterior => _contexto.UltimoSucessoUtc is not null;
 
-    /// <summary>Sem contato e sem nenhum painel recebido: o corpo mostra a mensagem centralizada.</summary>
-    public bool SemPainelNenhum => _semContato && !PossuiPainelAnterior;
+    /// <summary>Sem contato e sem nenhum painel recebido em página dependente do serviço: o corpo mostra a mensagem centralizada.</summary>
+    public bool SemPainelNenhum => _semContato && !PossuiPainelAnterior && !_paginaSelecionada.FuncionaSemContato;
 
-    /// <summary>Sem contato com um painel anterior: faixa de aviso, páginas esmaecidas com o último estado.</summary>
-    public bool MostrarBannerSemContato => _semContato && PossuiPainelAnterior;
+    /// <summary>Sem contato com painel anterior ou em página utilizável offline: faixa de aviso no topo com Tentar novamente.</summary>
+    public bool MostrarBannerSemContato => _semContato && (PossuiPainelAnterior || _paginaSelecionada.FuncionaSemContato);
+
+    /// <summary>Sem contato em página dependente do serviço: a página fica esmaecida.</summary>
+    public bool EsmaecerPaginaAtual => _semContato && !_paginaSelecionada.FuncionaSemContato;
 
     /// <summary>Texto da faixa de aviso, com o horário do último estado recebido.</summary>
     public string TextoSemContato
@@ -259,5 +263,6 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
         Notificar(nameof(PossuiPainelAnterior));
         Notificar(nameof(SemPainelNenhum));
         Notificar(nameof(MostrarBannerSemContato));
+        Notificar(nameof(EsmaecerPaginaAtual));
     }
 }
