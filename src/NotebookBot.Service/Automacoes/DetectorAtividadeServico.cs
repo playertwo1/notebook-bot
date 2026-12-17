@@ -2,6 +2,7 @@ using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Automacoes;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Service.Ipc;
 
 namespace NotebookBot.Service.Automacoes;
 
@@ -25,6 +26,21 @@ public sealed class DetectorAtividadeServico : IDetectorAtividade
     private readonly IRelogio _relogio;
     private readonly OpcoesDetectorAtividade _opcoes;
     private readonly HashSet<string> _compiladores;
+
+    public DetectorAtividadeServico(
+        IGerenciadorProcessos processos,
+        IListadorNomesProcessosSistema listadorProcessosSistema,
+        IEnviadorComandosSessaoIpc enviadorSessao,
+        IRelogio relogio,
+        OpcoesDetectorAtividade? opcoes = null)
+        : this(
+            processos,
+            listadorProcessosSistema,
+            (enviadorSessao ?? throw new ArgumentNullException(nameof(enviadorSessao))).EnviarComandoSessaoAsync,
+            relogio,
+            opcoes)
+    {
+    }
 
     public DetectorAtividadeServico(
         IGerenciadorProcessos processos,

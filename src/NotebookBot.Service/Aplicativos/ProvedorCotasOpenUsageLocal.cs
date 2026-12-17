@@ -1,6 +1,7 @@
 using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Service.Ipc;
 
 namespace NotebookBot.Service.Aplicativos;
 
@@ -14,6 +15,15 @@ public sealed class ProvedorCotasOpenUsageLocal : IProvedorCotasOpenUsage
     private readonly IRelogio _relogio;
     private readonly Func<ComandoSessaoIpc, CancellationToken, Task<EventoSessaoIpc>>? _enviarComandoSessaoAsync;
     private readonly string? _caminhoSnapshotV1Fixture;
+
+    public ProvedorCotasOpenUsageLocal(
+        IRelogio relogio,
+        IEnviadorComandosSessaoIpc enviadorSessao)
+        : this(
+            relogio,
+            (enviadorSessao ?? throw new ArgumentNullException(nameof(enviadorSessao))).EnviarComandoSessaoAsync)
+    {
+    }
 
     public ProvedorCotasOpenUsageLocal(
         IRelogio relogio,
