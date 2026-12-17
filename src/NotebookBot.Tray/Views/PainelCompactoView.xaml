@@ -32,6 +32,7 @@
                     </StackPanel>
                 </StackPanel>
                 <Button Grid.Column="1" Style="{StaticResource EstiloBotao}" Content="Atualizar"
+                        AutomationProperties.Name="Atualizar painel compacto"
                         Command="{Binding AtualizarCommand}" VerticalAlignment="Top" />
             </Grid>
 
@@ -57,6 +58,7 @@
                     <Button Grid.Column="1"
                             Style="{StaticResource EstiloBotao}"
                             Content="Fechar"
+                            AutomationProperties.Name="Fechar notificação"
                             Command="{Binding DescartarMensagemCommand}"
                             Margin="0"
                             Padding="8,3"
@@ -124,6 +126,7 @@
                                 </StackPanel>
                             </Grid>
                             <v:ControleBarraProgresso Height="6" Margin="0,6,0,0"
+                                                      AutomationProperties.Name="{Binding Rotulo}"
                                                       Fracao="{Binding Fracao}"
                                                       Tag="{Binding Tom}"
                                                       Style="{StaticResource EstiloBarraTom}" />
@@ -137,8 +140,10 @@
             <TextBlock Text="AÇÕES RÁPIDAS" FontSize="11" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,0,0,8" />
             <UniformGrid Columns="2" Margin="0,0,0,8">
                 <Button Style="{StaticResource EstiloBotao}" Content="Apagar tela" Margin="0,0,6,0"
+                        AutomationProperties.Name="Apagar tela"
                         Command="{Binding ApagarTelaCommand}" />
                 <Button Style="{StaticResource EstiloBotao}" Content="{Binding TextoAgentes}" Margin="6,0,0,0"
+                        AutomationProperties.Name="{Binding TextoAgentes}"
                         Command="{Binding AbrirAgentesCommand}" />
             </UniformGrid>
 
@@ -147,9 +152,11 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Perfil de energia" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource EstiloRotuloSecundario}" />
+                <TextBlock x:Name="RotuloPerfilEnergia" Text="Perfil de energia" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource EstiloRotuloSecundario}" />
                 <ComboBox Grid.Column="1"
                           IsEnabled="{Binding PodeAlterarPerfil}"
+                          AutomationProperties.LabeledBy="{Binding ElementName=RotuloPerfilEnergia}"
+                          AutomationProperties.Name="Perfil de energia"
                           ItemsSource="{Binding Perfis}"
                           DisplayMemberPath="Nome"
                           SelectedValuePath="Id"
@@ -157,6 +164,7 @@
             </Grid>
 
             <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Abrir painel completo"
+                    AutomationProperties.Name="Abrir painel completo"
                     Command="{Binding AbrirPainelCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,10" Padding="14,10" />
 
             <TextBlock Text="{Binding AtualizadoTexto}" HorizontalAlignment="Center"
