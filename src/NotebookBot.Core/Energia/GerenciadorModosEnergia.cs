@@ -871,40 +871,10 @@ public sealed class GerenciadorModosEnergia : IDisposable
             modoReinicio: false,
             cancellationToken).ConfigureAwait(false);
 
-        var estadoParaPersistir = CriarEstadoDuravelParaFimDeCiclo(anterior);
-        var erroPersistencia = await TentarSalvarEstadoDuravelAsync(estadoParaPersistir, CancellationToken.None)
-            .ConfigureAwait(false);
-
-        bool aindaTemPendencia;
-        lock (_trava)
-        {
-            _modoAutonomoAtivo = false;
-            _autonomoIniciadoEmUtc = null;
-            _autonomoExpiraEmUtc = null;
-            _recuperacaoPosReinicioPendente = false;
-            _origemInterruptaEstavaAtiva = false;
-            _alertaTampaFechadaBateriaEmitido = false;
-            _alertaBateriaCriticaEmitido = false;
-
-            aindaTemPendencia = _pendenciasRestauracao.PossuiAlguma;
-            if (!aindaTemPendencia)
-            {
-                _estadoAnteriorAutonomo = null;
-                _valorTemporarioTampaTomada = null;
-                _valorTemporarioTampaBateria = null;
-            }
-        }
-
-        if (resultadoExecucao.CanceladoPeloChamador)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-
-        var falhasTotais = resultadoExecucao.Falhas.ToList();
-        if (erroPersistencia is not null)
-        {
-            falhasTotais.Add(erroPersistencia);
-        }
+        var (falhasTotais, aindaTemPendencia) = await FinalizarCicloAutonomoAsync(
+            anterior,
+            resultadoExecucao,
+            cancellationToken).ConfigureAwait(false);
 
         if (falhasTotais.Count > 0 || aindaTemPendencia)
         {
@@ -1002,40 +972,10 @@ public sealed class GerenciadorModosEnergia : IDisposable
             modoReinicio: true,
             cancellationToken).ConfigureAwait(false);
 
-        var estadoParaPersistir = CriarEstadoDuravelParaFimDeCiclo(anterior);
-        var erroPersistencia = await TentarSalvarEstadoDuravelAsync(estadoParaPersistir, CancellationToken.None)
-            .ConfigureAwait(false);
-
-        bool aindaTemPendencia;
-        lock (_trava)
-        {
-            _modoAutonomoAtivo = false;
-            _autonomoIniciadoEmUtc = null;
-            _autonomoExpiraEmUtc = null;
-            _recuperacaoPosReinicioPendente = false;
-            _origemInterruptaEstavaAtiva = false;
-            _alertaTampaFechadaBateriaEmitido = false;
-            _alertaBateriaCriticaEmitido = false;
-
-            aindaTemPendencia = _pendenciasRestauracao.PossuiAlguma;
-            if (!aindaTemPendencia)
-            {
-                _estadoAnteriorAutonomo = null;
-                _valorTemporarioTampaTomada = null;
-                _valorTemporarioTampaBateria = null;
-            }
-        }
-
-        if (resultadoExecucao.CanceladoPeloChamador)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-
-        var falhasTotais = resultadoExecucao.Falhas.ToList();
-        if (erroPersistencia is not null)
-        {
-            falhasTotais.Add(erroPersistencia);
-        }
+        var (falhasTotais, aindaTemPendencia) = await FinalizarCicloAutonomoAsync(
+            anterior,
+            resultadoExecucao,
+            cancellationToken).ConfigureAwait(false);
 
         if (falhasTotais.Count > 0 || aindaTemPendencia)
         {
@@ -1525,6 +1465,49 @@ public sealed class GerenciadorModosEnergia : IDisposable
         return (falhas, resultadoExecucao.AlgumSimulado, resultadoExecucao.AlgumIndisponivel);
     }
 
+    private async Task<(List<string> FalhasTotais, bool AindaTemPendencia)> FinalizarCicloAutonomoAsync(
+        EstadoAnteriorModoAutonomo anterior,
+        ResultadoExecucaoRestauracao resultadoExecucao,
+        CancellationToken cancellationToken)
+    {
+        var estadoParaPersistir = CriarEstadoDuravelParaFimDeCiclo(anterior);
+        var erroPersistencia = await TentarSalvarEstadoDuravelAsync(estadoParaPersistir, CancellationToken.None)
+            .ConfigureAwait(false);
+
+        bool aindaTemPendencia;
+        lock (_trava)
+        {
+            _modoAutonomoAtivo = false;
+            _autonomoIniciadoEmUtc = null;
+            _autonomoExpiraEmUtc = null;
+            _recuperacaoPosReinicioPendente = false;
+            _origemInterruptaEstavaAtiva = false;
+            _alertaTampaFechadaBateriaEmitido = false;
+            _alertaBateriaCriticaEmitido = false;
+
+            aindaTemPendencia = _pendenciasRestauracao.PossuiAlguma;
+            if (!aindaTemPendencia)
+            {
+                _estadoAnteriorAutonomo = null;
+                _valorTemporarioTampaTomada = null;
+                _valorTemporarioTampaBateria = null;
+            }
+        }
+
+        if (resultadoExecucao.CanceladoPeloChamador)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
+        var falhasTotais = resultadoExecucao.Falhas.ToList();
+        if (erroPersistencia is not null)
+        {
+            falhasTotais.Add(erroPersistencia);
+        }
+
+        return (falhasTotais, aindaTemPendencia);
+    }
+
     private async Task<ResultadoExecucaoRestauracao> ExecutarRestauracaoPendenteAsync(
         EstadoAnteriorModoAutonomo anterior,
         bool restaurarTomada,
@@ -1575,55 +1558,28 @@ public sealed class GerenciadorModosEnergia : IDisposable
                 }
                 else
                 {
-                    if (restaurarTomada && anterior.AcaoTampaTomada.HasValue)
+                    foreach (var (alimentacao, deveRestaurar) in new[]
                     {
-                        var cancelado = await RestaurarTampaSePertencerAoAppAsync(
-                            TipoAlimentacao.Tomada,
-                            anterior.AcaoTampaTomada.Value,
-                            estadoEnergiaAtual.AcaoTampaTomada,
-                            estadoEnergiaAtual.MotivoTampaTomadaIndisponivel,
-                            estadoEnergiaAtual.HibernacaoDisponivel,
+                        (TipoAlimentacao.Tomada, restaurarTomada),
+                        (TipoAlimentacao.Bateria, restaurarBateria)
+                    })
+                    {
+                        var cancelamentoTampa = await TentarRestaurarTampaAsync(
+                            alimentacao,
+                            deveRestaurar,
+                            anterior,
+                            estadoEnergiaAtual,
                             falhas,
                             restaurados,
                             observacoesPreservadas,
+                            () => algumSimulado,
                             r => algumSimulado |= r,
+                            () => algumIndisponivel,
                             r => algumIndisponivel |= r,
                             cancellationToken).ConfigureAwait(false);
-                        if (cancelado)
+                        if (cancelamentoTampa is not null)
                         {
-                            return new ResultadoExecucaoRestauracao(
-                                falhas,
-                                restaurados,
-                                observacoesPreservadas,
-                                algumSimulado,
-                                algumIndisponivel,
-                                CanceladoPeloChamador: true);
-                        }
-                    }
-
-                    if (restaurarBateria && anterior.AcaoTampaBateria.HasValue)
-                    {
-                        var cancelado = await RestaurarTampaSePertencerAoAppAsync(
-                            TipoAlimentacao.Bateria,
-                            anterior.AcaoTampaBateria.Value,
-                            estadoEnergiaAtual.AcaoTampaBateria,
-                            estadoEnergiaAtual.MotivoTampaBateriaIndisponivel,
-                            estadoEnergiaAtual.HibernacaoDisponivel,
-                            falhas,
-                            restaurados,
-                            observacoesPreservadas,
-                            r => algumSimulado |= r,
-                            r => algumIndisponivel |= r,
-                            cancellationToken).ConfigureAwait(false);
-                        if (cancelado)
-                        {
-                            return new ResultadoExecucaoRestauracao(
-                                falhas,
-                                restaurados,
-                                observacoesPreservadas,
-                                algumSimulado,
-                                algumIndisponivel,
-                                CanceladoPeloChamador: true);
+                            return cancelamentoTampa;
                         }
                     }
                 }
@@ -1680,6 +1636,7 @@ public sealed class GerenciadorModosEnergia : IDisposable
 
         if (restaurarInibicao)
         {
+            bool? alvoInibicao = modoReinicio ? null : anterior.SuspensaoEstavaInibida;
             if (modoReinicio)
             {
                 try
@@ -1696,24 +1653,7 @@ public sealed class GerenciadorModosEnergia : IDisposable
                     }
                     else
                     {
-                        var resInibicao = await _controleTela
-                            .DefinirInibicaoSuspensaoAsync(false, null, cancellationToken)
-                            .ConfigureAwait(false);
-                        algumSimulado |= resInibicao.ModoSimulado;
-                        if (resInibicao.Sucesso)
-                        {
-                            lock (_trava)
-                            {
-                                _pendenciasRestauracao.InibicaoSuspensao = false;
-                            }
-
-                            restaurados.Add("inibição de suspensão");
-                        }
-                        else
-                        {
-                            algumIndisponivel |= resInibicao.AvisoIndisponibilidade;
-                            falhas.Add($"inibição de suspensão ({resInibicao.MensagemPtBr})");
-                        }
+                        alvoInibicao = false;
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1731,30 +1671,17 @@ public sealed class GerenciadorModosEnergia : IDisposable
                     falhas.Add($"inibição de suspensão ({ex.GetType().Name}: {ex.Message})");
                 }
             }
-            else
-            {
-                try
-                {
-                    var resInibicao = await _controleTela
-                        .DefinirInibicaoSuspensaoAsync(anterior.SuspensaoEstavaInibida, null, cancellationToken)
-                        .ConfigureAwait(false);
-                    algumSimulado |= resInibicao.ModoSimulado;
-                    if (resInibicao.Sucesso)
-                    {
-                        lock (_trava)
-                        {
-                            _pendenciasRestauracao.InibicaoSuspensao = false;
-                        }
 
-                        restaurados.Add("inibição de suspensão");
-                    }
-                    else
-                    {
-                        algumIndisponivel |= resInibicao.AvisoIndisponibilidade;
-                        falhas.Add($"inibição de suspensão ({resInibicao.MensagemPtBr})");
-                    }
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            if (alvoInibicao.HasValue)
+            {
+                var cancelado = await RestaurarInibicaoSuspensaoAsync(
+                    alvoInibicao.Value,
+                    falhas,
+                    restaurados,
+                    r => algumSimulado |= r,
+                    r => algumIndisponivel |= r,
+                    cancellationToken).ConfigureAwait(false);
+                if (cancelado)
                 {
                     return new ResultadoExecucaoRestauracao(
                         falhas,
@@ -1763,10 +1690,6 @@ public sealed class GerenciadorModosEnergia : IDisposable
                         algumSimulado,
                         algumIndisponivel,
                         CanceladoPeloChamador: true);
-                }
-                catch (Exception ex)
-                {
-                    falhas.Add($"inibição de suspensão ({ex.GetType().Name}: {ex.Message})");
                 }
             }
         }
@@ -1778,6 +1701,103 @@ public sealed class GerenciadorModosEnergia : IDisposable
             algumSimulado,
             algumIndisponivel,
             CanceladoPeloChamador: false);
+    }
+
+    private async Task<ResultadoExecucaoRestauracao?> TentarRestaurarTampaAsync(
+        TipoAlimentacao alimentacao,
+        bool restaurar,
+        EstadoAnteriorModoAutonomo anterior,
+        EstadoEnergiaSistema estadoEnergiaAtual,
+        List<string> falhas,
+        List<string> restaurados,
+        List<string> observacoesPreservadas,
+        Func<bool> obterSimulado,
+        Action<bool> registrarSimulado,
+        Func<bool> obterIndisponivel,
+        Action<bool> registrarIndisponivel,
+        CancellationToken cancellationToken)
+    {
+        var acaoOriginal = alimentacao == TipoAlimentacao.Tomada
+            ? anterior.AcaoTampaTomada
+            : anterior.AcaoTampaBateria;
+        if (!restaurar || !acaoOriginal.HasValue)
+        {
+            return null;
+        }
+
+        var acaoAtualSistema = alimentacao == TipoAlimentacao.Tomada
+            ? estadoEnergiaAtual.AcaoTampaTomada
+            : estadoEnergiaAtual.AcaoTampaBateria;
+        var motivoIndisponivel = alimentacao == TipoAlimentacao.Tomada
+            ? estadoEnergiaAtual.MotivoTampaTomadaIndisponivel
+            : estadoEnergiaAtual.MotivoTampaBateriaIndisponivel;
+
+        var cancelado = await RestaurarTampaSePertencerAoAppAsync(
+            alimentacao,
+            acaoOriginal.Value,
+            acaoAtualSistema,
+            motivoIndisponivel,
+            estadoEnergiaAtual.HibernacaoDisponivel,
+            falhas,
+            restaurados,
+            observacoesPreservadas,
+            registrarSimulado,
+            registrarIndisponivel,
+            cancellationToken).ConfigureAwait(false);
+        if (cancelado)
+        {
+            return new ResultadoExecucaoRestauracao(
+                falhas,
+                restaurados,
+                observacoesPreservadas,
+                obterSimulado(),
+                obterIndisponivel(),
+                CanceladoPeloChamador: true);
+        }
+
+        return null;
+    }
+
+    private async Task<bool> RestaurarInibicaoSuspensaoAsync(
+        bool inibirSuspensao,
+        List<string> falhas,
+        List<string> restaurados,
+        Action<bool> registrarSimulado,
+        Action<bool> registrarIndisponivel,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var resInibicao = await _controleTela
+                .DefinirInibicaoSuspensaoAsync(inibirSuspensao, null, cancellationToken)
+                .ConfigureAwait(false);
+            registrarSimulado(resInibicao.ModoSimulado);
+            if (resInibicao.Sucesso)
+            {
+                lock (_trava)
+                {
+                    _pendenciasRestauracao.InibicaoSuspensao = false;
+                }
+
+                restaurados.Add("inibição de suspensão");
+            }
+            else
+            {
+                registrarIndisponivel(resInibicao.AvisoIndisponibilidade);
+                falhas.Add($"inibição de suspensão ({resInibicao.MensagemPtBr})");
+            }
+
+            return false;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return true;
+        }
+        catch (Exception ex)
+        {
+            falhas.Add($"inibição de suspensão ({ex.GetType().Name}: {ex.Message})");
+            return false;
+        }
     }
 
     private async Task<bool> RestaurarTampaSePertencerAoAppAsync(

@@ -267,20 +267,6 @@ public sealed class ConfiguradorCaminhosExecutaveisLocais
         }
     }
 
-    public IReadOnlyDictionary<AplicativoSessaoAutorizado, string?> ObterMapaCaminhosConfigurados()
-    {
-        lock (_trava)
-        {
-            var estado = _repositorio.CarregarSeExistir();
-            if (estado is null)
-            {
-                return new Dictionary<AplicativoSessaoAutorizado, string?>();
-            }
-
-            return estado.Aplicativos.ToDictionary(a => a.Aplicativo, a => a.CaminhoExecutavelLocal);
-        }
-    }
-
     public ResultadoOperacaoAplicativo ConfigurarCaminhoExecutavelLocal(
         AplicativoSessaoAutorizado aplicativo,
         string? caminhoExecutavel)
