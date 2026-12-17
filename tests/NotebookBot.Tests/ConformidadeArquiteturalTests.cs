@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -39,6 +40,12 @@ public sealed class ConformidadeArquiteturalTests
         Assert.Contains("NotebookBot.Core", trayAssemblyRefs);
         Assert.DoesNotContain("NotebookBot.Service", trayAssemblyRefs);
         Assert.DoesNotContain("Microsoft.Extensions.Hosting.WindowsServices", trayAssemblyRefs);
+
+        var trayExportedTypes = typeof(ConfiguracaoBandejaNotebookBot).Assembly.GetExportedTypes().Select(t => t.Name).ToArray();
+        Assert.DoesNotContain("DespachanteAcoesSessaoSimulado", trayExportedTypes);
+        Assert.DoesNotContain(
+            typeof(ConfiguracaoBandejaNotebookBot).Assembly.GetTypes(),
+            t => string.Equals(t.Name, "DespachanteAcoesSessaoSimulado", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -108,6 +115,70 @@ public sealed class ConformidadeArquiteturalTests
         Assert.Equal("Sair", viewModel.TextoSair);
         Assert.False(string.IsNullOrWhiteSpace(viewModel.EstadoServico));
         Assert.NotNull(avaliador);
+    }
+
+    [Fact]
+    public void PersistenciaAtomica_NenhumFileMoveForaDoArmazenamentoArquivoJsonAtomico()
+    {
+        var raiz = LocalizarRaizRepositorio();
+        var pastaCore = Path.Combine(raiz, "src", "NotebookBot.Core");
+        var regexFileMove = new Regex(@"\bFile\.Move\s*\(", RegexOptions.CultureInvariant);
+        var regexOverwrite = new Regex(@"\bFile\.Move\s*\([^;]*overwrite\s*:\s*true", RegexOptions.CultureInvariant);
+
+        var arquivosCore = Directory
+            .EnumerateFiles(pastaCore, "*.cs", SearchOption.AllDirectories)
+            .Where(caminho =>
+                !caminho.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                && !caminho.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        Assert.NotEmpty(arquivosCore);
+
+        foreach (var arquivo in arquivosCore)
+        {
+            var relativo = Path.GetRelativePath(pastaCore, arquivo).Replace('\\', '/');
+            var conteudoSemComentarios = string.Join(
+                '\n',
+                File.ReadLines(arquivo).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+            var chamadasFileMove = regexFileMove.Matches(conteudoSemComentarios).Count;
+
+            if (string.Equals(relativo, "Seguranca/ArmazenamentoArquivoJsonAtomico.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Equal(2, chamadasFileMove);
+                Assert.Single(regexOverwrite.Matches(conteudoSemComentarios));
+                continue;
+            }
+
+            Assert.False(
+                regexOverwrite.IsMatch(conteudoSemComentarios),
+                $"Chamada direta a File.Move(..., overwrite: true) proibida em {relativo}; utilize ArmazenamentoArquivoJsonAtomico.");
+
+            Assert.True(
+                chamadasFileMove == 0,
+                $"Chamada direta a File.Move proibida em {relativo}; utilize ArmazenamentoArquivoJsonAtomico.");
+        }
+
+        string[] repositoriosMigrados =
+        [
+            "Aplicativos/RepositorioEstadoAplicativos.cs",
+            "Automacoes/RepositorioAgendamentosProtegidos.cs",
+            "Energia/RepositorioEstadoModosEnergia.cs",
+            "Historico/ConfiguracaoHistorico.cs",
+            "Historico/EstadoAvisos.cs",
+            "Historico/RepositorioHeartbeatAvisos.cs",
+            "Seguranca/CofreCredenciaisDpapi.cs",
+            "Seguranca/RepositorioConfiguracaoSegura.cs",
+            "Telegram/Painel/RepositorioPainelTelegram.cs",
+            "Telegram/RepositorioControleUpdatesTelegram.cs",
+            "Telegram/RepositorioOffsetsTelegram.cs"
+        ];
+
+        foreach (var relativo in repositoriosMigrados)
+        {
+            var caminho = Path.Combine(pastaCore, relativo.Replace('/', Path.DirectorySeparatorChar));
+            var conteudo = File.ReadAllText(caminho);
+            Assert.Contains("ArmazenamentoArquivoJsonAtomico.Escrever", conteudo, StringComparison.Ordinal);
+        }
     }
 
     private static string LocalizarRaizRepositorio()

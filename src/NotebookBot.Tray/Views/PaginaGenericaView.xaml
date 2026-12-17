@@ -34,10 +34,21 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{Binding Texto}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 <Button Grid.Column="1"
-                                        Style="{StaticResource EstiloBotao}"
                                         Content="{Binding Comando.Texto}"
+                                        AutomationProperties.Name="{Binding Comando.Texto}"
                                         Command="{Binding Comando.Comando}"
-                                        Visibility="{Binding Comando, Converter={StaticResource ConversorNaoNulo}}" />
+                                        Visibility="{Binding Comando, Converter={StaticResource ConversorNaoNulo}}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Comando.Perigo, FallbackValue=False}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                             </Grid>
                         </Border>
                     </DataTemplate>
@@ -52,18 +63,29 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Button Style="{StaticResource EstiloBotao}"
-                                Content="{Binding Texto}"
-                                Command="{Binding Comando}" />
+                        <Button Content="{Binding Texto}"
+                                AutomationProperties.Name="{Binding Texto}"
+                                Command="{Binding Comando}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Perigo}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <!-- Cartões em três colunas iguais que ocupam a largura toda (a margem negativa compensa a margem interna). -->
+            <!-- Cartões em colunas iguais que ocupam a largura toda (a margem negativa compensa a margem interna). -->
             <ItemsControl ItemsSource="{Binding Cartoes}" Margin="-6,0,-6,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="3" />
+                        <UniformGrid Columns="{Binding ColunasCartoes}" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
@@ -71,17 +93,32 @@
                         <Border Style="{StaticResource EstiloCartao}" Margin="6,0,6,12">
                             <StackPanel>
                                 <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Icone}"
-                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                                   FontSize="14"
-                                                   Foreground="{DynamicResource PincelTextoSecundario}"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,0,8,0"
-                                                   Visibility="{Binding Icone, Converter={StaticResource ConversorNaoNulo}}" />
-                                        <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Titulo}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                    <Border HorizontalAlignment="Right"
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <v:IconeDecorativo Grid.Column="0"
+                                                           Text="{Binding Icone}"
+                                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           FontSize="14"
+                                                           Foreground="{DynamicResource PincelTextoSecundario}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,8,0"
+                                                           Visibility="{Binding Icone, Converter={StaticResource ConversorNaoNulo}}" />
+                                        <TextBlock Grid.Column="1"
+                                                   Style="{StaticResource EstiloRotuloSecundario}"
+                                                   Text="{Binding Titulo}"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                    <Border Grid.Column="1"
+                                            HorizontalAlignment="Right"
                                             VerticalAlignment="Center"
                                             Background="{DynamicResource PincelSuperficie}"
                                             BorderBrush="{DynamicResource PincelBorda}"
@@ -109,6 +146,7 @@
                                 <TextBlock Style="{StaticResource EstiloValorGrande}" Text="{Binding Valor}" Margin="0,6,0,0" />
                                 <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Detalhe}" Margin="0,2,0,8" />
                                 <v:ControleGrafico Height="44"
+                                                   AutomationProperties.Name="{Binding Titulo}"
                                                    Valores="{Binding Serie}"
                                                    Unidade="%"
                                                    Tag="{Binding Tom}"
@@ -126,10 +164,23 @@
                         <Border Style="{StaticResource EstiloCartao}" Margin="0,0,0,12">
                             <StackPanel>
                                 <Grid>
-                                    <TextBlock Text="{Binding Titulo}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" />
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding Titulo}"
+                                               FontWeight="SemiBold"
+                                               FontSize="14"
+                                               TextWrapping="NoWrap"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,0,12,0"
+                                               VerticalAlignment="Center" />
                                     <!-- Legenda no canto: o último valor, na cor da série. -->
-                                    <TextBlock Text="{Binding ValorAtual}"
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding ValorAtual}"
                                                HorizontalAlignment="Right"
+                                               VerticalAlignment="Center"
                                                FontWeight="SemiBold"
                                                FontSize="13"
                                                Tag="{Binding Tom}"
@@ -137,6 +188,7 @@
                                 </Grid>
                                 <v:ControleGrafico Height="210"
                                                    Margin="0,12,0,0"
+                                                   AutomationProperties.Name="{Binding Titulo}"
                                                    Valores="{Binding Valores}"
                                                    Instantes="{Binding Instantes}"
                                                    Unidade="{Binding Unidade}"
@@ -152,40 +204,69 @@
             <ItemsControl ItemsSource="{Binding Linhas}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Background="{DynamicResource PincelCartao}"
-                                BorderBrush="{DynamicResource PincelBorda}"
-                                BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="14,10"
-                                Margin="0,0,0,8">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Titulo}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Detalhe}" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="1"
-                                           Tag="{Binding Tom}"
-                                           Style="{StaticResource EstiloTextoTom}"
-                                           Text="{Binding Estado}"
-                                           Margin="12,0"
-                                           VerticalAlignment="Center" />
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource EstiloBotao}"
-                                            Content="{Binding Primario.Texto}"
-                                            Command="{Binding Primario.Comando}"
-                                            Visibility="{Binding Primario, Converter={StaticResource ConversorNaoNulo}}" />
-                                    <Button Style="{StaticResource EstiloBotao}"
-                                            Content="{Binding Secundario.Texto}"
-                                            Command="{Binding Secundario.Comando}"
-                                            Visibility="{Binding Secundario, Converter={StaticResource ConversorNaoNulo}}" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Secao}"
+                                       Style="{StaticResource EstiloRotuloSecundario}"
+                                       FontWeight="SemiBold"
+                                       Margin="2,10,0,6"
+                                       Visibility="{Binding Secao, Converter={StaticResource ConversorNaoNulo}}" />
+                            <Border Background="{DynamicResource PincelCartao}"
+                                    BorderBrush="{DynamicResource PincelBorda}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="14,10"
+                                    Margin="0,0,0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Titulo}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Detalhe}" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1"
+                                               Tag="{Binding Tom}"
+                                               Style="{StaticResource EstiloTextoTom}"
+                                               Text="{Binding Estado}"
+                                               Margin="12,0"
+                                               VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="{Binding Primario.Texto}"
+                                                AutomationProperties.Name="{Binding Primario.Texto}"
+                                                Command="{Binding Primario.Comando}"
+                                                Visibility="{Binding Primario, Converter={StaticResource ConversorNaoNulo}}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Primario.Perigo, FallbackValue=False}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                        <Button Content="{Binding Secundario.Texto}"
+                                                AutomationProperties.Name="{Binding Secundario.Texto}"
+                                                Command="{Binding Secundario.Comando}"
+                                                Visibility="{Binding Secundario, Converter={StaticResource ConversorNaoNulo}}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Secundario.Perigo, FallbackValue=False}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

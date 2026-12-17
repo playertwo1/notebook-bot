@@ -32,22 +32,101 @@
                     </StackPanel>
                 </StackPanel>
                 <Button Grid.Column="1" Style="{StaticResource EstiloBotao}" Content="Atualizar"
+                        AutomationProperties.Name="Atualizar painel compacto"
                         Command="{Binding AtualizarCommand}" VerticalAlignment="Top" />
             </Grid>
 
-            <ItemsControl ItemsSource="{Binding Barras}" Margin="0,16,0,8">
+            <Border Tag="{Binding TomMensagemAcao}"
+                    Style="{StaticResource EstiloBordaTom}"
+                    Background="{DynamicResource PincelSuperficie}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="10,8"
+                    Margin="0,12,0,0"
+                    Visibility="{Binding MostrarMensagemAcao, Converter={StaticResource ConversorVisibilidade}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding MensagemAcao}"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Foreground="{DynamicResource PincelTexto}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource EstiloBotao}"
+                            Content="Fechar"
+                            AutomationProperties.Name="Fechar notificação"
+                            Command="{Binding DescartarMensagemCommand}"
+                            Margin="0"
+                            Padding="8,3"
+                            FontSize="11"
+                            VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <Border Background="{DynamicResource PincelSuperficie}"
+                    BorderBrush="{DynamicResource PincelBorda}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12"
+                    Margin="0,16,0,12"
+                    Visibility="{Binding MostrarCarregando, Converter={StaticResource ConversorVisibilidade}}">
+                <StackPanel>
+                    <TextBlock Text="Carregando dados do serviço..." FontWeight="SemiBold" />
+                    <ProgressBar IsIndeterminate="True"
+                                 Height="4"
+                                 Margin="0,8,0,0"
+                                 BorderThickness="0"
+                                 Background="{DynamicResource PincelBorda}"
+                                 Foreground="{DynamicResource PincelDestaque}" />
+                </StackPanel>
+            </Border>
+
+            <Border Tag="Vermelho"
+                    Style="{StaticResource EstiloBordaTom}"
+                    Background="{DynamicResource PincelSuperficie}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12"
+                    Margin="0,16,0,12"
+                    Visibility="{Binding MostrarPlaceholderSemContato, Converter={StaticResource ConversorVisibilidade}}">
+                <StackPanel>
+                    <TextBlock Text="Notebook sem contato" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding TextoPlaceholderSemContato}"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <ItemsControl ItemsSource="{Binding Barras}"
+                          Margin="0,16,0,8"
+                          Visibility="{Binding Barras, Converter={StaticResource ConversorTemItens}}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="0,0,0,12">
                             <Grid>
-                                <TextBlock Text="{Binding Rotulo}" Style="{StaticResource EstiloRotuloSecundario}" />
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding Rotulo}"
+                                           Style="{StaticResource EstiloRotuloSecundario}"
+                                           TextWrapping="NoWrap"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding Valor}" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding Origem}" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
                                                Style="{StaticResource EstiloRotuloSecundario}" />
                                 </StackPanel>
                             </Grid>
                             <v:ControleBarraProgresso Height="6" Margin="0,6,0,0"
+                                                      AutomationProperties.Name="{Binding Rotulo}"
                                                       Fracao="{Binding Fracao}"
                                                       Tag="{Binding Tom}"
                                                       Style="{StaticResource EstiloBarraTom}" />
@@ -61,8 +140,10 @@
             <TextBlock Text="AÇÕES RÁPIDAS" FontSize="11" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,0,0,8" />
             <UniformGrid Columns="2" Margin="0,0,0,8">
                 <Button Style="{StaticResource EstiloBotao}" Content="Apagar tela" Margin="0,0,6,0"
+                        AutomationProperties.Name="Apagar tela"
                         Command="{Binding ApagarTelaCommand}" />
                 <Button Style="{StaticResource EstiloBotao}" Content="{Binding TextoAgentes}" Margin="6,0,0,0"
+                        AutomationProperties.Name="{Binding TextoAgentes}"
                         Command="{Binding AbrirAgentesCommand}" />
             </UniformGrid>
 
@@ -71,8 +152,11 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Perfil de energia" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource EstiloRotuloSecundario}" />
+                <TextBlock x:Name="RotuloPerfilEnergia" Text="Perfil de energia" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource EstiloRotuloSecundario}" />
                 <ComboBox Grid.Column="1"
+                          IsEnabled="{Binding PodeAlterarPerfil}"
+                          AutomationProperties.LabeledBy="{Binding ElementName=RotuloPerfilEnergia}"
+                          AutomationProperties.Name="Perfil de energia"
                           ItemsSource="{Binding Perfis}"
                           DisplayMemberPath="Nome"
                           SelectedValuePath="Id"
@@ -80,6 +164,7 @@
             </Grid>
 
             <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Abrir painel completo"
+                    AutomationProperties.Name="Abrir painel completo"
                     Command="{Binding AbrirPainelCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,10" Padding="14,10" />
 
             <TextBlock Text="{Binding AtualizadoTexto}" HorizontalAlignment="Center"

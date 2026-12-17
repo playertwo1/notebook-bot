@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using NotebookBot.Core.Seguranca;
 
 namespace NotebookBot.Core.Telegram.Painel;
 
@@ -13,7 +14,6 @@ public sealed class RepositorioPainelTelegram
     public const string NomeArquivo = "painel-telegram.json";
     private static readonly JsonSerializerOptions OpcoesJson = new() { WriteIndented = true };
 
-    private readonly string _caminhoDiretorio;
     private readonly string _caminhoArquivo;
     private readonly SemaphoreSlim _semaforo = new(1, 1);
     private EstadoCache? _cache;
@@ -21,7 +21,6 @@ public sealed class RepositorioPainelTelegram
     public RepositorioPainelTelegram(string caminhoDiretorio)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(caminhoDiretorio);
-        _caminhoDiretorio = caminhoDiretorio;
         _caminhoArquivo = Path.Combine(caminhoDiretorio, NomeArquivo);
     }
 
@@ -107,30 +106,13 @@ public sealed class RepositorioPainelTelegram
                 menus[chatId] = tela.ToString();
             }
 
-            Directory.CreateDirectory(_caminhoDiretorio);
             var persistido = new EstadoPainelPersistido { VersaoEsquema = 2, MensagensPorChat = mensagens, MenusPorChat = menus };
-            var json = JsonSerializer.Serialize(persistido, OpcoesJson);
-            var temporario = Path.Combine(_caminhoDiretorio, $".tmp-painel-{Guid.NewGuid():N}.json");
-            try
-            {
-                await using (var fluxo = new FileStream(temporario, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    var bytes = System.Text.Encoding.UTF8.GetBytes(json);
-                    await fluxo.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-                    await fluxo.FlushAsync(cancellationToken).ConfigureAwait(false);
-                    fluxo.Flush(flushToDisk: true);
-                }
-
-                File.Move(temporario, _caminhoArquivo, overwrite: true);
-                _cache = new EstadoCache(mensagens, menus);
-            }
-            finally
-            {
-                if (File.Exists(temporario))
-                {
-                    File.Delete(temporario);
-                }
-            }
+            await ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamenteAsync(
+                _caminhoArquivo,
+                persistido,
+                OpcoesJson,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            _cache = new EstadoCache(mensagens, menus);
         }
         finally
         {

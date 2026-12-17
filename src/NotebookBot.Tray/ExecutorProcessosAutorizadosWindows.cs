@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using NotebookBot.Core.Aplicativos;
+using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 
 namespace NotebookBot.Tray;
@@ -50,7 +51,6 @@ public sealed class ExecutorProcessosAutorizadosInstancia : IDisposable
     private const uint CodigoDbgTerminateProcess = 0x40010004;
     private const uint CodigoControlCExit = 0xC000013A;
     private const uint LimiteNtstatusErro = 0xC0000000;
-    private const int CodigoStillActive = 259;
 
     private readonly IAmbienteProcessosWindows _ambiente;
     private readonly IProvedorSistemaArquivosExecutavel? _sistemaArquivos;
@@ -909,7 +909,7 @@ internal sealed class ProcessoSistemaReal : IProcessoSistemaInspecionado
             return false;
         }
 
-        if (!OpenProcessToken(_handle, TokenQuery, out var tokenHandle))
+        if (!NativosEnergiaWindows.OpenProcessToken(_handle, TokenQuery, out var tokenHandle))
         {
             return false;
         }
@@ -1095,11 +1095,6 @@ internal sealed class ProcessoSistemaReal : IProcessoSistemaInspecionado
     [DllImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern uint WaitForSingleObject(SafeProcessHandle hHandle, uint dwMilliseconds);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool OpenProcessToken(SafeProcessHandle processHandle, uint desiredAccess, out SafeAccessTokenHandle tokenHandle);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
