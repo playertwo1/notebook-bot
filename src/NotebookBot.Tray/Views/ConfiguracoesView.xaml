@@ -51,16 +51,20 @@
                     <TextBlock Margin="0,4,0,6" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.TextoSolicitacaoPendente}" />
 
                     <WrapPanel Margin="0,0,0,8">
-                        <Button Style="{StaticResource EstiloBotao}" Content="Gerar código (5 min)" Click="AoGerarDesafioVinculoClick" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Confirmar vínculo" Click="AoConfirmarVinculoClick"
-                                IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Rejeitar" Click="AoRejeitarVinculoClick"
-                                IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Gerar código (5 min)"
+                                Command="{Binding GerarDesafioVinculoCommand}" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Confirmar vínculo"
+                                Command="{Binding ConfirmarVinculoCommand}" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Rejeitar"
+                                Command="{Binding RejeitarVinculoCommand}" />
                     </WrapPanel>
 
                     <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
-                        <PasswordBox x:Name="CaixaTokenBot" Width="260" Margin="0,0,8,0" VerticalContentAlignment="Center" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Rotacionar token" Click="AoRotacionarTokenClick" />
+                        <PasswordBox x:Name="CaixaTokenBot" Width="260" Margin="0,0,8,0" VerticalContentAlignment="Center"
+                                     IsEnabled="{Binding EstaExecutandoOperacaoVinculo, Converter={StaticResource ConversorBooleanoInverso}}" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Rotacionar token"
+                                Command="{Binding RotacionarTokenCommand}"
+                                CommandParameter="{Binding ElementName=CaixaTokenBot}" />
                     </StackPanel>
 
                     <TextBlock Margin="0,4,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.MensagemOperacaoVinculo}" />

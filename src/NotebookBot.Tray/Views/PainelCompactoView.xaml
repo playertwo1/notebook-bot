@@ -35,7 +35,73 @@
                         Command="{Binding AtualizarCommand}" VerticalAlignment="Top" />
             </Grid>
 
-            <ItemsControl ItemsSource="{Binding Barras}" Margin="0,16,0,8">
+            <Border Tag="{Binding TomMensagemAcao}"
+                    Style="{StaticResource EstiloBordaTom}"
+                    Background="{DynamicResource PincelSuperficie}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="10,8"
+                    Margin="0,12,0,0"
+                    Visibility="{Binding MostrarMensagemAcao, Converter={StaticResource ConversorVisibilidade}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding MensagemAcao}"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Foreground="{DynamicResource PincelTexto}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource EstiloBotao}"
+                            Content="Fechar"
+                            Command="{Binding DescartarMensagemCommand}"
+                            Margin="0"
+                            Padding="8,3"
+                            FontSize="11"
+                            VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <Border Background="{DynamicResource PincelSuperficie}"
+                    BorderBrush="{DynamicResource PincelBorda}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12"
+                    Margin="0,16,0,12"
+                    Visibility="{Binding MostrarCarregando, Converter={StaticResource ConversorVisibilidade}}">
+                <StackPanel>
+                    <TextBlock Text="Carregando dados do serviço..." FontWeight="SemiBold" />
+                    <ProgressBar IsIndeterminate="True"
+                                 Height="4"
+                                 Margin="0,8,0,0"
+                                 BorderThickness="0"
+                                 Background="{DynamicResource PincelBorda}"
+                                 Foreground="{DynamicResource PincelDestaque}" />
+                </StackPanel>
+            </Border>
+
+            <Border Tag="Vermelho"
+                    Style="{StaticResource EstiloBordaTom}"
+                    Background="{DynamicResource PincelSuperficie}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12"
+                    Margin="0,16,0,12"
+                    Visibility="{Binding MostrarPlaceholderSemContato, Converter={StaticResource ConversorVisibilidade}}">
+                <StackPanel>
+                    <TextBlock Text="Notebook sem contato" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding TextoPlaceholderSemContato}"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <ItemsControl ItemsSource="{Binding Barras}"
+                          Margin="0,16,0,8"
+                          Visibility="{Binding Barras, Converter={StaticResource ConversorTemItens}}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="0,0,0,12">
@@ -73,6 +139,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="Perfil de energia" VerticalAlignment="Center" Margin="0,0,12,0" Style="{StaticResource EstiloRotuloSecundario}" />
                 <ComboBox Grid.Column="1"
+                          IsEnabled="{Binding PodeAlterarPerfil}"
                           ItemsSource="{Binding Perfis}"
                           DisplayMemberPath="Nome"
                           SelectedValuePath="Id"

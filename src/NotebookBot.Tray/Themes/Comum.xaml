@@ -4,6 +4,7 @@
     <BooleanToVisibilityConverter x:Key="ConversorVisibilidade" />
     <v:ConversorNaoNuloVisibilidade x:Key="ConversorNaoNulo" />
     <v:ConversorVisibilidadeInversa x:Key="ConversorVisibilidadeInversa" />
+    <v:ConversorBooleanoInverso x:Key="ConversorBooleanoInverso" />
     <v:ConversorTemItens x:Key="ConversorTemItens" />
 
     <!-- Tons semanticos: o ViewModel informa o tom em Tag ("Destaque", "Azul", "Roxo", "Ambar", "Vermelho"). -->

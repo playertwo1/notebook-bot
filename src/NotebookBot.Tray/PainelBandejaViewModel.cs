@@ -366,6 +366,18 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
         });
     }
 
+    public void RegistrarMensagemOperacaoVinculo(string mensagemPtBr)
+    {
+        ArgumentNullException.ThrowIfNull(mensagemPtBr);
+
+        ExecutarNoContextoUi(() =>
+        {
+            MensagemOperacaoVinculo = SanitizadorLogSeguro.SanitizarTexto(mensagemPtBr);
+            _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
+            NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
+        });
+    }
+
     public void RegistrarResultadoOperacaoVinculo(ResultadoOperacaoVinculoIpc resultado)
     {
         ArgumentNullException.ThrowIfNull(resultado);

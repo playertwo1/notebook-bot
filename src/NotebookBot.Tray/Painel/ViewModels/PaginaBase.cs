@@ -27,14 +27,18 @@ public sealed record FaixaPagina(string Texto, string Tom, ComandoPagina? Comand
 /// Base das páginas da janela completa. Cada página recebe a fotografia do serviço e preenche suas coleções;
 /// a view genérica desenha cartões, gráficos, linhas, faixas e ações.
 /// </summary>
-public abstract class PaginaBase : ObservableObject
+public abstract class PaginaBase : ObservableObject, IDisposable
 {
+    private readonly List<RelayCommand> _comandosAcao = [];
+    private bool _disposed;
+
     protected PaginaBase(ContextoPainel contexto, string id, string titulo, string subtitulo)
     {
         Contexto = contexto ?? throw new ArgumentNullException(nameof(contexto));
         Id = id;
         Titulo = titulo;
         Subtitulo = subtitulo;
+        Contexto.ExecutandoAcaoAlterado += AoExecutandoAcaoAlterado;
     }
 
     protected ContextoPainel Contexto { get; }
@@ -60,6 +64,23 @@ public abstract class PaginaBase : ObservableObject
 
     public abstract void Atualizar(PainelServicoIpc painel);
 
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        Contexto.ExecutandoAcaoAlterado -= AoExecutandoAcaoAlterado;
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+    }
+
     protected void Limpar()
     {
         Acoes.Clear();
@@ -67,6 +88,7 @@ public abstract class PaginaBase : ObservableObject
         Cartoes.Clear();
         Graficos.Clear();
         Linhas.Clear();
+        _comandosAcao.Clear();
     }
 
     protected static IndicadorPainel? Indicador(PainelServicoIpc painel, string chave) =>
@@ -132,7 +154,7 @@ public abstract class PaginaBase : ObservableObject
     }
 
     protected ComandoPagina ComandoAcao(string texto, AcaoPainel acao, string? argumento = null, bool perigo = false) =>
-        new(texto, new RelayCommand(_ => Contexto.ExecutarAsync(acao, argumento)), perigo);
+        new(texto, CriarComandoAcao(_ => Contexto.ExecutarAsync(acao, argumento)), perigo);
 
     /// <summary>Ação que exige o diálogo de confirmação local antes de qualquer chamada ao serviço.</summary>
     protected ComandoPagina ComandoConfirmado(
@@ -142,7 +164,22 @@ public abstract class PaginaBase : ObservableObject
         string mensagem,
         string? argumento = null,
         bool perigo = true) =>
-        new(texto, new RelayCommand(_ => Contexto.ExecutarComConfirmacaoAsync(acao, argumento, titulo, mensagem)), perigo);
+        new(texto, CriarComandoAcao(_ => Contexto.ExecutarComConfirmacaoAsync(acao, argumento, titulo, mensagem)), perigo);
+
+    private RelayCommand CriarComandoAcao(Func<object?, Task> executar)
+    {
+        var comando = new RelayCommand(executar, () => !Contexto.EstaExecutandoAcao);
+        _comandosAcao.Add(comando);
+        return comando;
+    }
+
+    private void AoExecutandoAcaoAlterado(bool _) => Contexto.DespacharUi(() =>
+    {
+        foreach (var comando in _comandosAcao)
+        {
+            comando.AtualizarPodeExecutar();
+        }
+    });
 
     protected static LinhaPagina LinhaAviso(AvisoRecentePainel aviso) => new(
         aviso.NomePtBr,

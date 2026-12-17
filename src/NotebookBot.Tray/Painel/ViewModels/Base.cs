@@ -40,7 +40,15 @@ public sealed class RelayCommand : ICommand
 
     public bool CanExecute(object? parameter) => _podeExecutar?.Invoke() ?? true;
 
-    public void Execute(object? parameter) => _ = _executar(parameter);
+    public void Execute(object? parameter)
+    {
+        if (!CanExecute(parameter))
+        {
+            return;
+        }
+
+        _ = _executar(parameter);
+    }
 
     public void AtualizarPodeExecutar() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
 }

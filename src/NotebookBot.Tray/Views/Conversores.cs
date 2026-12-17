@@ -35,3 +35,13 @@ public sealed class ConversorVisibilidadeInversa : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
+
+/// <summary>Inverte um valor booleano (ex.: desabilitar entrada enquanto uma operação está em andamento).</summary>
+public sealed class ConversorBooleanoInverso : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is not true;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is not true;
+}

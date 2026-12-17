@@ -15,31 +15,50 @@ public sealed record OpcaoPerfil(string Id, string Nome);
 /// </summary>
 public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
 {
+    public static readonly TimeSpan DuracaoAutoLimpezaSucesso = TimeSpan.FromSeconds(5);
+
     private readonly ContextoPainel _contexto;
+    private readonly TimeSpan _duracaoAutoLimpezaSucesso;
+    private readonly RelayCommand _atualizarCommand;
+    private readonly RelayCommand _apagarTelaCommand;
+    private readonly RelayCommand _descartarMensagemCommand;
     private bool _visivel;
-    private bool _atualizando;
+    private bool _estaAtualizando;
+    private bool _estaExecutandoAcao;
     private bool _carregandoPerfis;
+    private bool _possuiLeituraAnterior;
     private bool _disposed;
+    private EstadoConexaoPainel _estadoConexao = EstadoConexaoPainel.CarregandoInicial;
     private string _nomeDispositivo = "Notebook Bot";
-    private string _estadoLinha = "Aguardando o serviço";
-    private string _tomEstado = Tons.Vermelho;
-    private string _atualizadoTexto = "Atualizado manualmente · —";
+    private string _estadoLinha = "Conectando ao serviço...";
+    private string _tomEstado = Tons.Neutro;
+    private string _atualizadoTexto = "Aguardando o primeiro sinal";
     private string _textoAgentes = "0 agentes ativos";
     private string? _perfilSelecionadoId;
-    private bool _semContato = true;
+    private NotificacaoStatusPainel? _notificacaoAcao;
+    private CancellationTokenSource? _ctsAutoLimpeza;
 
-    public PainelCompactoViewModel(ContextoPainel contexto)
+    public PainelCompactoViewModel(ContextoPainel contexto, TimeSpan? duracaoAutoLimpezaSucesso = null)
     {
         _contexto = contexto ?? throw new ArgumentNullException(nameof(contexto));
+        _duracaoAutoLimpezaSucesso = duracaoAutoLimpezaSucesso ?? DuracaoAutoLimpezaSucesso;
+        _estaExecutandoAcao = _contexto.EstaExecutandoAcao;
         Barras = new ObservableCollection<BarraPainel>();
         Perfis = new ObservableCollection<OpcaoPerfil>();
 
-        AtualizarCommand = new RelayCommand(_ => AtualizarAsync());
-        ApagarTelaCommand = new RelayCommand(_ => _contexto.ExecutarAsync(AcaoPainel.ApagarTela));
+        _atualizarCommand = new RelayCommand(_ => AtualizarAsync(), () => !EstaAtualizando && !_disposed);
+        _apagarTelaCommand = new RelayCommand(_ => _contexto.ExecutarAsync(AcaoPainel.ApagarTela), () => PodeExecutarAcaoOnline);
+        _descartarMensagemCommand = new RelayCommand(_ => { DescartarMensagem(); return Task.CompletedTask; });
+
+        AtualizarCommand = _atualizarCommand;
+        ApagarTelaCommand = _apagarTelaCommand;
+        DescartarMensagemCommand = _descartarMensagemCommand;
         AbrirPainelCommand = new RelayCommand(_ => { AbrirPainelSolicitado?.Invoke(null); return Task.CompletedTask; });
         AbrirAgentesCommand = new RelayCommand(_ => { AbrirPainelSolicitado?.Invoke("aplicativos"); return Task.CompletedTask; });
 
         _contexto.Cliente.PainelInvalidado += AoPainelInvalidado;
+        _contexto.MensagemAlterada += AoMensagemAlterada;
+        _contexto.ExecutandoAcaoAlterado += AoExecutandoAcaoAlterado;
         _contexto.AcaoConcluida += AoAcaoConcluida;
     }
 
@@ -57,6 +76,60 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     public ICommand AbrirPainelCommand { get; }
 
     public ICommand AbrirAgentesCommand { get; }
+
+    public ICommand DescartarMensagemCommand { get; }
+
+    public EstadoConexaoPainel EstadoConexao
+    {
+        get => _estadoConexao;
+        private set
+        {
+            if (Definir(ref _estadoConexao, value))
+            {
+                Notificar(nameof(CarregandoInicial));
+                Notificar(nameof(SemContato));
+                NotificarEstadoControles();
+            }
+        }
+    }
+
+    public bool CarregandoInicial => _estadoConexao == EstadoConexaoPainel.CarregandoInicial;
+
+    public bool SemContato => _estadoConexao == EstadoConexaoPainel.SemContato;
+
+    public bool EstaAtualizando
+    {
+        get => _estaAtualizando;
+        private set
+        {
+            if (Definir(ref _estaAtualizando, value))
+            {
+                NotificarEstadoControles();
+            }
+        }
+    }
+
+    public bool EstaExecutandoAcao
+    {
+        get => _estaExecutandoAcao;
+        private set
+        {
+            if (Definir(ref _estaExecutandoAcao, value))
+            {
+                NotificarEstadoControles();
+            }
+        }
+    }
+
+    public bool PodeExecutarAcaoOnline => !SemContato && !CarregandoInicial && !EstaAtualizando && !EstaExecutandoAcao && !_disposed;
+
+    public bool PodeAlterarPerfil => PodeExecutarAcaoOnline && Perfis.Count > 0;
+
+    public bool MostrarCarregando => Barras.Count == 0 && (CarregandoInicial || EstaAtualizando);
+
+    public bool MostrarPlaceholderSemContato => SemContato && Barras.Count == 0 && !EstaAtualizando;
+
+    public string TextoPlaceholderSemContato => "Sem contato com o serviço Notebook Bot. Verifique se o serviço está em execução e tente atualizar.";
 
     public string NomeDispositivo
     {
@@ -88,11 +161,25 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         private set => Definir(ref _textoAgentes, value);
     }
 
-    public bool SemContato
+    public NotificacaoStatusPainel? NotificacaoAcao
     {
-        get => _semContato;
-        private set => Definir(ref _semContato, value);
+        get => _notificacaoAcao;
+        private set
+        {
+            if (Definir(ref _notificacaoAcao, value))
+            {
+                Notificar(nameof(MensagemAcao));
+                Notificar(nameof(TomMensagemAcao));
+                Notificar(nameof(MostrarMensagemAcao));
+            }
+        }
     }
+
+    public string MensagemAcao => _notificacaoAcao?.MensagemPtBr ?? string.Empty;
+
+    public string TomMensagemAcao => _notificacaoAcao?.TomEstilo ?? Tons.Neutro;
+
+    public bool MostrarMensagemAcao => _notificacaoAcao is not null && !string.IsNullOrWhiteSpace(_notificacaoAcao.MensagemPtBr);
 
     public string? PerfilSelecionadoId
     {
@@ -106,10 +193,25 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
 
             _perfilSelecionadoId = value;
             Notificar();
-            if (!_carregandoPerfis && !string.IsNullOrWhiteSpace(value))
+            if (!_carregandoPerfis && PodeExecutarAcaoOnline && !string.IsNullOrWhiteSpace(value))
             {
-                _ = _contexto.ExecutarAsync(AcaoPainel.AplicarPerfil, value);
+                _ = AplicarPerfilSelecionadoAsync(value);
             }
+        }
+    }
+
+    public void DescartarMensagem()
+    {
+        CancelarAutoLimpeza();
+        var atual = _notificacaoAcao;
+        NotificacaoAcao = null;
+        if (atual?.Descartar is not null)
+        {
+            atual.Descartar();
+        }
+        else
+        {
+            _contexto.LimparMensagem();
         }
     }
 
@@ -125,26 +227,35 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     /// <summary>Atualiza a bandeja compacta. "manual" vale só para o botão de atualizar; as atualizações automáticas dizem "Atualizado às HH:mm".</summary>
     public async Task AtualizarAsync(bool manual = true)
     {
-        if (_atualizando || _disposed)
+        if (_estaAtualizando || _disposed)
         {
             return;
         }
 
-        _atualizando = true;
+        EstaAtualizando = true;
+        EstadoConexao = _possuiLeituraAnterior && Barras.Count > 0
+            ? EstadoConexaoPainel.Atualizando
+            : EstadoConexaoPainel.CarregandoInicial;
+        if (Barras.Count == 0)
+        {
+            EstadoLinha = "Conectando ao serviço...";
+            TomEstado = Tons.Neutro;
+        }
+
         try
         {
             var painel = await _contexto.ObterPainelAsync();
             if (painel is null)
             {
-                SemContato = true;
                 TomEstado = Tons.Vermelho;
                 EstadoLinha = "Sem contato com o serviço";
                 Barras.Clear();
                 AtualizadoTexto = TextoAtualizado(manual);
+                EstadoConexao = EstadoConexaoPainel.SemContato;
                 return;
             }
 
-            SemContato = false;
+            _possuiLeituraAnterior = true;
             NomeDispositivo = "Notebook Bot";
             TomEstado = painel.EstadoIcone == EstadoIconeBandeja.Alerta ? Tons.Ambar : Tons.Destaque;
             EstadoLinha = $"Conectado · {painel.NomeDispositivo}";
@@ -153,10 +264,12 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
             // Só agentes em estado ativo entram na contagem (AgentePainel.EstadoPtBr = "Em execução" quando ativo).
             TextoAgentes = $"{painel.Agentes.Count(a => a.EstadoPtBr == EstadoAgenteAtivo)} agentes ativos";
             AtualizadoTexto = TextoAtualizado(manual);
+            EstadoConexao = EstadoConexaoPainel.Conectado;
         }
         finally
         {
-            _atualizando = false;
+            EstaAtualizando = false;
+            NotificarEstadoControles();
         }
     }
 
@@ -176,9 +289,16 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        CancelarAutoLimpeza();
         _contexto.Cliente.PainelInvalidado -= AoPainelInvalidado;
+        _contexto.MensagemAlterada -= AoMensagemAlterada;
+        _contexto.ExecutandoAcaoAlterado -= AoExecutandoAcaoAlterado;
         _contexto.AcaoConcluida -= AoAcaoConcluida;
+        NotificarEstadoControles();
     }
+
+    private Task AplicarPerfilSelecionadoAsync(string perfilId) =>
+        _contexto.ExecutarAsync(AcaoPainel.AplicarPerfil, perfilId);
 
     private void PreencherBarras(PainelServicoIpc painel)
     {
@@ -246,4 +366,63 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
             _ = AtualizarAsync(manual: false);
         }
     });
+
+    private void AoExecutandoAcaoAlterado(bool executando) => _contexto.DespacharUi(() => EstaExecutandoAcao = executando);
+
+    private void AoMensagemAlterada(NotificacaoStatusPainel? notificacao) => _contexto.DespacharUi(() =>
+    {
+        CancelarAutoLimpeza();
+        NotificacaoAcao = notificacao;
+
+        if (notificacao is { Tom: TomNotificacaoPainel.Sucesso } && !_disposed && _duracaoAutoLimpezaSucesso > TimeSpan.Zero)
+        {
+            var cts = new CancellationTokenSource();
+            _ctsAutoLimpeza = cts;
+            _ = AutoLimparSucessoAsync(notificacao, cts.Token);
+        }
+    });
+
+    private async Task AutoLimparSucessoAsync(NotificacaoStatusPainel notificacao, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(_duracaoAutoLimpezaSucesso, cancellationToken).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested || _disposed)
+            {
+                return;
+            }
+
+            _contexto.DespacharUi(() =>
+            {
+                if (ReferenceEquals(_notificacaoAcao, notificacao))
+                {
+                    DescartarMensagem();
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Substituída ou descartada manualmente.
+        }
+    }
+
+    private void CancelarAutoLimpeza()
+    {
+        var anterior = Interlocked.Exchange(ref _ctsAutoLimpeza, null);
+        if (anterior is not null)
+        {
+            anterior.Cancel();
+            anterior.Dispose();
+        }
+    }
+
+    private void NotificarEstadoControles()
+    {
+        Notificar(nameof(PodeExecutarAcaoOnline));
+        Notificar(nameof(PodeAlterarPerfil));
+        Notificar(nameof(MostrarCarregando));
+        Notificar(nameof(MostrarPlaceholderSemContato));
+        _atualizarCommand.AtualizarPodeExecutar();
+        _apagarTelaCommand.AtualizarPodeExecutar();
+    }
 }
