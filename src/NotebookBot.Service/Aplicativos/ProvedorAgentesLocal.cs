@@ -20,25 +20,44 @@ public sealed class ProvedorAgentesLocal : IProvedorAgentes
     public async Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(
         CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<ProcessoAutorizadoEmExecucao> abertos;
-        IReadOnlyList<AplicativoSessaoAutorizado> naoVerificaveis = [];
-        bool sessaoDisponivel = true;
-        string? erroSessao = null;
-
         try
         {
             // Consulta que não consome a evidência de queda reservada ao ciclo de monitoramento.
             var snapshot = await _processos.ConsultarProcessosAutorizadosAsync(cancellationToken).ConfigureAwait(false);
-            abertos = snapshot.EmExecucao;
-            naoVerificaveis = snapshot.AplicativosNaoVerificaveis ?? [];
+            return MontarDiagnosticos(
+                snapshot.EmExecucao,
+                sessaoDisponivel: true,
+                erroSessao: null,
+                snapshot.AplicativosNaoVerificaveis ?? []);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            abertos = [];
-            sessaoDisponivel = false;
-            erroSessao = ex.Message;
+            return MontarDiagnosticos([], sessaoDisponivel: false, erroSessao: ex.Message, []);
         }
+    }
 
+    public Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(
+        SnapshotProcessosSessao snapshot,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyList<DiagnosticoAgente> resultado = MontarDiagnosticos(
+            snapshot.EmExecucao,
+            sessaoDisponivel: true,
+            erroSessao: null,
+            snapshot.AplicativosNaoVerificaveis ?? []);
+
+        return Task.FromResult(resultado);
+    }
+
+    private static List<DiagnosticoAgente> MontarDiagnosticos(
+        IReadOnlyList<ProcessoAutorizadoEmExecucao> abertos,
+        bool sessaoDisponivel,
+        string? erroSessao,
+        IReadOnlyList<AplicativoSessaoAutorizado> naoVerificaveis)
+    {
         var mapa = abertos
             .GroupBy(p => p.Aplicativo)
             .ToDictionary(g => g.Key, g => g.ToArray());
