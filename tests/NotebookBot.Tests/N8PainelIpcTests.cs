@@ -503,6 +503,18 @@ public sealed class N8PainelIpcTests
             CancellationToken cancellationToken = default)
             => Task.FromResult(new SerieHistorico(metrica, metrica.ToString(), "%", []));
 
+        public Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>> ObterSeriesAsync(
+            IReadOnlyCollection<MetricaHistorico> metricas,
+            DateTimeOffset inicioUtc,
+            DateTimeOffset fimUtc,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyDictionary<MetricaHistorico, SerieHistorico> resultado = metricas
+                .Distinct()
+                .ToDictionary(m => m, m => new SerieHistorico(m, m.ToString(), "%", []));
+            return Task.FromResult(resultado);
+        }
+
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(
             DateTimeOffset inicioUtc,
             DateTimeOffset fimUtc,
@@ -531,6 +543,21 @@ public sealed class N8PainelIpcTests
                 [],
                 [],
                 []));
+
+        public Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+            => Task.FromResult(new SeriePeriodo(
+                periodo,
+                relogio.AgoraUtc,
+                relogio.AgoraUtc,
+                "Hoje",
+                new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), [])));
+
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new ResumoEnergiaHoje(
+                relogio.AgoraUtc,
+                relogio.AgoraUtc,
+                new IndicadorHistorico("consumo_kwh", "Consumo da bateria no período", null, "kWh", OrigemValor.Indisponivel, null),
+                new IndicadorHistorico("custo_reais", "Custo estimado", null, "R$", OrigemValor.Indisponivel, null)));
     }
 
     private sealed class AgendamentosSimulados : IFonteAgendamentosPainel

@@ -33,7 +33,7 @@ public sealed class MontadorPainelServico
     private readonly Func<string> _nomeDispositivo;
     private readonly Action<string>? _registrarLog;
     private readonly object _travaCacheRelatorio = new();
-    private (DateTimeOffset ObtidoEmUtc, DateOnly Dia, RelatorioPeriodo Relatorio)? _cacheRelatorioHoje;
+    private (DateTimeOffset ObtidoEmUtc, DateOnly Dia, ResumoEnergiaHoje Resumo)? _cacheRelatorioHoje;
 
     public MontadorPainelServico(
         IRelogio relogio,
@@ -93,29 +93,30 @@ public sealed class MontadorPainelServico
             "eventos do histórico",
             t => _historico.ObterEventosAsync(agora.Subtract(JanelaAvisosRecentes), agora, t),
             ct);
-        var tarefaRelatorio = ObterRelatorioHojeAsync(agora, ct);
+        var tarefaRelatorio = ObterResumoEnergiaHojeAsync(agora, ct);
         var tarefaAgentes = TentarAsync("agentes", t => _aplicativos.ConsultarAgentesAsync(t), ct);
         var tarefaAplicativos = MontarAplicativosAsync(ct);
-        var tarefasSeries = MetricasSerie
-            .Select(m => (Metrica: m, Tarefa: TentarAsync(
-                $"série {m}",
-                t => _historico.ObterSerieAsync(m, agora.Subtract(JanelaSerie), agora, t),
-                ct)))
-            .ToArray();
+        var tarefaSeries = TentarAsync(
+            "séries da última hora",
+            t => _historico.ObterSeriesAsync(MetricasSerie, agora.Subtract(JanelaSerie), agora, t),
+            ct);
 
         var estadoTela = await AguardarOrcamentoAsync(tarefaTela, ct, cancellationToken);
         var estadoEnergia = await AguardarOrcamentoAsync(tarefaEnergia, ct, cancellationToken);
         var hibernacaoDisponivel = await AguardarOrcamentoAsync(tarefaHibernacao, ct, cancellationToken);
         var eventos = await AguardarOrcamentoAsync(tarefaEventos, ct, cancellationToken);
-        var relatorioHoje = await AguardarOrcamentoAsync(tarefaRelatorio, ct, cancellationToken);
+        var resumoEnergiaHoje = await AguardarOrcamentoAsync(tarefaRelatorio, ct, cancellationToken);
         var agentes = await AguardarOrcamentoAsync(tarefaAgentes, ct, cancellationToken);
         var aplicativos = await AguardarOrcamentoAsync(tarefaAplicativos, ct, cancellationToken)
             ?? AplicativosSemLeitura();
 
-        var series = new List<SeriePainel>();
-        foreach (var (metrica, tarefa) in tarefasSeries)
+        var seriesPorMetrica = await AguardarOrcamentoAsync(tarefaSeries, ct, cancellationToken);
+        var series = new List<SeriePainel>(MetricasSerie.Length);
+        foreach (var metrica in MetricasSerie)
         {
-            series.Add(MontarSeriePainel(metrica, agora, await AguardarOrcamentoAsync(tarefa, ct, cancellationToken)));
+            SerieHistorico? serie = null;
+            seriesPorMetrica?.TryGetValue(metrica, out serie);
+            series.Add(MontarSeriePainel(metrica, agora, serie));
         }
 
         var avisosRecentes = MontarAvisosRecentes(eventos);
@@ -138,7 +139,7 @@ public sealed class MontadorPainelServico
             ModoAutonomoAtivo: modoAutonomo,
             TelaApagada: estadoTela?.TelaApagada ?? false,
             EstadoTampaPtBr: MontarEstadoTampa(estadoEnergia),
-            Indicadores: MontarIndicadores(snapshot, relatorioHoje, hibernacaoDisponivel, estadoTela?.TelaApagada),
+            Indicadores: MontarIndicadores(snapshot, resumoEnergiaHoje, hibernacaoDisponivel, estadoTela?.TelaApagada),
             SeriesUltimaHora: series,
             Perfis: MontarPerfis(perfilAtivoId),
             Agendamentos: MontarAgendamentos(),
@@ -163,7 +164,7 @@ public sealed class MontadorPainelServico
         }
     }
 
-    private async Task<RelatorioPeriodo?> ObterRelatorioHojeAsync(DateTimeOffset agora, CancellationToken cancellationToken)
+    private async Task<ResumoEnergiaHoje?> ObterResumoEnergiaHojeAsync(DateTimeOffset agora, CancellationToken cancellationToken)
     {
         var dia = DateOnly.FromDateTime(agora.ToLocalTime().DateTime);
         lock (_travaCacheRelatorio)
@@ -172,24 +173,24 @@ public sealed class MontadorPainelServico
                 && cache.Dia == dia
                 && agora - cache.ObtidoEmUtc < TempoCacheRelatorioHoje)
             {
-                return cache.Relatorio;
+                return cache.Resumo;
             }
         }
 
-        var relatorio = await TentarAsync(
-            "relatório de hoje",
-            ct => _analitico.GerarRelatorioAsync(PeriodoRelatorio.Hoje, ct),
+        var resumo = await TentarAsync(
+            "resumo de energia de hoje",
+            ct => _analitico.ObterResumoEnergiaHojeAsync(ct),
             cancellationToken);
 
-        if (relatorio is not null)
+        if (resumo is not null)
         {
             lock (_travaCacheRelatorio)
             {
-                _cacheRelatorioHoje = (agora, dia, relatorio);
+                _cacheRelatorioHoje = (agora, dia, resumo);
             }
         }
 
-        return relatorio;
+        return resumo;
     }
 
     private static IReadOnlyList<AplicativoPainel> AplicativosSemLeitura()
@@ -314,7 +315,7 @@ public sealed class MontadorPainelServico
 
     private static IReadOnlyList<IndicadorPainel> MontarIndicadores(
         SnapshotSistema? snapshot,
-        RelatorioPeriodo? relatorioHoje,
+        ResumoEnergiaHoje? resumoEnergiaHoje,
         bool? hibernacaoDisponivel,
         bool? telaApagada)
     {
@@ -350,8 +351,8 @@ public sealed class MontadorPainelServico
             Telemetria(ContratoPainel.ChavePotencia, "Potência", "W", bateria?.ConsumoSistemaWatts, motivoSnapshot, v => v),
             Telemetria(ContratoPainel.ChaveSsdLivre, "SSD livre", "%", discoLivre, motivoSnapshot, v => v),
             Telemetria(ContratoPainel.ChaveSsdLivreGb, "SSD livre", "GB", desempenho?.DiscoLivreGb, motivoSnapshot, v => v),
-            Analitico(ContratoPainel.ChaveConsumoHojeKwh, "Consumo de hoje", "kWh", relatorioHoje, "consumo_kwh"),
-            Analitico(ContratoPainel.ChaveCustoHoje, "Custo de hoje", "R$", relatorioHoje, "custo_reais"),
+            Analitico(ContratoPainel.ChaveConsumoHojeKwh, "Consumo de hoje", "kWh", resumoEnergiaHoje?.ConsumoKwh),
+            Analitico(ContratoPainel.ChaveCustoHoje, "Custo de hoje", "R$", resumoEnergiaHoje?.CustoReais),
             Hibernacao(hibernacaoDisponivel),
             EstadoTela(telaApagada)
         ];
@@ -401,9 +402,8 @@ public sealed class MontadorPainelServico
     private static IndicadorPainel Indisponivel(string chave, string nome, string unidade, string motivo)
         => new(chave, nome, null, unidade, OrigemValor.Indisponivel, motivo);
 
-    private static IndicadorPainel Analitico(string chave, string nome, string unidade, RelatorioPeriodo? relatorio, string chaveRelatorio)
+    private static IndicadorPainel Analitico(string chave, string nome, string unidade, IndicadorHistorico? indicador)
     {
-        var indicador = relatorio?.Indicadores.FirstOrDefault(i => i.Chave == chaveRelatorio);
         if (indicador is null || indicador.Origem == OrigemValor.Indisponivel || indicador.Valor is null)
         {
             return Indisponivel(chave, nome, unidade, indicador?.ObservacaoPtBr ?? "Histórico de consumo indisponível.");

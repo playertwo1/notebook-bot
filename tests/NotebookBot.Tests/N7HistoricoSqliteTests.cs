@@ -429,6 +429,10 @@ public sealed class N7HistoricoSqliteTests
         public RepositorioHistoricoSqlite Repo { get; }
         public AnaliticoHistorico Analitico { get; }
 
-        public void Dispose() => ApagarPasta(Diretorio);
+        public void Dispose()
+        {
+            Repo.Dispose();
+            ApagarPasta(Diretorio);
+        }
     }
 }

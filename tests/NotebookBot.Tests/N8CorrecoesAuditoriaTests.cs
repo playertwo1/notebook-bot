@@ -743,6 +743,13 @@ public sealed class N8CorrecoesAuditoriaTests
         public Task<SerieHistorico> ObterSerieAsync(MetricaHistorico metrica, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("Histórico indisponível neste teste.");
 
+        public Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>> ObterSeriesAsync(
+            IReadOnlyCollection<MetricaHistorico> metricas,
+            DateTimeOffset inicioUtc,
+            DateTimeOffset fimUtc,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Histórico indisponível neste teste.");
+
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("Histórico indisponível neste teste.");
 
@@ -765,12 +772,35 @@ public sealed class N8CorrecoesAuditoriaTests
             Chamadas++;
             return Task.FromResult(new RelatorioPeriodo(periodo, relogio.AgoraUtc, relogio.AgoraUtc, "Hoje", [], [], []));
         }
+
+        public Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+        {
+            Chamadas++;
+            return Task.FromResult(new SeriePeriodo(periodo, relogio.AgoraUtc, relogio.AgoraUtc, "Hoje",
+                new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), [])));
+        }
+
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+        {
+            Chamadas++;
+            return Task.FromResult(new ResumoEnergiaHoje(
+                relogio.AgoraUtc,
+                relogio.AgoraUtc,
+                new IndicadorHistorico("consumo_kwh", "Consumo da bateria no período", null, "kWh", OrigemValor.Indisponivel, null),
+                new IndicadorHistorico("custo_reais", "Custo estimado", null, "R$", OrigemValor.Indisponivel, null)));
+        }
     }
 
     private sealed class AnaliticoCp8Falso : IAnaliticoHistorico
     {
         public Task<RelatorioPeriodo> GerarRelatorioAsync(PeriodoRelatorio periodo, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("Relatório indisponível neste teste.");
+
+        public Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Série indisponível neste teste.");
+
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Resumo de energia indisponível neste teste.");
     }
 
     private sealed class TelaCp8Falsa : IControleTela

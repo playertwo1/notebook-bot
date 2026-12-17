@@ -268,6 +268,24 @@ public sealed class N7GraficosExportacaoTests
             Consultas++;
             return Task.FromResult(relatorio with { Periodo = periodo });
         }
+
+        public Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+        {
+            Consultas++;
+            var serie = relatorio.Series.FirstOrDefault(s => s.Metrica == metrica)
+                ?? new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), []);
+            return Task.FromResult(new SeriePeriodo(periodo, relatorio.InicioUtc, relatorio.FimUtc, relatorio.TituloPtBr, serie));
+        }
+
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+        {
+            Consultas++;
+            var consumo = relatorio.Indicadores.FirstOrDefault(i => i.Chave == "consumo_kwh")
+                ?? new IndicadorHistorico("consumo_kwh", "Consumo da bateria no período", null, "kWh", OrigemValor.Indisponivel, null);
+            var custo = relatorio.Indicadores.FirstOrDefault(i => i.Chave == "custo_reais")
+                ?? new IndicadorHistorico("custo_reais", "Custo estimado", null, "R$", OrigemValor.Indisponivel, null);
+            return Task.FromResult(new ResumoEnergiaHoje(relatorio.InicioUtc, relatorio.FimUtc, consumo, custo));
+        }
     }
 
     /// <summary>Gateway real com dono vinculado, relógio falso, transporte simulado e pasta temporária.</summary>

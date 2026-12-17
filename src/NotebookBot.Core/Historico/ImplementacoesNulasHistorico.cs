@@ -17,6 +17,19 @@ public sealed class RepositorioHistoricoNulo : IRepositorioHistorico
     public Task<SerieHistorico> ObterSerieAsync(MetricaHistorico metrica, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
         => Task.FromResult(new SerieHistorico(metrica, metrica.ToString(), string.Empty, []));
 
+    public Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>> ObterSeriesAsync(
+        IReadOnlyCollection<MetricaHistorico> metricas,
+        DateTimeOffset inicioUtc,
+        DateTimeOffset fimUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(metricas);
+        IReadOnlyDictionary<MetricaHistorico, SerieHistorico> resultado = metricas
+            .Distinct()
+            .ToDictionary(m => m, m => new SerieHistorico(m, m.ToString(), string.Empty, []));
+        return Task.FromResult(resultado);
+    }
+
     public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<EventoHistorico>>([]);
 
