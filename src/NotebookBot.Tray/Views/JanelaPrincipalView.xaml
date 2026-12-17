@@ -45,6 +45,7 @@
                         <TextBlock Text="Apenas proprietário" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,8,0,0" />
                         <Button Style="{StaticResource EstiloBotao}"
                                 Content="Ocultar para a bandeja"
+                                AutomationProperties.Name="Ocultar para a bandeja"
                                 Command="{Binding OcultarCommand}"
                                 Margin="0,12,0,0" />
                     </StackPanel>
@@ -52,17 +53,18 @@
 
                 <ListBox ItemsSource="{Binding Paginas}"
                          SelectedItem="{Binding PaginaSelecionada, Mode=TwoWay}"
+                         AutomationProperties.Name="Navegação de páginas"
                          BorderThickness="0"
                          Background="Transparent"
                          ItemContainerStyle="{StaticResource EstiloItemMenu}">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{Binding Icone}"
-                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                           FontSize="15"
-                                           Width="28"
-                                           VerticalAlignment="Center" />
+                                <v:IconeDecorativo Text="{Binding Icone}"
+                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                   FontSize="15"
+                                                   Width="28"
+                                                   VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding Titulo}" VerticalAlignment="Center" />
                             </StackPanel>
                         </DataTemplate>
@@ -101,6 +103,7 @@
                     <Button Grid.Column="1"
                             Style="{StaticResource EstiloBotaoPrimario}"
                             Content="Tentar novamente"
+                            AutomationProperties.Name="Tentar novamente conectar ao serviço"
                             Command="{Binding TentarNovamenteCommand}"
                             VerticalAlignment="Center" />
                 </Grid>
@@ -142,6 +145,7 @@
                                    Margin="0,0,12,0" />
                         <Button Style="{StaticResource EstiloBotao}"
                                 Content="Atualizar"
+                                AutomationProperties.Name="Atualizar dados do painel"
                                 Command="{Binding AtualizarCommand}" />
                     </StackPanel>
                 </Grid>
@@ -179,6 +183,7 @@
                                    Margin="0,8,0,16" />
                         <Button Style="{StaticResource EstiloBotaoPrimario}"
                                 Content="Tentar novamente"
+                                AutomationProperties.Name="Tentar novamente carregar o painel"
                                 Command="{Binding TentarNovamenteCommand}"
                                 HorizontalAlignment="Center" />
                     </StackPanel>
