@@ -258,6 +258,9 @@ public sealed class GerenciadorAcoesEnergia : IDisposable
         }
     }
 
+    public Task<bool> ConsultarHibernacaoDisponivelAsync(CancellationToken cancellationToken = default) =>
+        HibernacaoDisponivelAsync(cancellationToken);
+
     private async Task<bool> HibernacaoDisponivelAsync(CancellationToken cancellationToken)
     {
         try
