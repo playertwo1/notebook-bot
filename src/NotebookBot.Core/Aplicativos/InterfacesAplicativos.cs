@@ -34,6 +34,15 @@ public interface IProvedorAgentes
 {
     Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(CancellationToken cancellationToken = default);
     Task<DiagnosticoAgente> ConsultarAgenteAsync(AplicativoSessaoAutorizado aplicativo, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Monta diagnósticos de agentes a partir de um snapshot de processos já coletado, evitando nova ida IPC.
+    /// A implementação padrão delega para <see cref="ConsultarAgentesAsync(CancellationToken)"/> para manter compatibilidade com fakes.
+    /// </summary>
+    Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(
+        SnapshotProcessosSessao snapshot,
+        CancellationToken cancellationToken = default)
+        => ConsultarAgentesAsync(cancellationToken);
 }
 
 /// <summary>

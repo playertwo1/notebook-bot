@@ -56,24 +56,8 @@ public sealed class RepositorioHeartbeatAvisos
         ArgumentNullException.ThrowIfNull(heartbeat);
         lock (_trava)
         {
-            var diretorio = Path.GetDirectoryName(_caminhoArquivo);
-            if (!string.IsNullOrWhiteSpace(diretorio))
-            {
-                Directory.CreateDirectory(diretorio);
-                FabricaAclArquivosWindows.GarantirDiretorioRestrito(diretorio);
-            }
-
-            var temporario = $"{_caminhoArquivo}.{Guid.NewGuid():N}.tmp";
             var bytes = JsonSerializer.SerializeToUtf8Bytes(heartbeat);
-            using (var fs = new FileStream(temporario, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            {
-                fs.Write(bytes, 0, bytes.Length);
-                fs.Flush(flushToDisk: true);
-            }
-
-            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(temporario);
-            File.Move(temporario, _caminhoArquivo, overwrite: true);
-            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo);
+            EscritorArquivoAtomicoRestrito.GravarAtomicamente(_caminhoArquivo, bytes);
         }
     }
 }

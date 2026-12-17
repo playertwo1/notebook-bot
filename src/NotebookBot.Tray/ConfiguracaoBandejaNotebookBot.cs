@@ -1,6 +1,5 @@
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Ipc;
@@ -65,8 +64,6 @@ public static class ConfiguracaoBandejaNotebookBot
         services.AddSingleton<IClientePainelBandeja, ClientePainelBandejaIpc>();
         services.AddTransient<MainWindow>();
 
-        // Painel N8: cliente IPC real é registrado pela camada IPC; sem ele, a interface mostra "sem conexão".
-        services.TryAddSingleton<IClientePainelBandeja, ClientePainelBandejaIndisponivel>();
         services.AddSingleton<ITemporizadorPainel, TemporizadorPainelWpf>();
         services.AddSingleton<IConfirmadorLocal, ConfirmadorLocalWpf>();
         services.AddSingleton(_ => new GerenciadorTemas(
