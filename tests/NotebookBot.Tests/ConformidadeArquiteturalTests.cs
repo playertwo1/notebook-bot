@@ -145,7 +145,7 @@ public sealed class ConformidadeArquiteturalTests
             if (string.Equals(relativo, "Seguranca/ArmazenamentoArquivoJsonAtomico.cs", StringComparison.OrdinalIgnoreCase))
             {
                 Assert.Equal(2, chamadasFileMove);
-                Assert.Equal(1, regexOverwrite.Matches(conteudoSemComentarios).Count);
+                Assert.Single(regexOverwrite.Matches(conteudoSemComentarios));
                 continue;
             }
 
