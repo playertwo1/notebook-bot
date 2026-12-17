@@ -179,7 +179,6 @@ public sealed class RepositorioEstadoAplicativos : IRepositorioEstadoAplicativos
 
     private void SalvarSemTrava(EstadoCatalogoAplicativos estado)
     {
-        var json = JsonSerializer.Serialize(estado, OpcoesJson);
-        EscritorArquivoAtomicoRestrito.GravarAtomicamente(_caminhoArquivo, json);
+        ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamente(_caminhoArquivo, estado, OpcoesJson);
     }
 }

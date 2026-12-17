@@ -21,7 +21,7 @@ public sealed class ConfiguracoesOfflineEFeedbackTests
     {
         var pasta = Path.Combine(Path.GetTempPath(), "nb-offline-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(pasta);
-        var executavel = Path.Combine(pasta, "app.exe");
+        var executavel = Path.Combine(pasta, "t3code.exe");
         await File.WriteAllBytesAsync(executavel, [0x4D, 0x5A]);
 
         try
@@ -396,7 +396,16 @@ public sealed class ConfiguracoesOfflineEFeedbackTests
         {
             _estado = new EstadoCatalogoAplicativos(
                 Versao: 1,
-                Aplicativos: [],
+                Aplicativos: CatalogoAplicativosAutorizados.Todos
+                    .Select(d => new ConfiguracaoAplicativoAutorizado(
+                        Aplicativo: d.Id,
+                        CaminhoExecutavelLocal: null,
+                        Favorito: false,
+                        IniciarComWindows: false,
+                        MonitorarRecuperacao: false,
+                        ExigirConfirmacaoFechamento: true,
+                        RestaurarAposReinicio: false))
+                    .ToArray(),
                 Grupos: [],
                 GrupoRestauracaoPosReinicio: null,
                 Agendamentos: [],

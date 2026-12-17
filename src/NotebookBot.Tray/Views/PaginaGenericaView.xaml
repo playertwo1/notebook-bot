@@ -35,6 +35,7 @@
                                 <TextBlock Text="{Binding Texto}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 <Button Grid.Column="1"
                                         Content="{Binding Comando.Texto}"
+                                        AutomationProperties.Name="{Binding Comando.Texto}"
                                         Command="{Binding Comando.Comando}"
                                         Visibility="{Binding Comando, Converter={StaticResource ConversorNaoNulo}}">
                                     <Button.Style>
@@ -63,6 +64,7 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <Button Content="{Binding Texto}"
+                                AutomationProperties.Name="{Binding Texto}"
                                 Command="{Binding Comando}">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
@@ -100,14 +102,14 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0"
-                                                   Text="{Binding Icone}"
-                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                                   FontSize="14"
-                                                   Foreground="{DynamicResource PincelTextoSecundario}"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,0,8,0"
-                                                   Visibility="{Binding Icone, Converter={StaticResource ConversorNaoNulo}}" />
+                                        <v:IconeDecorativo Grid.Column="0"
+                                                           Text="{Binding Icone}"
+                                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           FontSize="14"
+                                                           Foreground="{DynamicResource PincelTextoSecundario}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,8,0"
+                                                           Visibility="{Binding Icone, Converter={StaticResource ConversorNaoNulo}}" />
                                         <TextBlock Grid.Column="1"
                                                    Style="{StaticResource EstiloRotuloSecundario}"
                                                    Text="{Binding Titulo}"
@@ -144,6 +146,7 @@
                                 <TextBlock Style="{StaticResource EstiloValorGrande}" Text="{Binding Valor}" Margin="0,6,0,0" />
                                 <TextBlock Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Detalhe}" Margin="0,2,0,8" />
                                 <v:ControleGrafico Height="44"
+                                                   AutomationProperties.Name="{Binding Titulo}"
                                                    Valores="{Binding Serie}"
                                                    Unidade="%"
                                                    Tag="{Binding Tom}"
@@ -185,6 +188,7 @@
                                 </Grid>
                                 <v:ControleGrafico Height="210"
                                                    Margin="0,12,0,0"
+                                                   AutomationProperties.Name="{Binding Titulo}"
                                                    Valores="{Binding Valores}"
                                                    Instantes="{Binding Instantes}"
                                                    Unidade="{Binding Unidade}"
@@ -230,6 +234,7 @@
                                                VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="{Binding Primario.Texto}"
+                                                AutomationProperties.Name="{Binding Primario.Texto}"
                                                 Command="{Binding Primario.Comando}"
                                                 Visibility="{Binding Primario, Converter={StaticResource ConversorNaoNulo}}">
                                             <Button.Style>
@@ -244,6 +249,7 @@
                                             </Button.Style>
                                         </Button>
                                         <Button Content="{Binding Secundario.Texto}"
+                                                AutomationProperties.Name="{Binding Secundario.Texto}"
                                                 Command="{Binding Secundario.Comando}"
                                                 Visibility="{Binding Secundario, Converter={StaticResource ConversorNaoNulo}}">
                                             <Button.Style>

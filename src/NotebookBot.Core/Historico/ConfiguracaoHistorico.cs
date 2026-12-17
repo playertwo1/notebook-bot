@@ -62,8 +62,8 @@ public static class RepositorioConfiguracaoHistorico
     /// <summary>Grava a configuração de forma atômica: arquivo temporário com flush, depois troca. Lança IOException se falhar.</summary>
     public static void Salvar(string diretorioDados, OpcoesHistorico opcoes)
     {
-        ArgumentNullException.ThrowIfNull(opcoes);
         ArgumentException.ThrowIfNullOrWhiteSpace(diretorioDados);
+        ArgumentNullException.ThrowIfNull(opcoes);
 
         var caminho = CaminhoArquivo(diretorioDados);
         var dados = new ArquivoConfiguracaoHistorico
@@ -73,8 +73,7 @@ public static class RepositorioConfiguracaoHistorico
             IntervaloAmostragemSegundos = (int)opcoes.IntervaloAmostragem.TotalSeconds
         };
 
-        var json = JsonSerializer.Serialize(dados, OpcoesJson);
-        EscritorArquivoAtomicoRestrito.GravarAtomicamente(caminho, json);
+        ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamente(caminho, dados, OpcoesJson);
     }
 
     private sealed class ArquivoConfiguracaoHistorico

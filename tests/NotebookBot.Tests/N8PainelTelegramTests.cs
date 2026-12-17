@@ -340,6 +340,30 @@ public sealed class N8PainelTelegramTests
         var todos = Enum.GetValues<MenuPainelTelegram>().Select(CallbacksPainelTelegram.DadosDoMenu).ToList();
         todos.Add($"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoCancelarAgendamento}a1b2c3d4");
         todos.Add($"{RoteadorComandosTelegram.PrefixoAcaoPainel}fechar_app_navegador");
+        todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}relatorio_hoje");
+        todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}relatorio_7d");
+        todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}grafico_cpu_hoje");
+        todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}grafico_bateria_hoje");
+        todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}exportar_pdf_7d");
+        todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}exportar_csv_7d");
+
+        string[] acoesTela =
+        [
+            RoteadorComandosTelegram.AcaoAutonomoAtivar,
+            RoteadorComandosTelegram.AcaoAutonomoSair,
+            RoteadorComandosTelegram.AcaoTampaTomadaContinuar,
+            RoteadorComandosTelegram.AcaoTampaTomadaSuspender,
+            RoteadorComandosTelegram.AcaoTampaBateriaSuspender,
+            RoteadorComandosTelegram.AcaoTampaBateriaContinuar
+        ];
+
+        foreach (var acao in acoesTela)
+        {
+            todos.Add($"{RoteadorComandosTelegram.PrefixoAcaoPainel}{acao}");
+            todos.Add($"{RoteadorComandosTelegram.PrefixoConfirmacaoCallback}0123456789abcdef:{acao}");
+            Assert.True(acao.Length <= 32, acao);
+        }
+
         Assert.All(todos, d => Assert.True(Encoding.UTF8.GetByteCount(d) <= 64, d));
 
         // A ação de confirmação é guardada como texto de até 32 caracteres pelo gerenciador de confirmações.

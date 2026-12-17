@@ -219,11 +219,11 @@ public sealed class RepositorioControleUpdatesTelegram : IRepositorioControleUpd
                 .ThenBy(r => r.UpdateId)
                 .ToArray()
         };
-        var json = JsonSerializer.Serialize(modelo, OpcoesJson);
 
-        return EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+        return ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamenteAsync(
             _caminhoArquivo,
-            json,
+            modelo,
+            OpcoesJson,
             _sidCriador,
             cancellationToken);
     }
