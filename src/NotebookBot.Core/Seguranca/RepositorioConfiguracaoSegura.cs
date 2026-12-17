@@ -80,23 +80,11 @@ public sealed class RepositorioConfiguracaoSegura
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(_caminhoDiretorio, _sidCriador);
-
-            var caminhoTemporario = Path.Combine(_caminhoDiretorio, $".tmp-{Guid.NewGuid():N}.json");
-            try
-            {
-                await File.WriteAllTextAsync(caminhoTemporario, json, cancellationToken).ConfigureAwait(false);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, _sidCriador);
-                File.Move(caminhoTemporario, _caminhoArquivo, overwrite: true);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo, _sidCriador);
-            }
-            finally
-            {
-                if (File.Exists(caminhoTemporario))
-                {
-                    File.Delete(caminhoTemporario);
-                }
-            }
+            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+                _caminhoArquivo,
+                json,
+                _sidCriador,
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {
