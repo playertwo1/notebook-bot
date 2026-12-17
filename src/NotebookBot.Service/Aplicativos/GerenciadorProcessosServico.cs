@@ -1,6 +1,7 @@
 using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Ipc;
+using NotebookBot.Service.Ipc;
 
 namespace NotebookBot.Service.Aplicativos;
 
@@ -18,6 +19,17 @@ public sealed class GerenciadorProcessosServico : IGerenciadorProcessos
     private readonly Action<string>? _registrarLogSeguro;
     private readonly object _trava = new();
     private readonly List<EvidenciaSaidaProcessoAutorizado> _saidasPendentes = [];
+
+    public GerenciadorProcessosServico(
+        IEnviadorComandosSessaoIpc enviadorSessao,
+        IRelogio relogio,
+        Action<string>? registrarLogSeguro = null)
+        : this(
+            (enviadorSessao ?? throw new ArgumentNullException(nameof(enviadorSessao))).EnviarComandoSessaoAsync,
+            relogio,
+            registrarLogSeguro)
+    {
+    }
 
     public GerenciadorProcessosServico(
         Func<ComandoSessaoIpc, CancellationToken, Task<EventoSessaoIpc>> enviarComandoSessaoAsync,

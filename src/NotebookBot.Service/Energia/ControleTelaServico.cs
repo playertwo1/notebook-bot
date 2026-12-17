@@ -2,6 +2,7 @@ using NotebookBot.Core;
 using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Painel;
+using NotebookBot.Service.Ipc;
 
 namespace NotebookBot.Service.Energia;
 
@@ -23,6 +24,18 @@ public sealed class ControleTelaServico : IControleTela
     private int? _tempoVideoDcSegundos;
     private bool _suspensaoInibida;
     private string? _motivoInibicao;
+
+    public ControleTelaServico(
+        IEnviadorComandosSessaoIpc enviadorSessao,
+        IRelogio? relogio = null,
+        ISinalPainel? sinalPainel = null)
+        : this(
+            async (comando, ct) => await (enviadorSessao ?? throw new ArgumentNullException(nameof(enviadorSessao)))
+                .EnviarComandoSessaoAsync(comando, ct).ConfigureAwait(false),
+            relogio,
+            sinalPainel)
+    {
+    }
 
     public ControleTelaServico(
         Func<ComandoSessaoIpc, CancellationToken, Task<EventoSessaoIpc?>>? despacharIpcAsync = null,
