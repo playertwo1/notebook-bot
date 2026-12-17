@@ -122,14 +122,33 @@
             </Border>
 
             <Border Grid.Row="2"
+                    Tag="{Binding TomMensagemAcao}"
+                    Style="{StaticResource EstiloBordaTom}"
                     Background="{DynamicResource PincelSuperficie}"
-                    BorderBrush="{DynamicResource PincelBorda}"
                     BorderThickness="1"
                     CornerRadius="10"
                     Padding="14,8"
                     Margin="24,12,24,0"
-                    Visibility="{Binding MensagemAcao, Converter={StaticResource ConversorNaoNulo}}">
-                <TextBlock Text="{Binding MensagemAcao}" TextWrapping="Wrap" />
+                    Visibility="{Binding MostrarMensagemAcao, Converter={StaticResource ConversorVisibilidade}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding MensagemAcao}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,0" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource EstiloBotao}"
+                            Content="Fechar"
+                            AutomationProperties.Name="Fechar notificação"
+                            Command="{Binding DescartarMensagemCommand}"
+                            Margin="0"
+                            Padding="10,4"
+                            VerticalAlignment="Center" />
+                </Grid>
             </Border>
 
             <Grid Grid.Row="3" Margin="0,0,0,0">
@@ -160,6 +179,9 @@
                                     <DataTrigger Binding="{Binding EsmaecerPaginaAtual}" Value="True">
                                         <Setter Property="Opacity" Value="0.4" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding CarregandoInicial}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding SemPainelNenhum}" Value="True">
                                         <Setter Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
@@ -167,6 +189,28 @@
                             </Style>
                         </ContentControl.Style>
                     </ContentControl>
+
+                    <!-- Carregamento inicial antes da primeira leitura do serviço concluir. -->
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                MaxWidth="460"
+                                Visibility="{Binding CarregandoInicial, Converter={StaticResource ConversorVisibilidade}}">
+                        <TextBlock Text="Carregando dados do serviço..."
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="Conectando ao serviço Notebook Bot. Aguarde um instante."
+                                   Style="{StaticResource EstiloRotuloSecundario}"
+                                   TextAlignment="Center"
+                                   Margin="0,8,0,16" />
+                        <ProgressBar IsIndeterminate="True"
+                                     Width="220"
+                                     Height="4"
+                                     BorderThickness="0"
+                                     Background="{DynamicResource PincelBorda}"
+                                     Foreground="{DynamicResource PincelDestaque}"
+                                     HorizontalAlignment="Center" />
+                    </StackPanel>
 
                     <!-- Sem nenhum painel recebido (prancha 28): mensagem centralizada e Tentar novamente. -->
                     <StackPanel HorizontalAlignment="Center"

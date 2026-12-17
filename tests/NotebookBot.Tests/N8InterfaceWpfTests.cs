@@ -15,7 +15,10 @@ using System.Windows.Media;
 using System.Xml.Linq;
 using NotebookBot.Core;
 using NotebookBot.Core.Historico;
+using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Painel;
+using NotebookBot.Core.Telegram;
+using NotebookBot.Tray;
 using NotebookBot.Tray.Painel;
 using NotebookBot.Tray.Painel.ViewModels;
 using NotebookBot.Tray.Temas;
@@ -350,7 +353,7 @@ public sealed class N8InterfaceWpfTests
             Assert.Empty(textBlocksDeIcone);
         }
 
-        Assert.Equal(33, totalInterativos);
+        Assert.Equal(35, totalInterativos);
     }
 
     [Fact]
@@ -625,6 +628,289 @@ public sealed class N8InterfaceWpfTests
     }
 
     [Fact]
+    public async Task JanelaPrincipal_IniciaEmCarregandoInicial_SemPiscarSemContato_EDesabilitaAtualizarDuranteLeitura()
+    {
+        var primeiraLeitura = new TaskCompletionSource<PainelServicoIpc>();
+        var segundaLeitura = new TaskCompletionSource<PainelServicoIpc>();
+        var chamada = 0;
+        var cliente = new ClienteFalso(_ => ++chamada == 1 ? primeiraLeitura.Task : segundaLeitura.Task);
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso());
+
+        Assert.Equal(EstadoConexaoPainel.CarregandoInicial, janela.EstadoConexao);
+        Assert.True(janela.CarregandoInicial);
+        Assert.False(janela.SemContato);
+        Assert.False(janela.SemPainelNenhum);
+        Assert.True(janela.AtualizarCommand.CanExecute(null));
+
+        var tarefaInicial = janela.AtualizarAsync();
+        Assert.True(janela.EstaAtualizando);
+        Assert.Equal(EstadoConexaoPainel.CarregandoInicial, janela.EstadoConexao);
+        Assert.False(janela.SemPainelNenhum);
+        Assert.False(janela.AtualizarCommand.CanExecute(null));
+        Assert.False(janela.TentarNovamenteCommand.CanExecute(null));
+
+        primeiraLeitura.SetResult(CriarPainel());
+        await tarefaInicial;
+
+        Assert.Equal(EstadoConexaoPainel.Conectado, janela.EstadoConexao);
+        Assert.False(janela.CarregandoInicial);
+        Assert.False(janela.SemContato);
+        Assert.False(janela.EstaAtualizando);
+        Assert.True(janela.AtualizarCommand.CanExecute(null));
+
+        var tarefaAtualizacao = janela.AtualizarAsync();
+        Assert.Equal(EstadoConexaoPainel.Atualizando, janela.EstadoConexao);
+        Assert.True(janela.EstaAtualizando);
+        Assert.False(janela.AtualizarCommand.CanExecute(null));
+
+        segundaLeitura.SetResult(CriarPainel());
+        await tarefaAtualizacao;
+
+        Assert.Equal(EstadoConexaoPainel.Conectado, janela.EstadoConexao);
+        Assert.False(janela.EstaAtualizando);
+        Assert.True(janela.AtualizarCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task NotificacoesEstruturadas_JanelaPrincipal_AplicaTomDescarteEAutoLimpezaDeSucesso()
+    {
+        var aceitar = false;
+        var cliente = new ClienteFalso(
+            executar: (s, _) => Task.FromResult(new ResultadoAcaoPainelIpc(
+                s.IdSolicitacao,
+                aceitar,
+                aceitar ? "Ação executada com sucesso." : "Falha simulada no serviço.")));
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), new ConfirmadorFalso(false));
+        var temas = new GerenciadorTemas(Path.Combine(Path.GetTempPath(), "nb-n8-" + Guid.NewGuid().ToString("N"), "bandeja.json"));
+        using var janela = new JanelaPrincipalViewModel(
+            contexto,
+            new TemporizadorFalso(),
+            temas,
+            null,
+            null,
+            duracaoAutoLimpezaSucesso: TimeSpan.FromMilliseconds(40));
+
+        await contexto.ExecutarAsync(AcaoPainel.ApagarTela);
+        Assert.True(janela.MostrarMensagemAcao);
+        Assert.Equal(TomNotificacaoPainel.Erro, janela.NotificacaoAcao?.Tom);
+        Assert.Equal(Tons.Vermelho, janela.TomMensagemAcao);
+        Assert.Equal("Falha simulada no serviço.", janela.MensagemAcao);
+
+        await Task.Delay(80);
+        Assert.True(janela.MostrarMensagemAcao);
+
+        janela.DescartarMensagemCommand.Execute(null);
+        Assert.False(janela.MostrarMensagemAcao);
+        Assert.Equal(string.Empty, janela.MensagemAcao);
+
+        await contexto.ExecutarComConfirmacaoAsync(AcaoPainel.IniciarDesligamento, null, "Desligar", "Confirmar?");
+        Assert.Equal(TomNotificacaoPainel.Aviso, janela.NotificacaoAcao?.Tom);
+        Assert.Equal(Tons.Ambar, janela.TomMensagemAcao);
+
+        aceitar = true;
+        await contexto.ExecutarAsync(AcaoPainel.ApagarTela);
+        Assert.Equal(TomNotificacaoPainel.Sucesso, janela.NotificacaoAcao?.Tom);
+        Assert.Equal(Tons.Destaque, janela.TomMensagemAcao);
+
+        var limite = DateTime.UtcNow.AddSeconds(2);
+        while (janela.MostrarMensagemAcao && DateTime.UtcNow < limite)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.False(janela.MostrarMensagemAcao);
+    }
+
+    [Fact]
+    public async Task PainelCompacto_MostraBannerDeErro_PlaceholderOffline_EDesabilitaControlesQuandoSemContatoOuAtualizando()
+    {
+        var falharPainel = false;
+        var leituraPendente = new TaskCompletionSource<PainelServicoIpc>();
+        var usarPendente = true;
+        var cliente = new ClienteFalso(
+            obter: _ =>
+            {
+                if (usarPendente)
+                {
+                    return leituraPendente.Task;
+                }
+
+                return falharPainel
+                    ? Task.FromException<PainelServicoIpc>(new IOException("pipe indisponível"))
+                    : Task.FromResult(CriarPainel());
+            },
+            executar: (s, _) => Task.FromResult(new ResultadoAcaoPainelIpc(s.IdSolicitacao, false, "Falha ao executar ação rápida.")));
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), new ConfirmadorFalso(false));
+        using var compacto = new PainelCompactoViewModel(contexto);
+
+        Assert.Equal(EstadoConexaoPainel.CarregandoInicial, compacto.EstadoConexao);
+        Assert.True(compacto.MostrarCarregando);
+        Assert.False(compacto.MostrarPlaceholderSemContato);
+        Assert.False(compacto.ApagarTelaCommand.CanExecute(null));
+        Assert.False(compacto.PodeAlterarPerfil);
+
+        var tarefa = compacto.AtualizarAsync();
+        Assert.True(compacto.EstaAtualizando);
+        Assert.False(compacto.AtualizarCommand.CanExecute(null));
+        Assert.False(compacto.ApagarTelaCommand.CanExecute(null));
+        Assert.False(compacto.PodeAlterarPerfil);
+
+        leituraPendente.SetResult(CriarPainel());
+        await tarefa;
+
+        Assert.Equal(EstadoConexaoPainel.Conectado, compacto.EstadoConexao);
+        Assert.False(compacto.EstaAtualizando);
+        Assert.True(compacto.AtualizarCommand.CanExecute(null));
+        Assert.True(compacto.ApagarTelaCommand.CanExecute(null));
+        Assert.True(compacto.PodeAlterarPerfil);
+        Assert.False(compacto.MostrarPlaceholderSemContato);
+
+        await contexto.ExecutarAsync(AcaoPainel.ApagarTela);
+        Assert.True(compacto.MostrarMensagemAcao);
+        Assert.Equal(TomNotificacaoPainel.Erro, compacto.NotificacaoAcao?.Tom);
+        Assert.Equal("Falha ao executar ação rápida.", compacto.MensagemAcao);
+
+        compacto.DescartarMensagemCommand.Execute(null);
+        Assert.False(compacto.MostrarMensagemAcao);
+
+        usarPendente = false;
+        falharPainel = true;
+        await compacto.AtualizarAsync();
+
+        Assert.Equal(EstadoConexaoPainel.SemContato, compacto.EstadoConexao);
+        Assert.True(compacto.SemContato);
+        Assert.Empty(compacto.Barras);
+        Assert.True(compacto.MostrarPlaceholderSemContato);
+        Assert.False(compacto.ApagarTelaCommand.CanExecute(null));
+        Assert.False(compacto.PodeAlterarPerfil);
+
+        var chamadasAntes = cliente.Solicitacoes.Count;
+        compacto.PerfilSelecionadoId = "desempenho";
+        Assert.Equal(chamadasAntes, cliente.Solicitacoes.Count);
+    }
+
+    [Fact]
+    public async Task PaginaAutomacoes_CancelarAgendamento_ExigeConfirmacaoLocalAntesDeEnviarIpc()
+    {
+        var agendamento = new AgendamentoPainel("ag-1", "Desligar às 23:00", InicioUtc.AddHours(2), "Agendado", Cancelavel: true);
+        var cliente = new ClienteFalso(_ => Task.FromResult(CriarPainel(agendamentos: [agendamento])));
+
+        var confirmadorNegado = new ConfirmadorFalso(resposta: false);
+        var (janelaNegada, _) = CriarJanela(cliente, new TemporizadorFalso(), confirmadorNegado);
+        await janelaNegada.AtualizarAsync();
+
+        var automacoesNegada = janelaNegada.Paginas.Single(p => p.Id == "automacoes");
+        var cancelarNegado = Assert.Single(automacoesNegada.Linhas).Primario;
+        Assert.NotNull(cancelarNegado);
+        cancelarNegado!.Comando.Execute(null);
+
+        Assert.Equal(1, confirmadorNegado.Perguntas);
+        Assert.Empty(cliente.Solicitacoes);
+        Assert.Equal(TomNotificacaoPainel.Aviso, janelaNegada.NotificacaoAcao?.Tom);
+
+        var confirmadorAceito = new ConfirmadorFalso(resposta: true);
+        var (janelaAceita, _) = CriarJanela(cliente, new TemporizadorFalso(), confirmadorAceito);
+        await janelaAceita.AtualizarAsync();
+
+        var automacoesAceita = janelaAceita.Paginas.Single(p => p.Id == "automacoes");
+        var cancelarAceito = Assert.Single(automacoesAceita.Linhas).Primario;
+        Assert.NotNull(cancelarAceito);
+        cancelarAceito!.Comando.Execute(null);
+
+        Assert.Equal(1, confirmadorAceito.Perguntas);
+        var solicitacao = Assert.Single(cliente.Solicitacoes);
+        Assert.Equal(AcaoPainel.CancelarAgendamento, solicitacao.Acao);
+        Assert.Equal("ag-1", solicitacao.Argumento);
+        Assert.True(solicitacao.ConfirmadoLocalmente);
+    }
+
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(TimeoutException))]
+    [InlineData(typeof(OperationCanceledException))]
+    [InlineData(typeof(InvalidOperationException))]
+    public async Task Configuracoes_OperacoesVinculoOfflineOuFalha_NaoLancaEAtualizaMensagemOperacaoVinculo(Type tipoExcecao)
+    {
+        Exception CriarErro() => (Exception)Activator.CreateInstance(tipoExcecao, "falha ipc simulada")!;
+        var relogio = new RelogioFalso(InicioUtc);
+        var vinculo = new PainelBandejaViewModel(relogio);
+        vinculo.AtualizarStatusVinculo(new StatusVinculoIpc(
+            PossuiTokenConfigurado: true,
+            BotId: 999,
+            BotUsername: "notebook_bot",
+            PossuiProprietarioVinculado: false,
+            ProprietarioUserId: null,
+            ProprietarioUsername: null,
+            VersaoSessao: 1,
+            PossuiDesafioAtivo: true,
+            DesafioExpiraEmUtc: InicioUtc.AddMinutes(5),
+            SolicitacaoPendente: new SolicitacaoVinculoPendente(Guid.NewGuid(), 123456, "usuario", "Usuario", InicioUtc, InicioUtc.AddMinutes(5), EhTrocaProprietario: false)));
+
+        var clienteVinculo = new ClienteVinculoFalso(
+            gerar: _ => Task.FromException<DesafioVinculoGeradoIpc>(CriarErro()),
+            confirmar: (_, _, _) => Task.FromException<ResultadoOperacaoVinculoIpc>(CriarErro()),
+            rejeitar: (_, _) => Task.FromException<ResultadoOperacaoVinculoIpc>(CriarErro()),
+            rotacionar: (_, _) => Task.FromException<ResultadoOperacaoVinculoIpc>(CriarErro()));
+        var contexto = new ContextoPainel(new ClienteFalso(), relogio, new ConfirmadorFalso(false));
+        var temas = new GerenciadorTemas(Path.Combine(Path.GetTempPath(), "nb-n8-" + Guid.NewGuid().ToString("N"), "bandeja.json"));
+        using var pagina = new PaginaConfiguracoesViewModel(contexto, temas, vinculo, clienteVinculo);
+
+        Assert.False(await pagina.GerarDesafioVinculoAsync());
+        Assert.Contains("Não foi possível gerar o código de vínculo", vinculo.MensagemOperacaoVinculo);
+
+        Assert.False(await pagina.ConfirmarVinculoAsync());
+        Assert.Contains("Não foi possível confirmar o vínculo do Telegram", vinculo.MensagemOperacaoVinculo);
+
+        Assert.False(await pagina.RejeitarVinculoAsync());
+        Assert.Contains("Não foi possível rejeitar a solicitação de vínculo", vinculo.MensagemOperacaoVinculo);
+
+        var entradaLimpa = false;
+        Assert.False(await pagina.RotacionarTokenAsync("123456:TOKEN_SECRETO_TESTE", () => entradaLimpa = true));
+        Assert.False(entradaLimpa);
+        Assert.Contains("Não foi possível rotacionar o token do bot", vinculo.MensagemOperacaoVinculo);
+        Assert.DoesNotContain("TOKEN_SECRETO_TESTE", vinculo.MensagemOperacaoVinculo);
+        Assert.False(pagina.EstaExecutandoOperacaoVinculo);
+    }
+
+    [Fact]
+    public async Task Configuracoes_RotacionarToken_ValidaVazioMantemNaFalhaELimpaSomenteNoSucesso()
+    {
+        var relogio = new RelogioFalso(InicioUtc);
+        var vinculo = new PainelBandejaViewModel(relogio);
+        var chamadasRotacao = 0;
+        var retornarSucesso = false;
+        var clienteVinculo = new ClienteVinculoFalso(
+            rotacionar: (_, _) =>
+            {
+                chamadasRotacao++;
+                var resultado = new ResultadoOperacaoVinculoIpc(retornarSucesso, retornarSucesso ? "Token atualizado." : "Token rejeitado pelo serviço.", null);
+                vinculo.RegistrarResultadoOperacaoVinculo(resultado);
+                return Task.FromResult(resultado);
+            });
+        var contexto = new ContextoPainel(new ClienteFalso(), relogio, new ConfirmadorFalso(false));
+        var temas = new GerenciadorTemas(Path.Combine(Path.GetTempPath(), "nb-n8-" + Guid.NewGuid().ToString("N"), "bandeja.json"));
+        using var pagina = new PaginaConfiguracoesViewModel(contexto, temas, vinculo, clienteVinculo);
+
+        var entradaLimpa = false;
+        Assert.False(await pagina.RotacionarTokenAsync("   ", () => entradaLimpa = true));
+        Assert.Equal(0, chamadasRotacao);
+        Assert.False(entradaLimpa);
+        Assert.Equal("Informe o novo token do bot antes de rotacionar.", vinculo.MensagemOperacaoVinculo);
+
+        retornarSucesso = false;
+        Assert.False(await pagina.RotacionarTokenAsync("123456:TOKEN_INVALIDO", () => entradaLimpa = true));
+        Assert.Equal(1, chamadasRotacao);
+        Assert.False(entradaLimpa);
+        Assert.Equal("Token rejeitado pelo serviço.", vinculo.MensagemOperacaoVinculo);
+
+        retornarSucesso = true;
+        Assert.True(await pagina.RotacionarTokenAsync("123456:TOKEN_VALIDO", () => entradaLimpa = true));
+        Assert.Equal(2, chamadasRotacao);
+        Assert.True(entradaLimpa);
+        Assert.Equal("Token atualizado.", vinculo.MensagemOperacaoVinculo);
+    }
+
+    [Fact]
     public void VisaoGeral_UsaGradeDeDuasColunasEOutrasPaginasUsamTres()
     {
         var (janela, _) = CriarJanela(new ClienteFalso(), new TemporizadorFalso());
@@ -733,6 +1019,7 @@ public sealed class N8InterfaceWpfTests
         ContagemEnergiaPainel? contagem = null,
         IEnumerable<IndicadorPainel>? adicionais = null,
         IReadOnlyList<SeriePainel>? series = null,
+        IReadOnlyList<AgendamentoPainel>? agendamentos = null,
         IReadOnlyList<AplicativoPainel>? aplicativos = null,
         IReadOnlyList<AgentePainel>? agentes = null)
     {
@@ -760,7 +1047,7 @@ public sealed class N8InterfaceWpfTests
             Indicadores: indicadores,
             SeriesUltimaHora: series ?? Array.Empty<SeriePainel>(),
             Perfis: [new PerfilPainel("equilibrado", "Equilibrado", "Adapta consumo", true)],
-            Agendamentos: Array.Empty<AgendamentoPainel>(),
+            Agendamentos: agendamentos ?? Array.Empty<AgendamentoPainel>(),
             AvisosRecentes: Array.Empty<AvisoRecentePainel>(),
             Aplicativos: aplicativos ?? Array.Empty<AplicativoPainel>(),
             Agentes: agentes ?? Array.Empty<AgentePainel>(),
@@ -886,10 +1173,14 @@ public sealed class N8InterfaceWpfTests
     private sealed class ClienteFalso : IClientePainelBandeja
     {
         private readonly Func<CancellationToken, Task<PainelServicoIpc>> _obter;
+        private readonly Func<SolicitacaoAcaoPainelIpc, CancellationToken, Task<ResultadoAcaoPainelIpc>> _executar;
 
-        public ClienteFalso(Func<CancellationToken, Task<PainelServicoIpc>>? obter = null)
+        public ClienteFalso(
+            Func<CancellationToken, Task<PainelServicoIpc>>? obter = null,
+            Func<SolicitacaoAcaoPainelIpc, CancellationToken, Task<ResultadoAcaoPainelIpc>>? executar = null)
         {
             _obter = obter ?? (ct => Task.FromResult(CriarPainel()));
+            _executar = executar ?? ((solicitacao, _) => Task.FromResult(new ResultadoAcaoPainelIpc(solicitacao.IdSolicitacao, true, "Ação de teste aceita.")));
         }
 
         public int ChamadasObter { get; private set; }
@@ -909,8 +1200,48 @@ public sealed class N8InterfaceWpfTests
         public Task<ResultadoAcaoPainelIpc> ExecutarAcaoAsync(SolicitacaoAcaoPainelIpc solicitacao, CancellationToken cancellationToken)
         {
             Solicitacoes.Add(solicitacao);
-            return Task.FromResult(new ResultadoAcaoPainelIpc(solicitacao.IdSolicitacao, true, "Ação de teste aceita."));
+            return _executar(solicitacao, cancellationToken);
         }
+    }
+
+    private sealed class ClienteVinculoFalso : IClienteVinculoTelegramBandeja
+    {
+        private readonly Func<CancellationToken, Task<DesafioVinculoGeradoIpc>>? _gerar;
+        private readonly Func<Guid, long, CancellationToken, Task<ResultadoOperacaoVinculoIpc>>? _confirmar;
+        private readonly Func<Guid, CancellationToken, Task<ResultadoOperacaoVinculoIpc>>? _rejeitar;
+        private readonly Func<string, CancellationToken, Task<ResultadoOperacaoVinculoIpc>>? _rotacionar;
+
+        public ClienteVinculoFalso(
+            Func<CancellationToken, Task<DesafioVinculoGeradoIpc>>? gerar = null,
+            Func<Guid, long, CancellationToken, Task<ResultadoOperacaoVinculoIpc>>? confirmar = null,
+            Func<Guid, CancellationToken, Task<ResultadoOperacaoVinculoIpc>>? rejeitar = null,
+            Func<string, CancellationToken, Task<ResultadoOperacaoVinculoIpc>>? rotacionar = null)
+        {
+            _gerar = gerar;
+            _confirmar = confirmar;
+            _rejeitar = rejeitar;
+            _rotacionar = rotacionar;
+        }
+
+        public Task<DesafioVinculoGeradoIpc> GerarDesafioVinculoAsync(bool ehTrocaProprietario, CancellationToken cancellationToken) =>
+            _gerar is not null
+                ? _gerar(cancellationToken)
+                : Task.FromResult(new DesafioVinculoGeradoIpc("ABC123", InicioUtc, InicioUtc.AddMinutes(5), ehTrocaProprietario));
+
+        public Task<ResultadoOperacaoVinculoIpc> ConfirmarVinculoAsync(Guid solicitacaoId, long userIdEsperado, CancellationToken cancellationToken) =>
+            _confirmar is not null
+                ? _confirmar(solicitacaoId, userIdEsperado, cancellationToken)
+                : Task.FromResult(new ResultadoOperacaoVinculoIpc(true, "Confirmado.", null));
+
+        public Task<ResultadoOperacaoVinculoIpc> RejeitarVinculoAsync(Guid solicitacaoId, CancellationToken cancellationToken) =>
+            _rejeitar is not null
+                ? _rejeitar(solicitacaoId, cancellationToken)
+                : Task.FromResult(new ResultadoOperacaoVinculoIpc(true, "Rejeitado.", null));
+
+        public Task<ResultadoOperacaoVinculoIpc> RotacionarTokenAsync(string novoTokenBot, CancellationToken cancellationToken) =>
+            _rotacionar is not null
+                ? _rotacionar(novoTokenBot, cancellationToken)
+                : Task.FromResult(new ResultadoOperacaoVinculoIpc(true, "Token atualizado.", null));
     }
 
     private sealed class ConfirmadorFalso : IConfirmadorLocal

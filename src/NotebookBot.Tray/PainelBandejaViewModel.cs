@@ -413,6 +413,8 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
 
     public void RegistrarMensagemOperacaoVinculo(string mensagemPtBr, bool ehErro = false)
     {
+        ArgumentNullException.ThrowIfNull(mensagemPtBr);
+
         var mensagemSegura = SanitizadorLogSeguro.SanitizarTexto(mensagemPtBr);
         ExecutarNoContextoUi(() =>
         {
