@@ -585,5 +585,27 @@ public sealed class PainelTelegramSubmenusLiveTests
             };
             return Task.FromResult(new RelatorioPeriodo(periodo, t0, t2, titulo, indicadores, series, []));
         }
+
+        public async Task<SeriePeriodo> ObterSeriePeriodoAsync(
+            PeriodoRelatorio periodo,
+            MetricaHistorico metrica,
+            CancellationToken cancellationToken = default)
+        {
+            var relatorio = await GerarRelatorioAsync(periodo, cancellationToken).ConfigureAwait(false);
+            var serie = relatorio.Series.FirstOrDefault(s => s.Metrica == metrica)
+                ?? new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), []);
+            return new SeriePeriodo(periodo, relatorio.InicioUtc, relatorio.FimUtc, relatorio.TituloPtBr, serie);
+        }
+
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+        {
+            var t0 = relogio.AgoraUtc.AddHours(-2);
+            var t2 = relogio.AgoraUtc;
+            return Task.FromResult(new ResumoEnergiaHoje(
+                t0,
+                t2,
+                new IndicadorHistorico("consumo_kwh", "Consumo da bateria no período", null, "kWh", OrigemValor.Indisponivel, null),
+                new IndicadorHistorico("custo_reais", "Custo estimado", null, "R$", OrigemValor.Indisponivel, null)));
+        }
     }
 }
