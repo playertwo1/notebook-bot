@@ -116,11 +116,14 @@ public sealed class GerenciadorTemas
         File.WriteAllText(_caminhoArquivo, JsonSerializer.Serialize(dados));
     }
 
-    /// <summary>Salva a escolha e aplica no destino padrão (Application.Resources no aplicativo).</summary>
+    /// <summary>Salva a escolha e aplica no destino padrão (Application.Resources no aplicativo), quando configurado.</summary>
     public void DefinirPreferencias(PreferenciasTema preferencias)
     {
         Salvar(preferencias);
-        Aplicar(_destinoPadrao ?? throw new InvalidOperationException("Destino de temas não configurado."), preferencias);
+        if (_destinoPadrao is not null)
+        {
+            Aplicar(_destinoPadrao, preferencias);
+        }
     }
 
     /// <summary>
