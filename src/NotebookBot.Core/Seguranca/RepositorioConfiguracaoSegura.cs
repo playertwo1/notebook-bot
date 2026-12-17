@@ -68,31 +68,6 @@ public sealed class RepositorioConfiguracaoSegura
         return ValidarESanitizar(configuracao);
     }
 
-    public async Task<ConfiguracaoSegurancaPersistida?> CarregarSeExistirAsync(CancellationToken cancellationToken = default)
-    {
-        await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (!File.Exists(_caminhoArquivo))
-            {
-                return null;
-            }
-
-            var json = await File.ReadAllTextAsync(_caminhoArquivo, cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return null;
-            }
-
-            var configuracao = JsonSerializer.Deserialize<ConfiguracaoSegurancaPersistida>(json, OpcoesJson);
-            return configuracao is null ? null : ValidarESanitizar(configuracao);
-        }
-        finally
-        {
-            _semaforo.Release();
-        }
-    }
-
     public async Task SalvarAsync(
         ConfiguracaoSegurancaPersistida configuracao,
         CancellationToken cancellationToken = default)
@@ -105,19 +80,10 @@ public sealed class RepositorioConfiguracaoSegura
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await EscritorArquivoAtomicoRestrito.EscreverTextoAsync(
+            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
                 _caminhoArquivo,
                 json,
-                new OpcoesEscritaAtomicaRestrita
-                {
-                    SidCriador = _sidCriador,
-                    UsarWriteThrough = false,
-                    ForcarFlushEmDisco = false,
-                    AplicarAclAntesDeMover = true,
-                    AplicarAclAposMover = true,
-                    LimparTemporarioEmCasoDeFalha = true,
-                    GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-", ".json")
-                },
+                _sidCriador,
                 cancellationToken).ConfigureAwait(false);
         }
         finally

@@ -177,18 +177,9 @@ public sealed class RepositorioEstadoAplicativos : IRepositorioEstadoAplicativos
         };
     }
 
-    private static readonly OpcoesEscritaAtomicaRestrita OpcoesEscrita = new()
-    {
-        UsarWriteThrough = false,
-        ForcarFlushEmDisco = false,
-        AplicarAclAntesDeMover = true,
-        AplicarAclAposMover = true,
-        LimparTemporarioEmCasoDeFalha = false
-    };
-
     private void SalvarSemTrava(EstadoCatalogoAplicativos estado)
     {
         var json = JsonSerializer.Serialize(estado, OpcoesJson);
-        EscritorArquivoAtomicoRestrito.EscreverTexto(_caminhoArquivo, json, OpcoesEscrita);
+        EscritorArquivoAtomicoRestrito.GravarAtomicamente(_caminhoArquivo, json);
     }
 }

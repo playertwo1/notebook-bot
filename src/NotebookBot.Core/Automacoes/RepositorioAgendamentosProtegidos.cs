@@ -146,18 +146,9 @@ public sealed class RepositorioAgendamentosProtegidos : IRepositorioAgendamentos
             Avisos = estado.Avisos ?? []
         };
 
-    private static readonly OpcoesEscritaAtomicaRestrita OpcoesEscrita = new()
-    {
-        UsarWriteThrough = true,
-        ForcarFlushEmDisco = true,
-        AplicarAclAntesDeMover = true,
-        AplicarAclAposMover = true,
-        LimparTemporarioEmCasoDeFalha = false
-    };
-
     private void SalvarSemTrava(EstadoAgendamentosProtegidos estado)
     {
         var json = JsonSerializer.Serialize(estado, OpcoesJson);
-        EscritorArquivoAtomicoRestrito.EscreverTexto(_caminhoArquivo, json, OpcoesEscrita);
+        EscritorArquivoAtomicoRestrito.GravarAtomicamente(_caminhoArquivo, json);
     }
 }

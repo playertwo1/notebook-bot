@@ -51,22 +51,13 @@ public sealed class RepositorioHeartbeatAvisos
         }
     }
 
-    private static readonly OpcoesEscritaAtomicaRestrita OpcoesEscrita = new()
-    {
-        UsarWriteThrough = true,
-        ForcarFlushEmDisco = true,
-        AplicarAclAntesDeMover = true,
-        AplicarAclAposMover = true,
-        LimparTemporarioEmCasoDeFalha = false
-    };
-
     public void Gravar(HeartbeatAvisos heartbeat)
     {
         ArgumentNullException.ThrowIfNull(heartbeat);
         lock (_trava)
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(heartbeat);
-            EscritorArquivoAtomicoRestrito.EscreverBytes(_caminhoArquivo, bytes, OpcoesEscrita);
+            EscritorArquivoAtomicoRestrito.GravarAtomicamente(_caminhoArquivo, bytes);
         }
     }
 }

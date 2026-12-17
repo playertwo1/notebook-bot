@@ -87,21 +87,11 @@ public sealed class RepositorioOffsetsTelegram : IRepositorioOffsetsTelegram
             };
             var json = JsonSerializer.Serialize(modelo, OpcoesJson);
 
-            await EscritorArquivoAtomicoRestrito.EscreverTextoAsync(
+            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
                 _caminhoArquivo,
                 json,
-                new OpcoesEscritaAtomicaRestrita
-                {
-                    SidCriador = _sidCriador,
-                    UsarWriteThrough = false,
-                    ForcarFlushEmDisco = false,
-                    AplicarAclAntesDeMover = true,
-                    AplicarAclAposMover = true,
-                    LimparTemporarioEmCasoDeFalha = true,
-                    GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-offsets-", ".json")
-                },
+                _sidCriador,
                 cancellationToken).ConfigureAwait(false);
-
             _cacheOffsets = novoMapa;
         }
         finally

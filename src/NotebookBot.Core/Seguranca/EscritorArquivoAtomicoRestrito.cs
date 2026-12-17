@@ -4,344 +4,151 @@ using System.Text;
 namespace NotebookBot.Core.Seguranca;
 
 /// <summary>
-/// Opções explícitas para escrita atômica de arquivo com ACL NTFS restrita.
+/// Persiste arquivos localmente de forma atômica com ACL NTFS restrita (LocalSystem + criador/proprietário),
+/// escrita durável (<see cref="FileOptions.WriteThrough"/> + <see cref="FileStream.Flush(bool)"/>) e limpeza
+/// garantida de arquivo temporário em caso de falha ou cancelamento.
 /// </summary>
-internal sealed record OpcoesEscritaAtomicaRestrita
+public static class EscritorArquivoAtomicoRestrito
 {
-    public static OpcoesEscritaAtomicaRestrita Padrao { get; } = new();
+    private const int TamanhoBuffer = 4096;
 
-    public SecurityIdentifier? SidCriador { get; init; }
-
-    public bool UsarWriteThrough { get; init; }
-
-    public bool ForcarFlushEmDisco { get; init; }
-
-    public bool AplicarAclAntesDeMover { get; init; } = true;
-
-    public bool AplicarAclAposMover { get; init; } = true;
-
-    public bool LimparTemporarioEmCasoDeFalha { get; init; } = true;
-
-    public Func<string, string>? GerarCaminhoTemporario { get; init; }
-
-    public static Func<string, string> FormatoTemporarioNoMesmoDiretorio(string prefixo, string sufixo)
+    /// <summary>
+    /// Grava <paramref name="conteudo"/> em <paramref name="caminhoArquivo"/> de forma atômica e com ACL NTFS restrita.
+    /// Não retém referências ao buffer fornecido pelo chamador.
+    /// </summary>
+    public static void GravarAtomicamente(
+        string caminhoArquivo,
+        ReadOnlySpan<byte> conteudo,
+        SecurityIdentifier? sidCriador = null)
     {
-        ArgumentNullException.ThrowIfNull(prefixo);
-        ArgumentNullException.ThrowIfNull(sufixo);
+        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoArquivo);
 
-        return caminhoDestino =>
-        {
-            var diretorio = Path.GetDirectoryName(caminhoDestino);
-            var nomeTemporario = $"{prefixo}{Guid.NewGuid():N}{sufixo}";
-            return string.IsNullOrWhiteSpace(diretorio)
-                ? nomeTemporario
-                : Path.Combine(diretorio, nomeTemporario);
-        };
-    }
+        var caminhoCompleto = Path.GetFullPath(caminhoArquivo);
+        GarantirDiretorioPaiRestrito(caminhoCompleto, sidCriador);
 
-    internal string ResolverCaminhoTemporario(string caminhoDestino)
-    {
-        var caminhoTemporario = GerarCaminhoTemporario is null
-            ? $"{caminhoDestino}.{Guid.NewGuid():N}.tmp"
-            : GerarCaminhoTemporario(caminhoDestino);
-
-        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoTemporario, nameof(GerarCaminhoTemporario));
-        return caminhoTemporario;
-    }
-}
-
-/// <summary>
-/// Operações de diretório, ACL NTFS e substituição atômica usadas pelo <see cref="EscritorArquivoAtomicoRestrito"/>.
-/// Em produção delega diretamente a <see cref="FabricaAclArquivosWindows"/> e <see cref="File.Move(string, string, bool)"/>.
-/// </summary>
-internal sealed record OperacoesSistemaArquivosEscritaAtomica(
-    Action<string, SecurityIdentifier?> GarantirDiretorioRestrito,
-    Action<string, SecurityIdentifier?> AplicarAclArquivoRestrito,
-    Action<string, string, bool> MoverArquivo)
-{
-    public static OperacoesSistemaArquivosEscritaAtomica Padrao { get; } = new(
-        FabricaAclArquivosWindows.GarantirDiretorioRestrito,
-        FabricaAclArquivosWindows.AplicarAclArquivoRestrito,
-        File.Move);
-}
-
-/// <summary>
-/// Centraliza a persistência atômica em arquivo temporário com ACL NTFS restrita e substituição via <see cref="File.Move(string, string, bool)"/>.
-/// </summary>
-internal static class EscritorArquivoAtomicoRestrito
-{
-    private const int TamanhoBufferPadrao = 4096;
-
-    public static void EscreverTexto(
-        string caminhoDestino,
-        string conteudo,
-        OpcoesEscritaAtomicaRestrita? opcoes = null)
-    {
-        EscreverTexto(caminhoDestino, conteudo, opcoes, OperacoesSistemaArquivosEscritaAtomica.Padrao);
-    }
-
-    internal static void EscreverTexto(
-        string caminhoDestino,
-        string conteudo,
-        OpcoesEscritaAtomicaRestrita? opcoes,
-        OperacoesSistemaArquivosEscritaAtomica operacoes)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoDestino);
-        ArgumentNullException.ThrowIfNull(conteudo);
-        ArgumentNullException.ThrowIfNull(operacoes);
-
-        var opcoesEfetivas = opcoes ?? OpcoesEscritaAtomicaRestrita.Padrao;
-        GarantirDiretorioPai(caminhoDestino, opcoesEfetivas, operacoes);
-
-        var caminhoTemporario = opcoesEfetivas.ResolverCaminhoTemporario(caminhoDestino);
+        var caminhoTemporario = CriarCaminhoTemporario(caminhoCompleto);
         try
         {
-            if (opcoesEfetivas.UsarWriteThrough || opcoesEfetivas.ForcarFlushEmDisco)
+            using (var fluxo = new FileStream(
+                caminhoTemporario,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                TamanhoBuffer,
+                FileOptions.WriteThrough))
             {
-                var bytes = Encoding.UTF8.GetBytes(conteudo);
-                EscreverBytesComFluxo(caminhoTemporario, bytes, opcoesEfetivas);
-            }
-            else
-            {
-                File.WriteAllText(caminhoTemporario, conteudo);
+                fluxo.Write(conteudo);
+                fluxo.Flush(flushToDisk: true);
             }
 
-            FinalizarSubstituicaoAtomica(caminhoTemporario, caminhoDestino, opcoesEfetivas, operacoes);
+            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, sidCriador);
+            File.Move(caminhoTemporario, caminhoCompleto, overwrite: true);
+            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoCompleto, sidCriador);
         }
         finally
         {
-            if (opcoesEfetivas.LimparTemporarioEmCasoDeFalha && File.Exists(caminhoTemporario))
-            {
-                File.Delete(caminhoTemporario);
-            }
+            TentarRemoverTemporario(caminhoTemporario);
         }
     }
 
-    public static void EscreverBytes(
-        string caminhoDestino,
-        byte[] conteudo,
-        OpcoesEscritaAtomicaRestrita? opcoes = null)
+    /// <summary>
+    /// Grava <paramref name="conteudoUtf8"/> em UTF-8 (sem BOM) em <paramref name="caminhoArquivo"/>
+    /// de forma atômica e com ACL NTFS restrita.
+    /// </summary>
+    public static void GravarAtomicamente(
+        string caminhoArquivo,
+        string conteudoUtf8,
+        SecurityIdentifier? sidCriador = null)
     {
-        EscreverBytes(caminhoDestino, conteudo, opcoes, OperacoesSistemaArquivosEscritaAtomica.Padrao);
+        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoArquivo);
+        ArgumentNullException.ThrowIfNull(conteudoUtf8);
+
+        var bytes = Encoding.UTF8.GetBytes(conteudoUtf8);
+        GravarAtomicamente(caminhoArquivo, bytes.AsSpan(), sidCriador);
     }
 
-    internal static void EscreverBytes(
-        string caminhoDestino,
-        byte[] conteudo,
-        OpcoesEscritaAtomicaRestrita? opcoes,
-        OperacoesSistemaArquivosEscritaAtomica operacoes)
+    /// <summary>
+    /// Grava <paramref name="conteudo"/> em <paramref name="caminhoArquivo"/> de forma assíncrona, atômica
+    /// e com ACL NTFS restrita. Não retém referências ao buffer fornecido pelo chamador.
+    /// </summary>
+    public static async Task GravarAtomicamenteAsync(
+        string caminhoArquivo,
+        ReadOnlyMemory<byte> conteudo,
+        SecurityIdentifier? sidCriador = null,
+        CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoDestino);
-        ArgumentNullException.ThrowIfNull(conteudo);
-        ArgumentNullException.ThrowIfNull(operacoes);
+        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoArquivo);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var opcoesEfetivas = opcoes ?? OpcoesEscritaAtomicaRestrita.Padrao;
-        GarantirDiretorioPai(caminhoDestino, opcoesEfetivas, operacoes);
+        var caminhoCompleto = Path.GetFullPath(caminhoArquivo);
+        GarantirDiretorioPaiRestrito(caminhoCompleto, sidCriador);
 
-        var caminhoTemporario = opcoesEfetivas.ResolverCaminhoTemporario(caminhoDestino);
+        var caminhoTemporario = CriarCaminhoTemporario(caminhoCompleto);
         try
         {
-            if (opcoesEfetivas.UsarWriteThrough || opcoesEfetivas.ForcarFlushEmDisco)
+            await using (var fluxo = new FileStream(
+                caminhoTemporario,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                TamanhoBuffer,
+                FileOptions.WriteThrough | FileOptions.Asynchronous))
             {
-                EscreverBytesComFluxo(caminhoTemporario, conteudo, opcoesEfetivas);
-            }
-            else
-            {
-                File.WriteAllBytes(caminhoTemporario, conteudo);
+                await fluxo.WriteAsync(conteudo, cancellationToken).ConfigureAwait(false);
+                await fluxo.FlushAsync(cancellationToken).ConfigureAwait(false);
+                fluxo.Flush(flushToDisk: true);
             }
 
-            FinalizarSubstituicaoAtomica(caminhoTemporario, caminhoDestino, opcoesEfetivas, operacoes);
+            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, sidCriador);
+            File.Move(caminhoTemporario, caminhoCompleto, overwrite: true);
+            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoCompleto, sidCriador);
         }
         finally
         {
-            if (opcoesEfetivas.LimparTemporarioEmCasoDeFalha && File.Exists(caminhoTemporario))
-            {
-                File.Delete(caminhoTemporario);
-            }
+            TentarRemoverTemporario(caminhoTemporario);
         }
     }
 
-    public static Task EscreverTextoAsync(
-        string caminhoDestino,
-        string conteudo,
-        OpcoesEscritaAtomicaRestrita? opcoes = null,
+    /// <summary>
+    /// Grava <paramref name="conteudoUtf8"/> em UTF-8 (sem BOM) em <paramref name="caminhoArquivo"/>
+    /// de forma assíncrona, atômica e com ACL NTFS restrita.
+    /// </summary>
+    public static Task GravarAtomicamenteAsync(
+        string caminhoArquivo,
+        string conteudoUtf8,
+        SecurityIdentifier? sidCriador = null,
         CancellationToken cancellationToken = default)
     {
-        return EscreverTextoAsync(
-            caminhoDestino,
-            conteudo,
-            opcoes,
-            OperacoesSistemaArquivosEscritaAtomica.Padrao,
-            cancellationToken);
+        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoArquivo);
+        ArgumentNullException.ThrowIfNull(conteudoUtf8);
+
+        var bytes = Encoding.UTF8.GetBytes(conteudoUtf8);
+        return GravarAtomicamenteAsync(caminhoArquivo, bytes.AsMemory(), sidCriador, cancellationToken);
     }
 
-    internal static async Task EscreverTextoAsync(
-        string caminhoDestino,
-        string conteudo,
-        OpcoesEscritaAtomicaRestrita? opcoes,
-        OperacoesSistemaArquivosEscritaAtomica operacoes,
-        CancellationToken cancellationToken = default)
+    private static void GarantirDiretorioPaiRestrito(string caminhoCompleto, SecurityIdentifier? sidCriador)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoDestino);
-        ArgumentNullException.ThrowIfNull(conteudo);
-        ArgumentNullException.ThrowIfNull(operacoes);
-
-        var opcoesEfetivas = opcoes ?? OpcoesEscritaAtomicaRestrita.Padrao;
-        GarantirDiretorioPai(caminhoDestino, opcoesEfetivas, operacoes);
-
-        var caminhoTemporario = opcoesEfetivas.ResolverCaminhoTemporario(caminhoDestino);
-        try
-        {
-            if (opcoesEfetivas.UsarWriteThrough || opcoesEfetivas.ForcarFlushEmDisco)
-            {
-                var bytes = Encoding.UTF8.GetBytes(conteudo);
-                await EscreverBytesComFluxoAsync(caminhoTemporario, bytes, opcoesEfetivas, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                await File.WriteAllTextAsync(caminhoTemporario, conteudo, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            FinalizarSubstituicaoAtomica(caminhoTemporario, caminhoDestino, opcoesEfetivas, operacoes);
-        }
-        finally
-        {
-            if (opcoesEfetivas.LimparTemporarioEmCasoDeFalha && File.Exists(caminhoTemporario))
-            {
-                File.Delete(caminhoTemporario);
-            }
-        }
-    }
-
-    public static Task EscreverBytesAsync(
-        string caminhoDestino,
-        byte[] conteudo,
-        OpcoesEscritaAtomicaRestrita? opcoes = null,
-        CancellationToken cancellationToken = default)
-    {
-        return EscreverBytesAsync(
-            caminhoDestino,
-            conteudo,
-            opcoes,
-            OperacoesSistemaArquivosEscritaAtomica.Padrao,
-            cancellationToken);
-    }
-
-    internal static async Task EscreverBytesAsync(
-        string caminhoDestino,
-        byte[] conteudo,
-        OpcoesEscritaAtomicaRestrita? opcoes,
-        OperacoesSistemaArquivosEscritaAtomica operacoes,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(caminhoDestino);
-        ArgumentNullException.ThrowIfNull(conteudo);
-        ArgumentNullException.ThrowIfNull(operacoes);
-
-        var opcoesEfetivas = opcoes ?? OpcoesEscritaAtomicaRestrita.Padrao;
-        GarantirDiretorioPai(caminhoDestino, opcoesEfetivas, operacoes);
-
-        var caminhoTemporario = opcoesEfetivas.ResolverCaminhoTemporario(caminhoDestino);
-        try
-        {
-            if (opcoesEfetivas.UsarWriteThrough || opcoesEfetivas.ForcarFlushEmDisco)
-            {
-                await EscreverBytesComFluxoAsync(caminhoTemporario, conteudo, opcoesEfetivas, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                await File.WriteAllBytesAsync(caminhoTemporario, conteudo, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            FinalizarSubstituicaoAtomica(caminhoTemporario, caminhoDestino, opcoesEfetivas, operacoes);
-        }
-        finally
-        {
-            if (opcoesEfetivas.LimparTemporarioEmCasoDeFalha && File.Exists(caminhoTemporario))
-            {
-                File.Delete(caminhoTemporario);
-            }
-        }
-    }
-
-    private static void GarantirDiretorioPai(
-        string caminhoDestino,
-        OpcoesEscritaAtomicaRestrita opcoes,
-        OperacoesSistemaArquivosEscritaAtomica operacoes)
-    {
-        var diretorio = Path.GetDirectoryName(caminhoDestino);
+        var diretorio = Path.GetDirectoryName(caminhoCompleto);
         if (!string.IsNullOrWhiteSpace(diretorio))
         {
-            operacoes.GarantirDiretorioRestrito(diretorio, opcoes.SidCriador);
+            FabricaAclArquivosWindows.GarantirDiretorioRestrito(diretorio, sidCriador);
         }
     }
 
-    private static void EscreverBytesComFluxo(
-        string caminhoTemporario,
-        byte[] bytes,
-        OpcoesEscritaAtomicaRestrita opcoes)
+    private static string CriarCaminhoTemporario(string caminhoCompleto)
+        => $"{caminhoCompleto}.{Guid.NewGuid():N}.tmp";
+
+    private static void TentarRemoverTemporario(string caminhoTemporario)
     {
-        var opcoesArquivo = opcoes.UsarWriteThrough ? FileOptions.WriteThrough : FileOptions.None;
-        using var fluxo = new FileStream(
-            caminhoTemporario,
-            FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            TamanhoBufferPadrao,
-            opcoesArquivo);
-
-        fluxo.Write(bytes, 0, bytes.Length);
-        if (opcoes.ForcarFlushEmDisco)
+        try
         {
-            fluxo.Flush(flushToDisk: true);
+            if (File.Exists(caminhoTemporario))
+            {
+                File.Delete(caminhoTemporario);
+            }
         }
-    }
-
-    private static async Task EscreverBytesComFluxoAsync(
-        string caminhoTemporario,
-        byte[] bytes,
-        OpcoesEscritaAtomicaRestrita opcoes,
-        CancellationToken cancellationToken)
-    {
-        var opcoesArquivo = FileOptions.Asynchronous
-            | (opcoes.UsarWriteThrough ? FileOptions.WriteThrough : FileOptions.None);
-
-        await using var fluxo = new FileStream(
-            caminhoTemporario,
-            FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            TamanhoBufferPadrao,
-            opcoesArquivo);
-
-        await fluxo.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-        await fluxo.FlushAsync(cancellationToken).ConfigureAwait(false);
-        if (opcoes.ForcarFlushEmDisco)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            fluxo.Flush(flushToDisk: true);
-        }
-    }
-
-    private static void FinalizarSubstituicaoAtomica(
-        string caminhoTemporario,
-        string caminhoDestino,
-        OpcoesEscritaAtomicaRestrita opcoes,
-        OperacoesSistemaArquivosEscritaAtomica operacoes)
-    {
-        if (opcoes.AplicarAclAntesDeMover)
-        {
-            operacoes.AplicarAclArquivoRestrito(caminhoTemporario, opcoes.SidCriador);
-        }
-
-        operacoes.MoverArquivo(caminhoTemporario, caminhoDestino, true);
-
-        if (opcoes.AplicarAclAposMover)
-        {
-            operacoes.AplicarAclArquivoRestrito(caminhoDestino, opcoes.SidCriador);
         }
     }
 }

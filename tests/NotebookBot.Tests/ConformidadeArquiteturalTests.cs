@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -108,6 +109,83 @@ public sealed class ConformidadeArquiteturalTests
         Assert.Equal("Sair", viewModel.TextoSair);
         Assert.False(string.IsNullOrWhiteSpace(viewModel.EstadoServico));
         Assert.NotNull(avaliador);
+    }
+
+    [Fact]
+    public void PersistenciaAtomica_NenhumFileMoveForaDoEscritorAtomicoExcetoQuarentenasDeLeitura()
+    {
+        var raiz = LocalizarRaizRepositorio();
+        var pastaCore = Path.Combine(raiz, "src", "NotebookBot.Core");
+        var regexFileMove = new Regex(@"\bFile\.Move\s*\(", RegexOptions.CultureInvariant);
+        var regexOverwrite = new Regex(@"\bFile\.Move\s*\([^;]*overwrite\s*:\s*true", RegexOptions.CultureInvariant);
+
+        // Apenas os dois movimentos de quarentena no caminho de leitura (sem overwrite) permanecem fora do escritor atômico.
+        var arquivosQuarentenaPermitidos = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Automacoes/RepositorioAgendamentosProtegidos.cs",
+            "Historico/EstadoAvisos.cs"
+        };
+
+        var arquivosCore = Directory
+            .EnumerateFiles(pastaCore, "*.cs", SearchOption.AllDirectories)
+            .Where(caminho =>
+                !caminho.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                && !caminho.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        Assert.NotEmpty(arquivosCore);
+
+        foreach (var arquivo in arquivosCore)
+        {
+            var relativo = Path.GetRelativePath(pastaCore, arquivo).Replace('\\', '/');
+            var conteudo = File.ReadAllText(arquivo);
+            var chamadasFileMove = regexFileMove.Matches(conteudo).Count;
+
+            if (string.Equals(relativo, "Seguranca/EscritorArquivoAtomicoRestrito.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Equal(2, chamadasFileMove);
+                Assert.Equal(2, regexOverwrite.Matches(conteudo).Count);
+                continue;
+            }
+
+            Assert.False(
+                regexOverwrite.IsMatch(conteudo),
+                $"Chamada direta a File.Move(..., overwrite: true) proibida em {relativo}; utilize EscritorArquivoAtomicoRestrito.");
+
+            if (arquivosQuarentenaPermitidos.Contains(relativo))
+            {
+                Assert.True(
+                    chamadasFileMove <= 1,
+                    $"Esperada no máximo 1 chamada File.Move (quarentena) em {relativo}, mas foram encontradas {chamadasFileMove}.");
+                continue;
+            }
+
+            Assert.True(
+                chamadasFileMove == 0,
+                $"Chamada direta a File.Move proibida em {relativo}; utilize EscritorArquivoAtomicoRestrito.");
+        }
+
+        string[] repositoriosMigrados =
+        [
+            "Aplicativos/RepositorioEstadoAplicativos.cs",
+            "Automacoes/RepositorioAgendamentosProtegidos.cs",
+            "Energia/RepositorioEstadoModosEnergia.cs",
+            "Historico/ConfiguracaoHistorico.cs",
+            "Historico/EstadoAvisos.cs",
+            "Historico/RepositorioHeartbeatAvisos.cs",
+            "Seguranca/CofreCredenciaisDpapi.cs",
+            "Seguranca/RepositorioConfiguracaoSegura.cs",
+            "Telegram/Painel/RepositorioPainelTelegram.cs",
+            "Telegram/RepositorioControleUpdatesTelegram.cs",
+            "Telegram/RepositorioOffsetsTelegram.cs"
+        ];
+
+        foreach (var relativo in repositoriosMigrados)
+        {
+            var caminho = Path.Combine(pastaCore, relativo.Replace('/', Path.DirectorySeparatorChar));
+            var conteudo = File.ReadAllText(caminho);
+            Assert.Contains("EscritorArquivoAtomicoRestrito.GravarAtomicamente", conteudo, StringComparison.Ordinal);
+        }
     }
 
     private static string LocalizarRaizRepositorio()

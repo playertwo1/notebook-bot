@@ -16,6 +16,11 @@ public interface IFonteAgendamentosPainel
     ResultadoAgendamentoProtegido Cancelar(string? id);
 }
 
+/// <summary>Resultado combinado de processos autorizados e diagnósticos de agentes derivados do mesmo snapshot.</summary>
+public sealed record SnapshotAplicativosEAgentesPainel(
+    SnapshotProcessosSessao? Processos,
+    IReadOnlyList<DiagnosticoAgente>? Agentes);
+
 /// <summary>
 /// Operações de aplicativos e agentes usadas pelo painel, sempre pelo catálogo autorizado do gerenciador real.
 /// </summary>
@@ -34,4 +39,30 @@ public interface IFonteAplicativosPainel
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Consulta processos autorizados e diagnósticos de agentes em uma única inspeção compartilhada.
+    /// </summary>
+    async Task<SnapshotAplicativosEAgentesPainel> ConsultarProgramasEAgentesAsync(CancellationToken cancellationToken = default)
+    {
+        SnapshotProcessosSessao? processos = null;
+        try
+        {
+            processos = await ConsultarProgramasAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+
+        IReadOnlyList<DiagnosticoAgente>? agentes = null;
+        try
+        {
+            agentes = await ConsultarAgentesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+
+        return new SnapshotAplicativosEAgentesPainel(processos, agentes);
+    }
 }

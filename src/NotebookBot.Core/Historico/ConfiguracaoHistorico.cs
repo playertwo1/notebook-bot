@@ -59,15 +59,6 @@ public static class RepositorioConfiguracaoHistorico
         }
     }
 
-    private static readonly OpcoesEscritaAtomicaRestrita OpcoesEscrita = new()
-    {
-        UsarWriteThrough = true,
-        ForcarFlushEmDisco = true,
-        AplicarAclAntesDeMover = true,
-        AplicarAclAposMover = false,
-        LimparTemporarioEmCasoDeFalha = true
-    };
-
     /// <summary>Grava a configuração de forma atômica: arquivo temporário com flush, depois troca. Lança IOException se falhar.</summary>
     public static void Salvar(string diretorioDados, OpcoesHistorico opcoes)
     {
@@ -83,7 +74,7 @@ public static class RepositorioConfiguracaoHistorico
         };
 
         var json = JsonSerializer.Serialize(dados, OpcoesJson);
-        EscritorArquivoAtomicoRestrito.EscreverTexto(caminho, json, OpcoesEscrita);
+        EscritorArquivoAtomicoRestrito.GravarAtomicamente(caminho, json);
     }
 
     private sealed class ArquivoConfiguracaoHistorico

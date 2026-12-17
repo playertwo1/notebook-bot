@@ -21,23 +21,107 @@
                     <TextBlock Text="Aparência" FontWeight="SemiBold" FontSize="15" />
                     <TextBlock Text="{Binding TemaAtual, StringFormat='Tema atual: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,8" />
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotao}" Content="Escuro"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Escuro" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Claro"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Claro" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="AMOLED"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Amoled" />
+                        <Button Content="Escuro"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Escuro">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding TemaAtual}" Value="Escuro">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Claro"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Claro">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding TemaAtual}" Value="Claro">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="AMOLED"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Amoled">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding TemaAtual}" Value="AMOLED">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
                     </WrapPanel>
                     <TextBlock Text="{Binding DestaqueAtual, StringFormat='Cor de destaque: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,8,0,8" />
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotao}" Content="Verde padrão"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Verde" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Azul"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Azul" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Roxo"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Roxo" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Âmbar"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Ambar" />
+                        <Button Content="Verde padrão"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Verde">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DestaqueAtual}" Value="Verde padrão">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Azul"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Azul">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DestaqueAtual}" Value="Azul">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Roxo"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Roxo">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DestaqueAtual}" Value="Roxo">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Âmbar"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Ambar">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DestaqueAtual}" Value="Âmbar">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
                     </WrapPanel>
                     <TextBlock Text="{Binding MensagemTema}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,0" />
                 </StackPanel>
@@ -52,9 +136,9 @@
 
                     <WrapPanel Margin="0,0,0,8">
                         <Button Style="{StaticResource EstiloBotao}" Content="Gerar código (5 min)" Click="AoGerarDesafioVinculoClick" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Confirmar vínculo" Click="AoConfirmarVinculoClick"
+                        <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Confirmar vínculo" Click="AoConfirmarVinculoClick"
                                 IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Rejeitar" Click="AoRejeitarVinculoClick"
+                        <Button Style="{StaticResource EstiloBotaoPerigo}" Content="Rejeitar" Click="AoRejeitarVinculoClick"
                                 IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
                     </WrapPanel>
 
@@ -87,8 +171,8 @@
                                 Click="AoProcurarExecutavelClick" />
                     </Grid>
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotao}" Content="Salvar caminho" Click="AoSalvarCaminhoExecutavelClick" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Remover caminho" Click="AoLimparCaminhoExecutavelClick" />
+                        <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Salvar caminho" Click="AoSalvarCaminhoExecutavelClick" />
+                        <Button Style="{StaticResource EstiloBotaoPerigo}" Content="Remover caminho" Click="AoLimparCaminhoExecutavelClick" />
                     </WrapPanel>
                     <TextBlock Margin="0,2,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.MensagemConfiguracaoExecutavel}" />
                 </StackPanel>

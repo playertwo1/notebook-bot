@@ -1,316 +1,198 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
+using NotebookBot.Core.Telegram.Painel;
 using Xunit;
 
 namespace NotebookBot.Tests;
 
 public sealed class EscritorArquivoAtomicoRestritoTests : IDisposable
 {
-    private readonly string _diretorioTemporario;
+    private readonly string _diretorioBase;
 
     public EscritorArquivoAtomicoRestritoTests()
     {
-        _diretorioTemporario = Path.Combine(
+        _diretorioBase = Path.Combine(
             Path.GetTempPath(),
             $"NotebookBot.EscritorAtomico.Test.{Guid.NewGuid():N}");
-        Directory.CreateDirectory(_diretorioTemporario);
+        Directory.CreateDirectory(_diretorioBase);
     }
 
     public void Dispose()
     {
-        if (Directory.Exists(_diretorioTemporario))
+        if (Directory.Exists(_diretorioBase))
         {
-            Directory.Delete(_diretorioTemporario, recursive: true);
+            Directory.Delete(_diretorioBase, recursive: true);
         }
     }
 
     [Fact]
-    public void EscreverTexto_SubstituiArquivoAtomicamenteEAplicaAclRestritaNoDiretorioEArquivo()
+    public void GravarAtomicamente_Bytes_CriaDiretorioGravaConteudoAplicaAclRestritaESemTemporarios()
     {
-        var pasta = Path.Combine(_diretorioTemporario, "sync-texto");
-        var destino = Path.Combine(pasta, "estado.json");
+        var diretorioDestino = Path.Combine(_diretorioBase, "subpasta", "binario");
+        var caminhoArquivo = Path.Combine(diretorioDestino, "segredo.bin");
+        byte[] payload = [0x00, 0x01, 0x02, 0x7F, 0x80, 0xFE, 0xFF];
 
-        EscritorArquivoAtomicoRestrito.EscreverTexto(
-            destino,
-            "{\"versao\":1}",
-            new OpcoesEscritaAtomicaRestrita
-            {
-                UsarWriteThrough = true,
-                ForcarFlushEmDisco = true,
-                AplicarAclAntesDeMover = true,
-                AplicarAclAposMover = true,
-                LimparTemporarioEmCasoDeFalha = true
-            });
+        EscritorArquivoAtomicoRestrito.GravarAtomicamente(caminhoArquivo, payload);
 
-        Assert.Equal("{\"versao\":1}", File.ReadAllText(destino));
+        Assert.True(Directory.Exists(diretorioDestino));
+        Assert.True(File.Exists(caminhoArquivo));
+        Assert.Equal(payload, File.ReadAllBytes(caminhoArquivo));
+        Assert.Empty(Directory.GetFiles(diretorioDestino, "*.tmp"));
 
-        EscritorArquivoAtomicoRestrito.EscreverTexto(
-            destino,
-            "{\"versao\":2}",
-            new OpcoesEscritaAtomicaRestrita
-            {
-                UsarWriteThrough = false,
-                ForcarFlushEmDisco = false,
-                AplicarAclAntesDeMover = true,
-                AplicarAclAposMover = true,
-                LimparTemporarioEmCasoDeFalha = true
-            });
-
-        Assert.Equal("{\"versao\":2}", File.ReadAllText(destino));
-        Assert.Empty(Directory.GetFiles(pasta, "*.tmp"));
-
-        var aclDiretorio = new DirectoryInfo(pasta).GetAccessControl();
-        var aclArquivo = new FileInfo(destino).GetAccessControl();
-        Assert.True(aclDiretorio.AreAccessRulesProtected);
-        Assert.True(aclArquivo.AreAccessRulesProtected);
-        ValidarRegrasRestritas(aclDiretorio);
-        ValidarRegrasRestritas(aclArquivo);
+        ValidarAclRestrita(new DirectoryInfo(diretorioDestino).GetAccessControl());
+        ValidarAclRestrita(new FileInfo(caminhoArquivo).GetAccessControl());
     }
 
     [Fact]
-    public void EscreverBytes_ComWriteThroughEFlushEmDisco_SubstituiConteudoBinario()
+    public void GravarAtomicamente_TextoUtf8_SobrescreveAtomicamenteSemBomEPreservaAclRestrita()
     {
-        var pasta = Path.Combine(_diretorioTemporario, "sync-bytes");
-        var destino = Path.Combine(pasta, "dados.bin");
-        var payloadInicial = new byte[] { 0x01, 0x02, 0x03, 0x04 };
-        var payloadAtualizado = new byte[] { 0x10, 0x20, 0x30, 0x40, 0x50 };
+        var diretorioDestino = Path.Combine(_diretorioBase, "texto-sync");
+        var caminhoArquivo = Path.Combine(diretorioDestino, "estado.json");
 
-        var opcoes = new OpcoesEscritaAtomicaRestrita
-        {
-            UsarWriteThrough = true,
-            ForcarFlushEmDisco = true,
-            AplicarAclAntesDeMover = true,
-            AplicarAclAposMover = true,
-            LimparTemporarioEmCasoDeFalha = true
-        };
+        EscritorArquivoAtomicoRestrito.GravarAtomicamente(caminhoArquivo, "{\"versao\":1,\"nota\":\"inicial\"}");
+        EscritorArquivoAtomicoRestrito.GravarAtomicamente(caminhoArquivo, "{\"versao\":2,\"nota\":\"atualização\"}");
 
-        EscritorArquivoAtomicoRestrito.EscreverBytes(destino, payloadInicial, opcoes);
-        Assert.Equal(payloadInicial, File.ReadAllBytes(destino));
+        var bytes = File.ReadAllBytes(caminhoArquivo);
+        Assert.False(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF);
+        Assert.Equal("{\"versao\":2,\"nota\":\"atualização\"}", Encoding.UTF8.GetString(bytes));
+        Assert.Empty(Directory.GetFiles(diretorioDestino, "*.tmp"));
 
-        EscritorArquivoAtomicoRestrito.EscreverBytes(destino, payloadAtualizado, opcoes);
-        Assert.Equal(payloadAtualizado, File.ReadAllBytes(destino));
-        Assert.Empty(Directory.GetFiles(pasta, "*.tmp"));
+        ValidarAclRestrita(new DirectoryInfo(diretorioDestino).GetAccessControl());
+        ValidarAclRestrita(new FileInfo(caminhoArquivo).GetAccessControl());
     }
 
     [Fact]
-    public async Task EscreverTextoAsync_ComFormatoTemporarioCustomizado_SubstituiArquivoESemSobras()
+    public async Task GravarAtomicamenteAsync_BytesETexto_GravaSobrescreveAplicaAclRestritaESemTemporarios()
     {
-        var pasta = Path.Combine(_diretorioTemporario, "async-texto");
-        var destino = Path.Combine(pasta, "offsets.json");
-        var opcoes = new OpcoesEscritaAtomicaRestrita
-        {
-            UsarWriteThrough = false,
-            ForcarFlushEmDisco = false,
-            AplicarAclAntesDeMover = true,
-            AplicarAclAposMover = true,
-            LimparTemporarioEmCasoDeFalha = true,
-            GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-offsets-", ".json")
-        };
+        var diretorioDestino = Path.Combine(_diretorioBase, "async");
+        var caminhoBinario = Path.Combine(diretorioDestino, "dados.dpapi");
+        var caminhoJson = Path.Combine(diretorioDestino, "dados.json");
+        byte[] payload = [0x10, 0x20, 0x30, 0x40];
 
-        await EscritorArquivoAtomicoRestrito.EscreverTextoAsync(destino, "{\"offset\":10}", opcoes);
-        await EscritorArquivoAtomicoRestrito.EscreverTextoAsync(destino, "{\"offset\":42}", opcoes);
+        await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(caminhoBinario, payload);
+        await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(caminhoJson, "{\"ok\":false}");
+        await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(caminhoJson, "{\"ok\":true,\"texto\":\"ação\"}");
 
-        Assert.Equal("{\"offset\":42}", await File.ReadAllTextAsync(destino));
-        Assert.Empty(Directory.GetFiles(pasta, ".tmp-offsets-*.json"));
+        Assert.Equal(payload, await File.ReadAllBytesAsync(caminhoBinario));
+        Assert.Equal("{\"ok\":true,\"texto\":\"ação\"}", await File.ReadAllTextAsync(caminhoJson, Encoding.UTF8));
+        Assert.Empty(Directory.GetFiles(diretorioDestino, "*.tmp"));
+
+        ValidarAclRestrita(new DirectoryInfo(diretorioDestino).GetAccessControl());
+        ValidarAclRestrita(new FileInfo(caminhoBinario).GetAccessControl());
+        ValidarAclRestrita(new FileInfo(caminhoJson).GetAccessControl());
     }
 
     [Fact]
-    public async Task EscreverBytesAsync_ComFlushEmDiscoSemWriteThrough_SubstituiArquivoESemSobras()
+    public async Task GravarAtomicamenteAsync_CanceladoAntesDeEscrever_LancaOperationCanceledSemCriarArquivoOuTemporario()
     {
-        var pasta = Path.Combine(_diretorioTemporario, "async-bytes-flush");
-        var destino = Path.Combine(pasta, "estado-modos-energia.json");
-        var bytes1 = Encoding.UTF8.GetBytes("{\"ativo\":false}");
-        var bytes2 = Encoding.UTF8.GetBytes("{\"ativo\":true}");
-        var opcoes = new OpcoesEscritaAtomicaRestrita
-        {
-            UsarWriteThrough = false,
-            ForcarFlushEmDisco = true,
-            AplicarAclAntesDeMover = true,
-            AplicarAclAposMover = true,
-            LimparTemporarioEmCasoDeFalha = true,
-            GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-modos-energia-", ".json")
-        };
+        var diretorioDestino = Path.Combine(_diretorioBase, "cancelado");
+        var caminhoArquivo = Path.Combine(diretorioDestino, "nao-criado.json");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
 
-        await EscritorArquivoAtomicoRestrito.EscreverBytesAsync(destino, bytes1, opcoes);
-        await EscritorArquivoAtomicoRestrito.EscreverBytesAsync(destino, bytes2, opcoes);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(caminhoArquivo, "{}", cancellationToken: cts.Token));
 
-        Assert.Equal(bytes2, await File.ReadAllBytesAsync(destino));
-        Assert.Empty(Directory.GetFiles(pasta, ".tmp-modos-energia-*.json"));
+        Assert.False(File.Exists(caminhoArquivo));
+        Assert.False(Directory.Exists(diretorioDestino));
     }
 
     [Fact]
-    public void EscreverTexto_RespeitaOrdemDeOperacoesEAplicarAclAposMoverFalso()
+    public void GravarAtomicamente_FalhaAoSubstituirDestinoInvalido_RemoveTemporarioNoFinally()
     {
-        var pasta = Path.Combine(_diretorioTemporario, "ordem-acl");
-        var destino = Path.Combine(pasta, "config-historico.json");
-        var eventos = new List<string>();
-        var sidEsperado = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        SecurityIdentifier? sidRecebidoDiretorio = null;
-        SecurityIdentifier? sidRecebidoArquivo = null;
+        var diretorioDestino = Path.Combine(_diretorioBase, "falha-sync");
+        var caminhoBloqueado = Path.Combine(diretorioDestino, "destino-eh-diretorio");
+        Directory.CreateDirectory(caminhoBloqueado);
 
-        var operacoes = new OperacoesSistemaArquivosEscritaAtomica(
-            GarantirDiretorioRestrito: (dir, sid) =>
-            {
-                Directory.CreateDirectory(dir);
-                sidRecebidoDiretorio = sid;
-                eventos.Add($"dir:{dir}");
-            },
-            AplicarAclArquivoRestrito: (caminho, sid) =>
-            {
-                sidRecebidoArquivo = sid;
-                eventos.Add(caminho == destino ? "acl:destino" : "acl:temporario");
-            },
-            MoverArquivo: (origem, alvo, sobrescrever) =>
-            {
-                Assert.True(sobrescrever);
-                Assert.EndsWith(".tmp", origem, StringComparison.Ordinal);
-                eventos.Add("move");
-                File.Move(origem, alvo, sobrescrever);
-            });
+        Assert.ThrowsAny<Exception>(() =>
+            EscritorArquivoAtomicoRestrito.GravarAtomicamente(caminhoBloqueado, "{\"teste\":true}"));
 
-        EscritorArquivoAtomicoRestrito.EscreverTexto(
-            destino,
-            "{\"tarifa\":1.0}",
-            new OpcoesEscritaAtomicaRestrita
-            {
-                SidCriador = sidEsperado,
-                UsarWriteThrough = true,
-                ForcarFlushEmDisco = true,
-                AplicarAclAntesDeMover = true,
-                AplicarAclAposMover = false,
-                LimparTemporarioEmCasoDeFalha = true
-            },
-            operacoes);
-
-        Assert.Equal(sidEsperado, sidRecebidoDiretorio);
-        Assert.Equal(sidEsperado, sidRecebidoArquivo);
-        Assert.Equal([$"dir:{pasta}", "acl:temporario", "move"], eventos);
-        Assert.Equal("{\"tarifa\":1.0}", File.ReadAllText(destino));
+        Assert.Empty(Directory.GetFiles(diretorioDestino, "*.tmp"));
     }
 
     [Fact]
-    public void EscreverTexto_QuandoMoveFalhaComLimpezaAtiva_RemoveTemporarioEPreservaDestinoAnterior()
+    public async Task GravarAtomicamenteAsync_FalhaAoSubstituirDestinoInvalido_RemoveTemporarioNoFinally()
     {
-        var pasta = Path.Combine(_diretorioTemporario, "falha-limpa-sync");
-        Directory.CreateDirectory(pasta);
-        var destino = Path.Combine(pasta, "estado.json");
-        File.WriteAllText(destino, "{\"versao\":\"anterior\"}");
+        var diretorioDestino = Path.Combine(_diretorioBase, "falha-async");
+        var caminhoBloqueado = Path.Combine(diretorioDestino, "destino-eh-diretorio");
+        Directory.CreateDirectory(caminhoBloqueado);
 
-        string? caminhoTempGerado = null;
-        var operacoes = new OperacoesSistemaArquivosEscritaAtomica(
-            GarantirDiretorioRestrito: (dir, _) => Directory.CreateDirectory(dir),
-            AplicarAclArquivoRestrito: (caminho, _) => caminhoTempGerado = caminho,
-            MoverArquivo: (_, _, _) => throw new IOException("Falha simulada no File.Move"));
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(caminhoBloqueado, "{\"teste\":true}"));
 
-        Assert.Throws<IOException>(() =>
-            EscritorArquivoAtomicoRestrito.EscreverTexto(
-                destino,
-                "{\"versao\":\"novo\"}",
-                new OpcoesEscritaAtomicaRestrita
-                {
-                    UsarWriteThrough = true,
-                    ForcarFlushEmDisco = true,
-                    AplicarAclAntesDeMover = true,
-                    AplicarAclAposMover = true,
-                    LimparTemporarioEmCasoDeFalha = true
-                },
-                operacoes));
-
-        Assert.NotNull(caminhoTempGerado);
-        Assert.False(File.Exists(caminhoTempGerado));
-        Assert.Equal("{\"versao\":\"anterior\"}", File.ReadAllText(destino));
+        Assert.Empty(Directory.GetFiles(diretorioDestino, "*.tmp"));
     }
 
     [Fact]
-    public async Task EscreverBytesAsync_QuandoAclFalhaComLimpezaAtiva_RemoveTemporarioEPreservaDestinoAnterior()
+    public async Task GravarAtomicamente_ArgumentosInvalidos_LancaExcecao()
     {
-        var pasta = Path.Combine(_diretorioTemporario, "falha-limpa-async");
-        Directory.CreateDirectory(pasta);
-        var destino = Path.Combine(pasta, "telegram-token.dpapi");
-        var original = new byte[] { 1, 2, 3 };
-        await File.WriteAllBytesAsync(destino, original);
+        Assert.Throws<ArgumentException>(() => EscritorArquivoAtomicoRestrito.GravarAtomicamente("   ", "{}"));
+        Assert.Throws<ArgumentNullException>(() =>
+            EscritorArquivoAtomicoRestrito.GravarAtomicamente(Path.Combine(_diretorioBase, "a.json"), (string)null!));
 
-        string? caminhoTempGerado = null;
-        var operacoes = new OperacoesSistemaArquivosEscritaAtomica(
-            GarantirDiretorioRestrito: (dir, _) => Directory.CreateDirectory(dir),
-            AplicarAclArquivoRestrito: (caminho, _) =>
-            {
-                caminhoTempGerado = caminho;
-                throw new UnauthorizedAccessException("Falha simulada de ACL");
-            },
-            MoverArquivo: File.Move);
-
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            EscritorArquivoAtomicoRestrito.EscreverBytesAsync(
-                destino,
-                [9, 8, 7],
-                new OpcoesEscritaAtomicaRestrita
-                {
-                    UsarWriteThrough = false,
-                    ForcarFlushEmDisco = false,
-                    AplicarAclAntesDeMover = true,
-                    AplicarAclAposMover = true,
-                    LimparTemporarioEmCasoDeFalha = true,
-                    GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-", ".dpapi")
-                },
-                operacoes));
-
-        Assert.NotNull(caminhoTempGerado);
-        Assert.False(File.Exists(caminhoTempGerado));
-        Assert.Equal(original, await File.ReadAllBytesAsync(destino));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync("   ", "{}"));
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(Path.Combine(_diretorioBase, "a.json"), (string)null!));
     }
 
     [Fact]
-    public void EscreverTexto_QuandoLimparTemporarioDesativado_PreservaSemanticaSemFinallyCleanup()
+    public async Task RepositorioPainelTelegram_GravaComAclRestritaNoDiretorioENoArquivo()
     {
-        var pasta = Path.Combine(_diretorioTemporario, "falha-sem-limpeza");
-        Directory.CreateDirectory(pasta);
-        var destino = Path.Combine(pasta, "estado.json");
+        var diretorioPainel = Path.Combine(_diretorioBase, "painel-acl");
+        var repo = new RepositorioPainelTelegram(diretorioPainel);
 
-        string? caminhoTempGerado = null;
-        var operacoes = new OperacoesSistemaArquivosEscritaAtomica(
-            GarantirDiretorioRestrito: (dir, _) => Directory.CreateDirectory(dir),
-            AplicarAclArquivoRestrito: (caminho, _) => caminhoTempGerado = caminho,
-            MoverArquivo: (_, _, _) => throw new IOException("Falha simulada"));
+        await repo.DefinirMensagemIdAsync(4242, 1001);
+        await repo.DefinirMenuAsync(4242, MenuPainelTelegram.Energia);
 
-        Assert.Throws<IOException>(() =>
-            EscritorArquivoAtomicoRestrito.EscreverTexto(
-                destino,
-                "{\"ok\":true}",
-                new OpcoesEscritaAtomicaRestrita
-                {
-                    UsarWriteThrough = false,
-                    ForcarFlushEmDisco = false,
-                    AplicarAclAntesDeMover = true,
-                    AplicarAclAposMover = true,
-                    LimparTemporarioEmCasoDeFalha = false
-                },
-                operacoes));
+        Assert.True(File.Exists(repo.CaminhoArquivo));
+        Assert.Equal(1001, await repo.ObterMensagemIdAsync(4242));
+        Assert.Equal(MenuPainelTelegram.Energia, await repo.ObterMenuAsync(4242));
+        Assert.Empty(Directory.GetFiles(diretorioPainel, "*.tmp"));
 
-        Assert.NotNull(caminhoTempGerado);
-        Assert.True(File.Exists(caminhoTempGerado));
+        ValidarAclRestrita(new DirectoryInfo(diretorioPainel).GetAccessControl());
+        ValidarAclRestrita(new FileInfo(repo.CaminhoArquivo).GetAccessControl());
     }
 
-    private static void ValidarRegrasRestritas(FileSystemSecurity seguranca)
+    [Fact]
+    public void RepositorioConfiguracaoHistorico_SobrescreveMantendoAclRestritaNoArquivoFinal()
     {
-        var sidSystem = FabricaAclPipeWindows.ObterSidLocalSystem();
-        var sidUsuarioAtual = FabricaAclPipeWindows.ObterSidUsuarioAtual();
-        var sidEveryone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
-        var sidUsers = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-        var sidAuthenticated = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+        var diretorioHistorico = Path.Combine(_diretorioBase, "historico-acl");
+        var caminhoArquivo = RepositorioConfiguracaoHistorico.CaminhoArquivo(diretorioHistorico);
 
-        var regras = seguranca.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+        RepositorioConfiguracaoHistorico.Salvar(diretorioHistorico, OpcoesHistorico.Padrao with { TarifaKwhReais = 0.85m });
+        RepositorioConfiguracaoHistorico.Salvar(diretorioHistorico, OpcoesHistorico.Padrao with { TarifaKwhReais = 1.15m });
+
+        var carregado = RepositorioConfiguracaoHistorico.Carregar(diretorioHistorico);
+        Assert.Equal(1.15m, carregado.TarifaKwhReais);
+        Assert.Empty(Directory.GetFiles(diretorioHistorico, "*.tmp"));
+
+        ValidarAclRestrita(new DirectoryInfo(diretorioHistorico).GetAccessControl());
+        ValidarAclRestrita(new FileInfo(caminhoArquivo).GetAccessControl());
+    }
+
+    private static void ValidarAclRestrita(FileSystemSecurity seguranca)
+    {
+        Assert.True(seguranca.AreAccessRulesProtected);
+
+        var regras = seguranca
+            .GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
             .Cast<FileSystemAccessRule>()
             .ToArray();
 
-        Assert.NotEmpty(regras);
-        Assert.Contains(regras, r => r.IdentityReference.Equals(sidSystem));
-        Assert.Contains(regras, r => r.IdentityReference.Equals(sidUsuarioAtual));
-        Assert.DoesNotContain(regras, r => r.IdentityReference.Equals(sidEveryone));
-        Assert.DoesNotContain(regras, r => r.IdentityReference.Equals(sidUsers));
-        Assert.DoesNotContain(regras, r => r.IdentityReference.Equals(sidAuthenticated));
+        var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var authenticatedUsers = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+
+        Assert.DoesNotContain(regras, r => r.IdentityReference.Equals(everyone));
+        Assert.DoesNotContain(regras, r => r.IdentityReference.Equals(users));
+        Assert.DoesNotContain(regras, r => r.IdentityReference.Equals(authenticatedUsers));
+        Assert.Contains(regras, r =>
+            r.IdentityReference.Equals(FabricaAclPipeWindows.ObterSidLocalSystem())
+            && r.AccessControlType == AccessControlType.Allow);
     }
 }

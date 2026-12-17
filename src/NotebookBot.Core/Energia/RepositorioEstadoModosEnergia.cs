@@ -95,24 +95,15 @@ public sealed class RepositorioEstadoModosEnergia : IRepositorioEstadoModosEnerg
         ArgumentNullException.ThrowIfNull(estado);
 
         var sanitizado = Sanitizar(estado);
-        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(sanitizado, OpcoesJson));
+        var json = JsonSerializer.Serialize(sanitizado, OpcoesJson);
 
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await EscritorArquivoAtomicoRestrito.EscreverBytesAsync(
+            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
                 _caminhoArquivo,
-                bytes,
-                new OpcoesEscritaAtomicaRestrita
-                {
-                    SidCriador = _sidCriador,
-                    UsarWriteThrough = false,
-                    ForcarFlushEmDisco = true,
-                    AplicarAclAntesDeMover = true,
-                    AplicarAclAposMover = true,
-                    LimparTemporarioEmCasoDeFalha = true,
-                    GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-modos-energia-", ".json")
-                },
+                json,
+                _sidCriador,
                 cancellationToken).ConfigureAwait(false);
         }
         finally

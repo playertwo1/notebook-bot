@@ -73,20 +73,10 @@ public sealed partial class CofreCredenciaisDpapi : ICofreCredenciais
         try
         {
             bytesCifrados = ProtectedData.Protect(bytesTexto, EntropiaPadrao, _escopoDpapi);
-
-            await EscritorArquivoAtomicoRestrito.EscreverBytesAsync(
+            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
                 _caminhoArquivoDpapi,
                 bytesCifrados,
-                new OpcoesEscritaAtomicaRestrita
-                {
-                    SidCriador = _sidCriador,
-                    UsarWriteThrough = false,
-                    ForcarFlushEmDisco = false,
-                    AplicarAclAntesDeMover = true,
-                    AplicarAclAposMover = true,
-                    LimparTemporarioEmCasoDeFalha = true,
-                    GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-", ".dpapi")
-                },
+                _sidCriador,
                 cancellationToken).ConfigureAwait(false);
         }
         finally

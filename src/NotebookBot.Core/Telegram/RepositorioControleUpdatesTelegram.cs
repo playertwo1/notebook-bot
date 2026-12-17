@@ -207,7 +207,7 @@ public sealed class RepositorioControleUpdatesTelegram : IRepositorioControleUpd
         return _cacheRegistros;
     }
 
-    private async Task PersistirAtomicamenteAsync(
+    private Task PersistirAtomicamenteAsync(
         Dictionary<string, RegistroControleUpdateTelegram> mapa,
         CancellationToken cancellationToken)
     {
@@ -221,20 +221,11 @@ public sealed class RepositorioControleUpdatesTelegram : IRepositorioControleUpd
         };
         var json = JsonSerializer.Serialize(modelo, OpcoesJson);
 
-        await EscritorArquivoAtomicoRestrito.EscreverTextoAsync(
+        return EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
             _caminhoArquivo,
             json,
-            new OpcoesEscritaAtomicaRestrita
-            {
-                SidCriador = _sidCriador,
-                UsarWriteThrough = false,
-                ForcarFlushEmDisco = false,
-                AplicarAclAntesDeMover = true,
-                AplicarAclAposMover = true,
-                LimparTemporarioEmCasoDeFalha = true,
-                GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-controles-", ".json")
-            },
-            cancellationToken).ConfigureAwait(false);
+            _sidCriador,
+            cancellationToken);
     }
 
     private static void PodarRegistrosConcluidosSeNecessario(

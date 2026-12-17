@@ -19,7 +19,14 @@ public sealed record GraficoPagina(
 
 public sealed record ComandoPagina(string Texto, ICommand Comando, bool Perigo);
 
-public sealed record LinhaPagina(string Titulo, string Detalhe, string Estado, string Tom, ComandoPagina? Primario, ComandoPagina? Secundario);
+public sealed record LinhaPagina(
+    string Titulo,
+    string Detalhe,
+    string Estado,
+    string Tom,
+    ComandoPagina? Primario,
+    ComandoPagina? Secundario,
+    string? Secao = null);
 
 public sealed record FaixaPagina(string Texto, string Tom, ComandoPagina? Comando);
 
@@ -47,6 +54,9 @@ public abstract class PaginaBase : ObservableObject
 
     /// <summary>Glifo da barra lateral (fonte do sistema).</summary>
     public string Icone => Iconografia.Pagina(Id);
+
+    /// <summary>Número de colunas da grade de cartões (padrão 3; páginas com 4 cartões podem usar 2).</summary>
+    public virtual int ColunasCartoes => 3;
 
     public ObservableCollection<ComandoPagina> Acoes { get; } = [];
 
