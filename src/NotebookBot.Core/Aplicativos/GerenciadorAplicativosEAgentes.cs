@@ -381,6 +381,26 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
         CancellationToken cancellationToken = default)
         => _provedorAgentes.ConsultarAgentesAsync(cancellationToken);
 
+    /// <summary>
+    /// Consulta processos autorizados uma única vez (sem consumir saídas) e projeta diagnósticos de agentes desse mesmo snapshot.
+    /// </summary>
+    public async Task<SnapshotAplicativosEAgentesPainel> ConsultarProgramasEAgentesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var snapshot = await _processos.ConsultarProcessosAutorizadosAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<DiagnosticoAgente>? agentes = null;
+        try
+        {
+            agentes = await _provedorAgentes.ConsultarAgentesAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Isola falha do provedor de agentes para preservar o estado real dos aplicativos.
+        }
+
+        return new SnapshotAplicativosEAgentesPainel(snapshot, agentes);
+    }
+
     public Task<ResumoCotasOpenUsage> ConsultarCotasOpenUsageAsync(
         CancellationToken cancellationToken = default)
         => _provedorCotas.ConsultarCotasAsync(cancellationToken);
@@ -1273,9 +1293,10 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
 
         IReadOnlyList<ProcessoAutorizadoEmExecucao> abertos = [];
         IReadOnlyList<AplicativoSessaoAutorizado> naoVerificaveis = [];
+        SnapshotProcessosSessao? snapshot = null;
         try
         {
-            var snapshot = await _processos.ConsultarProcessosAutorizadosAsync(cancellationToken).ConfigureAwait(false);
+            snapshot = await _processos.ConsultarProcessosAutorizadosAsync(cancellationToken).ConfigureAwait(false);
             abertos = snapshot.EmExecucao;
             naoVerificaveis = snapshot.AplicativosNaoVerificaveis ?? [];
         }
@@ -1285,13 +1306,16 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
         }
 
         IReadOnlyList<DiagnosticoAgente> agentes = [];
-        try
+        if (snapshot is not null)
         {
-            agentes = await _provedorAgentes.ConsultarAgentesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            avisos.Add($"Não foi possível consultar estado dos agentes ({ex.Message}).");
+            try
+            {
+                agentes = await _provedorAgentes.ConsultarAgentesAsync(snapshot, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                avisos.Add($"Não foi possível consultar estado dos agentes ({ex.Message}).");
+            }
         }
 
         var appsAbertosSet = abertos.Select(p => p.Aplicativo).ToHashSet();
