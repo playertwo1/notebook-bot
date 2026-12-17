@@ -178,9 +178,6 @@ public static class ConfiguracaoServicoNotebookBot
                 sp.GetRequiredService<IProvedorInicioSistema>(),
                 mensagem => logger?.LogWarning("{Mensagem}", mensagem));
         });
-        // N6: agendador protegido e /inteligente. TryAdd: a implementação real do detector (parte A) prevalece;
-        // sem ela, o detector fail-closed informa "desconhecido" e nenhuma ação protegida é executada sem autorização.
-        services.TryAddSingleton<IDetectorAtividade, DetectorAtividadeIndisponivel>();
         services.AddSingleton<IRepositorioAgendamentosProtegidos>(sp =>
             new RepositorioAgendamentosProtegidos(diretorioDados, sp.GetRequiredService<IRelogio>()));
         services.AddSingleton<GerenciadorAgendamentosProtegidos>(sp =>
