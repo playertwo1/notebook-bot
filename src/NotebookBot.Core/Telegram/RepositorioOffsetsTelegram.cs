@@ -80,7 +80,6 @@ public sealed class RepositorioOffsetsTelegram : IRepositorioOffsetsTelegram
                 [botId] = proximoOffset
             };
 
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(_caminhoDiretorio, _sidCriador);
             var modelo = new EstadoOffsetsPersistidos
             {
                 VersaoEsquema = 1,
@@ -88,22 +87,22 @@ public sealed class RepositorioOffsetsTelegram : IRepositorioOffsetsTelegram
             };
             var json = JsonSerializer.Serialize(modelo, OpcoesJson);
 
-            var caminhoTemporario = Path.Combine(_caminhoDiretorio, $".tmp-offsets-{Guid.NewGuid():N}.json");
-            try
-            {
-                await File.WriteAllTextAsync(caminhoTemporario, json, cancellationToken).ConfigureAwait(false);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, _sidCriador);
-                File.Move(caminhoTemporario, _caminhoArquivo, overwrite: true);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo, _sidCriador);
-                _cacheOffsets = novoMapa;
-            }
-            finally
-            {
-                if (File.Exists(caminhoTemporario))
+            await EscritorArquivoAtomicoRestrito.EscreverTextoAsync(
+                _caminhoArquivo,
+                json,
+                new OpcoesEscritaAtomicaRestrita
                 {
-                    File.Delete(caminhoTemporario);
-                }
-            }
+                    SidCriador = _sidCriador,
+                    UsarWriteThrough = false,
+                    ForcarFlushEmDisco = false,
+                    AplicarAclAntesDeMover = true,
+                    AplicarAclAposMover = true,
+                    LimparTemporarioEmCasoDeFalha = true,
+                    GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-offsets-", ".json")
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            _cacheOffsets = novoMapa;
         }
         finally
         {

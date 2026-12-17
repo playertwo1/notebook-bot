@@ -72,25 +72,22 @@ public sealed partial class CofreCredenciaisDpapi : ICofreCredenciais
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(CaminhoDiretorioCofre, _sidCriador);
-
             bytesCifrados = ProtectedData.Protect(bytesTexto, EntropiaPadrao, _escopoDpapi);
-            var caminhoTemporario = Path.Combine(CaminhoDiretorioCofre, $".tmp-{Guid.NewGuid():N}.dpapi");
 
-            try
-            {
-                await File.WriteAllBytesAsync(caminhoTemporario, bytesCifrados, cancellationToken).ConfigureAwait(false);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, _sidCriador);
-                File.Move(caminhoTemporario, _caminhoArquivoDpapi, overwrite: true);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivoDpapi, _sidCriador);
-            }
-            finally
-            {
-                if (File.Exists(caminhoTemporario))
+            await EscritorArquivoAtomicoRestrito.EscreverBytesAsync(
+                _caminhoArquivoDpapi,
+                bytesCifrados,
+                new OpcoesEscritaAtomicaRestrita
                 {
-                    File.Delete(caminhoTemporario);
-                }
-            }
+                    SidCriador = _sidCriador,
+                    UsarWriteThrough = false,
+                    ForcarFlushEmDisco = false,
+                    AplicarAclAntesDeMover = true,
+                    AplicarAclAposMover = true,
+                    LimparTemporarioEmCasoDeFalha = true,
+                    GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-", ".dpapi")
+                },
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {

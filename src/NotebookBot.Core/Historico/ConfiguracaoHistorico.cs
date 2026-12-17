@@ -59,14 +59,22 @@ public static class RepositorioConfiguracaoHistorico
         }
     }
 
+    private static readonly OpcoesEscritaAtomicaRestrita OpcoesEscrita = new()
+    {
+        UsarWriteThrough = true,
+        ForcarFlushEmDisco = true,
+        AplicarAclAntesDeMover = true,
+        AplicarAclAposMover = false,
+        LimparTemporarioEmCasoDeFalha = true
+    };
+
     /// <summary>Grava a configuração de forma atômica: arquivo temporário com flush, depois troca. Lança IOException se falhar.</summary>
     public static void Salvar(string diretorioDados, OpcoesHistorico opcoes)
     {
         ArgumentNullException.ThrowIfNull(opcoes);
-        FabricaAclArquivosWindows.GarantirDiretorioRestrito(diretorioDados);
+        ArgumentException.ThrowIfNullOrWhiteSpace(diretorioDados);
 
         var caminho = CaminhoArquivo(diretorioDados);
-        var temporario = $"{caminho}.{Guid.NewGuid():N}.tmp";
         var dados = new ArquivoConfiguracaoHistorico
         {
             TarifaKwhReais = opcoes.TarifaKwhReais,
@@ -74,25 +82,8 @@ public static class RepositorioConfiguracaoHistorico
             IntervaloAmostragemSegundos = (int)opcoes.IntervaloAmostragem.TotalSeconds
         };
 
-        try
-        {
-            var bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(dados, OpcoesJson));
-            using (var fs = new FileStream(temporario, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            {
-                fs.Write(bytes, 0, bytes.Length);
-                fs.Flush(flushToDisk: true);
-            }
-
-            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(temporario);
-            File.Move(temporario, caminho, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporario))
-            {
-                File.Delete(temporario);
-            }
-        }
+        var json = JsonSerializer.Serialize(dados, OpcoesJson);
+        EscritorArquivoAtomicoRestrito.EscreverTexto(caminho, json, OpcoesEscrita);
     }
 
     private sealed class ArquivoConfiguracaoHistorico

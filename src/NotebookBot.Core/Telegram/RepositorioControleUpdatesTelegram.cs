@@ -211,8 +211,6 @@ public sealed class RepositorioControleUpdatesTelegram : IRepositorioControleUpd
         Dictionary<string, RegistroControleUpdateTelegram> mapa,
         CancellationToken cancellationToken)
     {
-        FabricaAclArquivosWindows.GarantirDiretorioRestrito(_caminhoDiretorio, _sidCriador);
-
         var modelo = new EstadoControlesPersistidos
         {
             VersaoEsquema = 1,
@@ -223,21 +221,20 @@ public sealed class RepositorioControleUpdatesTelegram : IRepositorioControleUpd
         };
         var json = JsonSerializer.Serialize(modelo, OpcoesJson);
 
-        var caminhoTemporario = Path.Combine(_caminhoDiretorio, $".tmp-controles-{Guid.NewGuid():N}.json");
-        try
-        {
-            await File.WriteAllTextAsync(caminhoTemporario, json, cancellationToken).ConfigureAwait(false);
-            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, _sidCriador);
-            File.Move(caminhoTemporario, _caminhoArquivo, overwrite: true);
-            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo, _sidCriador);
-        }
-        finally
-        {
-            if (File.Exists(caminhoTemporario))
+        await EscritorArquivoAtomicoRestrito.EscreverTextoAsync(
+            _caminhoArquivo,
+            json,
+            new OpcoesEscritaAtomicaRestrita
             {
-                File.Delete(caminhoTemporario);
-            }
-        }
+                SidCriador = _sidCriador,
+                UsarWriteThrough = false,
+                ForcarFlushEmDisco = false,
+                AplicarAclAntesDeMover = true,
+                AplicarAclAposMover = true,
+                LimparTemporarioEmCasoDeFalha = true,
+                GerarCaminhoTemporario = OpcoesEscritaAtomicaRestrita.FormatoTemporarioNoMesmoDiretorio(".tmp-controles-", ".json")
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static void PodarRegistrosConcluidosSeNecessario(

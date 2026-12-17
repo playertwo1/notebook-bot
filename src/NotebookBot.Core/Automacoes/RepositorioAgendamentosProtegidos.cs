@@ -146,24 +146,18 @@ public sealed class RepositorioAgendamentosProtegidos : IRepositorioAgendamentos
             Avisos = estado.Avisos ?? []
         };
 
+    private static readonly OpcoesEscritaAtomicaRestrita OpcoesEscrita = new()
+    {
+        UsarWriteThrough = true,
+        ForcarFlushEmDisco = true,
+        AplicarAclAntesDeMover = true,
+        AplicarAclAposMover = true,
+        LimparTemporarioEmCasoDeFalha = false
+    };
+
     private void SalvarSemTrava(EstadoAgendamentosProtegidos estado)
     {
-        var diretorio = Path.GetDirectoryName(_caminhoArquivo);
-        if (!string.IsNullOrWhiteSpace(diretorio))
-        {
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(diretorio);
-        }
-
-        var arquivoTemporario = $"{_caminhoArquivo}.{Guid.NewGuid():N}.tmp";
-        var bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(estado, OpcoesJson));
-        using (var fs = new FileStream(arquivoTemporario, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-        {
-            fs.Write(bytes, 0, bytes.Length);
-            fs.Flush(flushToDisk: true);
-        }
-
-        FabricaAclArquivosWindows.AplicarAclArquivoRestrito(arquivoTemporario);
-        File.Move(arquivoTemporario, _caminhoArquivo, overwrite: true);
-        FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo);
+        var json = JsonSerializer.Serialize(estado, OpcoesJson);
+        EscritorArquivoAtomicoRestrito.EscreverTexto(_caminhoArquivo, json, OpcoesEscrita);
     }
 }

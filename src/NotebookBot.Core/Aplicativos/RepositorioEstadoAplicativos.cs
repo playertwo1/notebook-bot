@@ -177,19 +177,18 @@ public sealed class RepositorioEstadoAplicativos : IRepositorioEstadoAplicativos
         };
     }
 
+    private static readonly OpcoesEscritaAtomicaRestrita OpcoesEscrita = new()
+    {
+        UsarWriteThrough = false,
+        ForcarFlushEmDisco = false,
+        AplicarAclAntesDeMover = true,
+        AplicarAclAposMover = true,
+        LimparTemporarioEmCasoDeFalha = false
+    };
+
     private void SalvarSemTrava(EstadoCatalogoAplicativos estado)
     {
-        var diretorio = Path.GetDirectoryName(_caminhoArquivo);
-        if (!string.IsNullOrWhiteSpace(diretorio))
-        {
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(diretorio);
-        }
-
-        var arquivoTemporario = $"{_caminhoArquivo}.{Guid.NewGuid():N}.tmp";
         var json = JsonSerializer.Serialize(estado, OpcoesJson);
-        File.WriteAllText(arquivoTemporario, json);
-        FabricaAclArquivosWindows.AplicarAclArquivoRestrito(arquivoTemporario);
-        File.Move(arquivoTemporario, _caminhoArquivo, overwrite: true);
-        FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo);
+        EscritorArquivoAtomicoRestrito.EscreverTexto(_caminhoArquivo, json, OpcoesEscrita);
     }
 }
