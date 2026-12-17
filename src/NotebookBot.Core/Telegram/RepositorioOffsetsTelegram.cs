@@ -80,30 +80,19 @@ public sealed class RepositorioOffsetsTelegram : IRepositorioOffsetsTelegram
                 [botId] = proximoOffset
             };
 
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(_caminhoDiretorio, _sidCriador);
             var modelo = new EstadoOffsetsPersistidos
             {
                 VersaoEsquema = 1,
                 OffsetsPorBot = novoMapa
             };
-            var json = JsonSerializer.Serialize(modelo, OpcoesJson);
 
-            var caminhoTemporario = Path.Combine(_caminhoDiretorio, $".tmp-offsets-{Guid.NewGuid():N}.json");
-            try
-            {
-                await File.WriteAllTextAsync(caminhoTemporario, json, cancellationToken).ConfigureAwait(false);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, _sidCriador);
-                File.Move(caminhoTemporario, _caminhoArquivo, overwrite: true);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo, _sidCriador);
-                _cacheOffsets = novoMapa;
-            }
-            finally
-            {
-                if (File.Exists(caminhoTemporario))
-                {
-                    File.Delete(caminhoTemporario);
-                }
-            }
+            await ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamenteAsync(
+                _caminhoArquivo,
+                modelo,
+                OpcoesJson,
+                _sidCriador,
+                cancellationToken).ConfigureAwait(false);
+            _cacheOffsets = novoMapa;
         }
         finally
         {

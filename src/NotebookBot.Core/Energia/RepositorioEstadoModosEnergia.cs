@@ -95,40 +95,16 @@ public sealed class RepositorioEstadoModosEnergia : IRepositorioEstadoModosEnerg
         ArgumentNullException.ThrowIfNull(estado);
 
         var sanitizado = Sanitizar(estado);
-        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(sanitizado, OpcoesJson));
 
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(_caminhoDiretorio, _sidCriador);
-
-            var caminhoTemporario = Path.Combine(_caminhoDiretorio, $".tmp-modos-energia-{Guid.NewGuid():N}.json");
-            try
-            {
-                await using (var fluxo = new FileStream(
-                    caminhoTemporario,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None,
-                    bufferSize: 4096,
-                    useAsync: true))
-                {
-                    await fluxo.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-                    await fluxo.FlushAsync(cancellationToken).ConfigureAwait(false);
-                    fluxo.Flush(flushToDisk: true);
-                }
-
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, _sidCriador);
-                File.Move(caminhoTemporario, _caminhoArquivo, overwrite: true);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo, _sidCriador);
-            }
-            finally
-            {
-                if (File.Exists(caminhoTemporario))
-                {
-                    File.Delete(caminhoTemporario);
-                }
-            }
+            await ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamenteAsync(
+                _caminhoArquivo,
+                sanitizado,
+                OpcoesJson,
+                _sidCriador,
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {

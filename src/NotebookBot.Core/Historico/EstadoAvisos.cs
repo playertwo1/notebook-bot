@@ -175,20 +175,15 @@ public sealed class RepositorioEstadoAvisos
 
     private void Quarentenar(string motivo)
     {
-        var agora = _relogio.AgoraUtc.ToUniversalTime();
-        var diretorio = Path.GetDirectoryName(_caminhoArquivo) ?? ".";
-        var baseNome = $"avisos-estado.corrompido-{agora:yyyyMMddHHmmss}";
-        var destino = Path.Combine(diretorio, $"{baseNome}.json");
-        for (var i = 1; File.Exists(destino); i++)
-        {
-            destino = Path.Combine(diretorio, $"{baseNome}-{i}.json");
-        }
-
         try
         {
-            File.Move(_caminhoArquivo, destino);
-            PodarQuarentenas(diretorio);
-            _registrarLog?.Invoke($"Estado de avisos movido para quarentena ({motivo}). Outbox, cooldowns e tipos desativados foram reiniciados.");
+            if (ArmazenamentoArquivoJsonAtomico.QuarentenarArquivoCorrompido(
+                _caminhoArquivo,
+                _relogio.AgoraUtc,
+                MaximoQuarentenas) is not null)
+            {
+                _registrarLog?.Invoke($"Estado de avisos movido para quarentena ({motivo}). Outbox, cooldowns e tipos desativados foram reiniciados.");
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -196,44 +191,9 @@ public sealed class RepositorioEstadoAvisos
         }
     }
 
-    private static void PodarQuarentenas(string diretorio)
-    {
-        var arquivos = Directory.EnumerateFiles(diretorio, "avisos-estado.corrompido-*.json")
-            .Select(f => new FileInfo(f))
-            .OrderByDescending(f => f.CreationTimeUtc)
-            .ThenByDescending(f => f.Name, StringComparer.Ordinal)
-            .Skip(MaximoQuarentenas);
-
-        foreach (var antigo in arquivos)
-        {
-            try
-            {
-                antigo.Delete();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-    }
-
     private void LimparTemporariosOrfaos()
     {
-        var diretorio = Path.GetDirectoryName(_caminhoArquivo);
-        if (string.IsNullOrWhiteSpace(diretorio) || !Directory.Exists(diretorio))
-        {
-            return;
-        }
-
-        foreach (var tmp in Directory.EnumerateFiles(diretorio, $"{NomeArquivo}.*.tmp"))
-        {
-            try
-            {
-                File.Delete(tmp);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
+        ArmazenamentoArquivoJsonAtomico.LimparTemporariosOrfaos(_caminhoArquivo);
     }
 
     private static EstadoAvisos Normalizar(EstadoAvisos e) => e with
@@ -249,23 +209,6 @@ public sealed class RepositorioEstadoAvisos
 
     private void SalvarSemTrava(EstadoAvisos estado)
     {
-        var diretorio = Path.GetDirectoryName(_caminhoArquivo);
-        if (!string.IsNullOrWhiteSpace(diretorio))
-        {
-            Directory.CreateDirectory(diretorio);
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(diretorio);
-        }
-
-        var arquivoTemporario = $"{_caminhoArquivo}.{Guid.NewGuid():N}.tmp";
-        var bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(estado, OpcoesJson));
-        using (var fs = new FileStream(arquivoTemporario, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-        {
-            fs.Write(bytes, 0, bytes.Length);
-            fs.Flush(flushToDisk: true);
-        }
-
-        FabricaAclArquivosWindows.AplicarAclArquivoRestrito(arquivoTemporario);
-        File.Move(arquivoTemporario, _caminhoArquivo, overwrite: true);
-        FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivo);
+        ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamente(_caminhoArquivo, estado, OpcoesJson);
     }
 }

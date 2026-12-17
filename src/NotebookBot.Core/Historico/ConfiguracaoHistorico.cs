@@ -62,11 +62,10 @@ public static class RepositorioConfiguracaoHistorico
     /// <summary>Grava a configuração de forma atômica: arquivo temporário com flush, depois troca. Lança IOException se falhar.</summary>
     public static void Salvar(string diretorioDados, OpcoesHistorico opcoes)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(diretorioDados);
         ArgumentNullException.ThrowIfNull(opcoes);
-        FabricaAclArquivosWindows.GarantirDiretorioRestrito(diretorioDados);
 
         var caminho = CaminhoArquivo(diretorioDados);
-        var temporario = $"{caminho}.{Guid.NewGuid():N}.tmp";
         var dados = new ArquivoConfiguracaoHistorico
         {
             TarifaKwhReais = opcoes.TarifaKwhReais,
@@ -74,25 +73,7 @@ public static class RepositorioConfiguracaoHistorico
             IntervaloAmostragemSegundos = (int)opcoes.IntervaloAmostragem.TotalSeconds
         };
 
-        try
-        {
-            var bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(dados, OpcoesJson));
-            using (var fs = new FileStream(temporario, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            {
-                fs.Write(bytes, 0, bytes.Length);
-                fs.Flush(flushToDisk: true);
-            }
-
-            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(temporario);
-            File.Move(temporario, caminho, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporario))
-            {
-                File.Delete(temporario);
-            }
-        }
+        ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamente(caminho, dados, OpcoesJson);
     }
 
     private sealed class ArquivoConfiguracaoHistorico
