@@ -103,15 +103,7 @@ public sealed class RepositorioAgendamentosProtegidos : IRepositorioAgendamentos
     private EstadoAgendamentosProtegidos CriarEstadoAposQuarentena()
     {
         var agora = _relogio.AgoraUtc.ToUniversalTime();
-        var diretorio = Path.GetDirectoryName(_caminhoArquivo) ?? ".";
-        var baseNome = $"agendamentos-protegidos.corrompido-{agora:yyyyMMddHHmmss}";
-        var destino = Path.Combine(diretorio, $"{baseNome}.json");
-        for (var i = 1; File.Exists(destino); i++)
-        {
-            destino = Path.Combine(diretorio, $"{baseNome}-{i}.json");
-        }
-
-        File.Move(_caminhoArquivo, destino);
+        ArmazenamentoArquivoJsonAtomico.QuarentenarArquivoCorrompido(_caminhoArquivo, agora);
         var aviso = new AvisoPendente(Guid.NewGuid(), AvisoArquivoCorrompido, agora, Enviado: false);
         var vazio = new EstadoAgendamentosProtegidos(1, [], agora, [aviso]);
         SalvarSemTrava(vazio);
@@ -120,22 +112,7 @@ public sealed class RepositorioAgendamentosProtegidos : IRepositorioAgendamentos
 
     private void LimparTemporariosOrfaos()
     {
-        var diretorio = Path.GetDirectoryName(_caminhoArquivo);
-        if (string.IsNullOrWhiteSpace(diretorio) || !Directory.Exists(diretorio))
-        {
-            return;
-        }
-
-        foreach (var tmp in Directory.EnumerateFiles(diretorio, $"{NomeArquivoPadrao}.*.tmp"))
-        {
-            try
-            {
-                File.Delete(tmp);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
+        ArmazenamentoArquivoJsonAtomico.LimparTemporariosOrfaos(_caminhoArquivo);
     }
 
     private static EstadoAgendamentosProtegidos Normalizar(EstadoAgendamentosProtegidos estado)
@@ -148,7 +125,6 @@ public sealed class RepositorioAgendamentosProtegidos : IRepositorioAgendamentos
 
     private void SalvarSemTrava(EstadoAgendamentosProtegidos estado)
     {
-        var json = JsonSerializer.Serialize(estado, OpcoesJson);
-        EscritorArquivoAtomicoRestrito.GravarAtomicamente(_caminhoArquivo, json);
+        ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamente(_caminhoArquivo, estado, OpcoesJson);
     }
 }
