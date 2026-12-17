@@ -14,6 +14,9 @@ namespace NotebookBot.Core.Telegram;
 /// </summary>
 public sealed record PreparoControleAgendamento(string? AcaoControle, string MensagemPtBr);
 
+/// <summary>Ação contextual permitida para um aplicativo autorizado no submenu Apps do painel Telegram.</summary>
+public sealed record AcaoAplicativoPainel(string Slug, string NomeExibicao, bool PodeAbrir, bool PodeFechar);
+
 public sealed class RoteadorComandosTelegram
 {
     public const string PrefixoControleCallback = "controle:";
@@ -24,9 +27,16 @@ public sealed class RoteadorComandosTelegram
     public const string PrefixoAcaoAutorizar = "autorizar_";
     public const string PrefixoPainel = "painel:";
     public const string PrefixoAcaoPainel = "painel:acao:";
+    public const string PrefixoMidiaPainel = "painel:midia:";
     public const string PrefixoAplicarPerfil = "aplicar_perfil_";
     public const string PrefixoAbrirApp = "abrir_app_";
     public const string PrefixoCancelarAgendamento = "cancelar_agendamento_";
+    public const string AcaoAutonomoAtivar = "autonomo_ativar";
+    public const string AcaoAutonomoSair = "autonomo_sair";
+    public const string AcaoTampaTomadaContinuar = "tampa_tomada_continuar";
+    public const string AcaoTampaTomadaSuspender = "tampa_tomada_suspender";
+    public const string AcaoTampaBateriaSuspender = "tampa_bateria_suspender";
+    public const string AcaoTampaBateriaContinuar = "tampa_bateria_continuar";
 
     private readonly IAgregadorTelemetria? _agregadorTelemetria;
     private readonly IControleTela? _controleTela;
@@ -317,7 +327,44 @@ public sealed class RoteadorComandosTelegram
             || TentarExtrairAcaoPainelCallback(dadosCallback, out acaoControle);
     }
 
-    /// <summary>Ações do painel que exigem confirmação (perfil, app e cancelamento de agendamento).</summary>
+    /// <summary>
+    /// Atalho de leitura do painel Histórico (<c>painel:midia:&lt;atalho&gt;</c>). Não altera estado nem pede confirmação;
+    /// o gateway envia o relatório, gráfico PNG ou arquivo CSV/PDF usando o mesmo pipeline de /relatorio, /grafico e /exportar.
+    /// </summary>
+    public static bool TentarExtrairMidiaPainelCallback(
+        string? dadosCallback,
+        out string textoCompleto,
+        out string comandoNormalizado)
+    {
+        textoCompleto = string.Empty;
+        comandoNormalizado = string.Empty;
+        if (string.IsNullOrWhiteSpace(dadosCallback))
+        {
+            return false;
+        }
+
+        var normalizado = dadosCallback.Trim().ToLowerInvariant();
+        if (!normalizado.StartsWith(PrefixoMidiaPainel, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var atalho = normalizado[PrefixoMidiaPainel.Length..].Trim();
+        (textoCompleto, comandoNormalizado) = atalho switch
+        {
+            "relatorio_hoje" => ("/relatorio hoje", "/relatorio"),
+            "relatorio_7d" => ("/relatorio 7d", "/relatorio"),
+            "grafico_cpu_hoje" => ("/grafico cpu hoje", "/grafico"),
+            "grafico_bateria_hoje" => ("/grafico bateria hoje", "/grafico"),
+            "exportar_pdf_7d" => ("/exportar pdf 7d", "/exportar"),
+            "exportar_csv_7d" => ("/exportar csv 7d", "/exportar"),
+            _ => (string.Empty, string.Empty)
+        };
+
+        return !string.IsNullOrEmpty(comandoNormalizado);
+    }
+
+    /// <summary>Ações do painel que exigem confirmação (perfil, app, tampa, modo autônomo e cancelamento de agendamento).</summary>
     public static bool EhAcaoPainelConfirmavel(string? acao)
     {
         var normalizada = (acao ?? string.Empty).Trim().ToLowerInvariant();
@@ -326,7 +373,10 @@ public sealed class RoteadorComandosTelegram
             return false;
         }
 
-        return normalizada.StartsWith(PrefixoAplicarPerfil, StringComparison.Ordinal) && normalizada.Length > PrefixoAplicarPerfil.Length
+        return normalizada is AcaoAutonomoAtivar or AcaoAutonomoSair
+                or AcaoTampaTomadaContinuar or AcaoTampaTomadaSuspender
+                or AcaoTampaBateriaSuspender or AcaoTampaBateriaContinuar
+            || normalizada.StartsWith(PrefixoAplicarPerfil, StringComparison.Ordinal) && normalizada.Length > PrefixoAplicarPerfil.Length
             || normalizada.StartsWith(PrefixoAbrirApp, StringComparison.Ordinal) && normalizada.Length > PrefixoAbrirApp.Length
             || normalizada.StartsWith("fechar_app_", StringComparison.Ordinal) && normalizada.Length > "fechar_app_".Length
             || normalizada.StartsWith(PrefixoCancelarAgendamento, StringComparison.Ordinal) && normalizada.Length > PrefixoCancelarAgendamento.Length;
@@ -673,6 +723,30 @@ public sealed class RoteadorComandosTelegram
                 if (_gerenciadorAgendamentos is null) return "Agendador protegido não configurado.";
                 return _gerenciadorAgendamentos.Cancelar(acaoCancelar[PrefixoCancelarAgendamento.Length..]).MensagemPtBr;
 
+            case AcaoAutonomoAtivar:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.AtivarModoAutonomoAsync(duracao: null, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case AcaoAutonomoSair:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.SairModoAutonomoAsync(cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case AcaoTampaTomadaContinuar:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.DefinirAcaoTampaExplicitaAsync(TipoAlimentacao.Tomada, AcaoTampa.ContinuarFuncionando, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case AcaoTampaTomadaSuspender:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.DefinirAcaoTampaExplicitaAsync(TipoAlimentacao.Tomada, AcaoTampa.Suspender, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case AcaoTampaBateriaSuspender:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.DefinirAcaoTampaExplicitaAsync(TipoAlimentacao.Bateria, AcaoTampa.Suspender, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case AcaoTampaBateriaContinuar:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.DefinirAcaoTampaExplicitaAsync(TipoAlimentacao.Bateria, AcaoTampa.ContinuarFuncionando, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
             default:
                 return ExecutarControleConfirmado(acaoNormalizada, statusVinculo, quantidadeAgendamentosPreservados);
         }
@@ -845,6 +919,11 @@ public sealed class RoteadorComandosTelegram
             return "callback:navegacao";
         }
 
+        if (TentarExtrairMidiaPainelCallback(dadosCallback, out _, out _))
+        {
+            return "callback:painel:midia";
+        }
+
         if (dadosCallback is not null && dadosCallback.Trim().StartsWith(PrefixoPainel, StringComparison.OrdinalIgnoreCase)
             && !TentarExtrairAcaoPainelCallback(dadosCallback, out _))
         {
@@ -921,26 +1000,111 @@ public sealed class RoteadorComandosTelegram
                 $"Abrir aplicativo autorizado ({abrirApp[PrefixoAbrirApp.Length..]})",
             var cancelarAg when cancelarAg.StartsWith(PrefixoCancelarAgendamento, StringComparison.Ordinal) =>
                 $"Cancelar agendamento ({cancelarAg[PrefixoCancelarAgendamento.Length..]})",
+            AcaoAutonomoAtivar => "Ativar modo autônomo",
+            AcaoAutonomoSair => "Sair do modo autônomo",
+            AcaoTampaTomadaContinuar => "Tampa na tomada: continuar funcionando",
+            AcaoTampaTomadaSuspender => "Tampa na tomada: suspender",
+            AcaoTampaBateriaSuspender => "Tampa na bateria: suspender",
+            AcaoTampaBateriaContinuar => "Tampa na bateria: continuar funcionando",
             _ => "Ação de controle desconhecida"
         };
     }
 
-    /// <summary>Resumo de energia do painel (perfil ativo e modos), só leitura.</summary>
-    public string DescreverEnergiaPainel()
+    /// <summary>Consulta se a hibernação está disponível no Windows para exibir ou ocultar o botão no painel.</summary>
+    public Task<bool> ConsultarHibernacaoDisponivelPainelAsync(CancellationToken cancellationToken = default)
+    {
+        return _gerenciadorAcoes is null
+            ? Task.FromResult(false)
+            : _gerenciadorAcoes.ConsultarHibernacaoDisponivelAsync(cancellationToken);
+    }
+
+    /// <summary>Indica se o modo autônomo está ativo para alternar o rótulo do botão no submenu Tela e tampa.</summary>
+    public bool ModoAutonomoAtivoPainel() => _gerenciadorModos?.ObterEstadoAtual().ModoAutonomoAtivo ?? false;
+
+    /// <summary>Resumo de energia do painel (perfil ativo, modos e disponibilidade de hibernação), só leitura.</summary>
+    public string DescreverEnergiaPainel(bool? hibernacaoDisponivel = null)
     {
         var perfilId = _gerenciadorPerfis?.PerfilAtivoId ?? "não configurado";
         var nomePerfil = _gerenciadorPerfis?.ListarPerfis().FirstOrDefault(p => p.Id == perfilId)?.Nome ?? perfilId;
         var modos = _gerenciadorModos?.ObterEstadoAtual();
+        var linhas = new List<string>
+        {
+            "Energia:",
+            $"Perfil ativo: {nomePerfil}",
+            $"Modo autônomo: {(modos?.ModoAutonomoAtivo == true ? "ativo" : "inativo")}",
+            $"Modo transporte: {(modos?.ModoTransporteAtivo == true ? "ativo" : "inativo")}"
+        };
+
+        if (hibernacaoDisponivel == false)
+        {
+            linhas.Add("Hibernação indisponível no Windows (powercfg /a): o botão está oculto. O desligamento nunca substitui a hibernação.");
+            linhas.Add("Desligar, reiniciar e suspender pedem confirmação de uso único (60 s) antes de qualquer efeito.");
+        }
+        else
+        {
+            linhas.Add("Desligar, reiniciar, suspender e hibernar pedem confirmação de uso único (60 s) antes de qualquer efeito.");
+        }
+
+        return string.Join(Environment.NewLine, linhas);
+    }
+
+    /// <summary>Resumo ao vivo de tela, tampa e modos autônomo/transporte para o painel, só leitura.</summary>
+    public string DescreverTelaPainel()
+    {
+        var modos = _gerenciadorModos?.ObterEstadoAtual();
+        var tampaTomada = FormatarAcaoTampaPainel(modos?.AcaoTampaTomadaAtual, _gerenciadorModos is not null);
+        var tampaBateria = FormatarAcaoTampaPainel(modos?.AcaoTampaBateriaAtual, _gerenciadorModos is not null);
+
+        var estadoAutonomo = modos?.ModoAutonomoAtivo == true
+            ? modos.AutonomoExpiraEmUtc is { } expira
+                ? $"ativo (expira às {TimeZoneInfo.ConvertTimeFromUtc(expira.UtcDateTime, TimeZoneInfo.Local).ToString("HH:mm", CultureInfo.GetCultureInfo("pt-BR"))})"
+                : "ativo"
+            : "inativo";
+
+        var estadoTransporte = modos?.ModoTransporteAtivo == true ? "ativo" : "inativo";
+
         return string.Join(
             Environment.NewLine,
             [
-                "Energia:",
-                $"Perfil ativo: {nomePerfil}",
-                $"Modo autônomo: {(modos?.ModoAutonomoAtivo == true ? "ativo" : "inativo")}",
-                $"Modo transporte: {(modos?.ModoTransporteAtivo == true ? "ativo" : "inativo")}",
-                "Desligar, reiniciar, suspender e hibernar pedem confirmação de uso único (60 s) antes de qualquer efeito."
+                "Tela e tampa:",
+                $"Tampa na tomada: {tampaTomada}",
+                $"Tampa na bateria: {tampaBateria}",
+                $"Modo autônomo: {estadoAutonomo}",
+                $"Modo transporte: {estadoTransporte}",
+                "Apagar a tela não bloqueia a sessão do Windows.",
+                "Ações de tela, tampa e modo autônomo pedem confirmação de uso único (60 s)."
             ]);
     }
+
+    /// <summary>Resumo ao vivo do histórico e relatórios para o painel, só leitura.</summary>
+    public string DescreverHistoricoPainel()
+    {
+        var linhas = new List<string>
+        {
+            "Histórico e relatórios:",
+            _comandosHistorico is not null
+                ? "Histórico local: disponível."
+                : "Histórico local: não configurado neste serviço."
+        };
+
+        if (_provedorOpcoesHistorico is not null)
+        {
+            var cultura = CultureInfo.GetCultureInfo("pt-BR");
+            linhas.Add($"Tarifa atual: R$ {_provedorOpcoesHistorico.Atual.TarifaKwhReais.ToString("0.00", cultura)}/kWh (ajuste com /tarifa [valor]).");
+        }
+
+        linhas.Add("Toque em um botão abaixo para receber o relatório, gráfico PNG ou exportação direto no chat (leitura, sem confirmação).");
+        linhas.Add("Outros períodos ou métricas: /relatorio, /grafico, /exportar.");
+        return string.Join(Environment.NewLine, linhas);
+    }
+
+    private static string FormatarAcaoTampaPainel(AcaoTampa? acao, bool gerenciadorDisponivel) => acao switch
+    {
+        AcaoTampa.ContinuarFuncionando => "continuar funcionando",
+        AcaoTampa.Suspender => "suspender",
+        AcaoTampa.Hibernar => "hibernar",
+        _ => gerenciadorDisponivel ? "padrão do Windows (não alterada)" : "não informada"
+    };
 
     /// <summary>Perfis de energia para os botões do painel (id e nome).</summary>
     public IReadOnlyList<(string Id, string Nome)> ListarPerfisPainel()
@@ -1093,11 +1257,17 @@ public sealed class RoteadorComandosTelegram
         return "Uso: /perfis [listar | aplicar <id> | criar <id> <brilho> <plano> | editar <id> <brilho> <plano> | remover <id>]";
     }
 
-    private async Task<string> ProcessarComandoAppsAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Monta o texto ao vivo e os botões contextuais do submenu Apps a partir de uma única consulta de processos.
+    /// Segue as mesmas regras de habilitação do painel WPF: fechar só para app em execução, abrir só para app
+    /// configurado e fechado, e nenhum botão para app não configurado ou com estado desconhecido.
+    /// </summary>
+    public async Task<(string TextoPtBr, IReadOnlyList<AcaoAplicativoPainel> Acoes)> MontarAppsPainelAsync(
+        CancellationToken cancellationToken = default)
     {
         if (_gerenciadorAplicativos is null)
         {
-            return "Gerenciador de aplicativos não configurado.";
+            return ("Gerenciador de aplicativos não configurado.", []);
         }
 
         var estado = _gerenciadorAplicativos.ObterEstadoAtual();
@@ -1116,29 +1286,64 @@ public sealed class RoteadorComandosTelegram
             erroSessao = ex.Message;
         }
 
-        var linhasCatalogo = estado.Aplicativos.Select(a =>
+        var acoes = new List<AcaoAplicativoPainel>();
+        var linhasCatalogo = new List<string>();
+        foreach (var a in estado.Aplicativos)
         {
             var def = CatalogoAplicativosAutorizados.ObterDefinicao(a.Aplicativo)!;
             var procs = abertos.Where(p => p.Aplicativo == a.Aplicativo).ToArray();
-            var statusExec = erroSessao is not null
-                ? "desconhecido (sessão indisponível)"
-                : procs.Length == 0 && naoVerificaveis.Contains(a.Aplicativo)
-                ? "não configurado (estado desconhecido)"
-                : procs.Length == 0
-                ? "fechado"
-                : $"aberto ({procs.Length}, RAM {(procs.Sum(p => p.RamMb ?? 0)):0.0} MB, CPU {(procs.Any(p => p.CpuPercentual.HasValue) ? $"{procs.Max(p => p.CpuPercentual ?? 0):0.0}%" : "indisponível")}, GPU {(procs.Any(p => p.GpuPercentual.HasValue) ? $"{procs.Max(p => p.GpuPercentual ?? 0):0.0}%" : "indisponível")})";
+            var naoVerificavel = erroSessao is not null || (procs.Length == 0 && naoVerificaveis.Contains(a.Aplicativo));
+            var configurado = !string.IsNullOrWhiteSpace(a.CaminhoExecutavelLocal);
+
+            string statusExec;
+            if (erroSessao is not null)
+            {
+                statusExec = "desconhecido (sessão indisponível)";
+            }
+            else if (procs.Length > 0)
+            {
+                statusExec = $"aberto ({procs.Length}, RAM {(procs.Sum(p => p.RamMb ?? 0)):0.0} MB, CPU {(procs.Any(p => p.CpuPercentual.HasValue) ? $"{procs.Max(p => p.CpuPercentual ?? 0):0.0}%" : "indisponível")}, GPU {(procs.Any(p => p.GpuPercentual.HasValue) ? $"{procs.Max(p => p.GpuPercentual ?? 0):0.0}%" : "indisponível")})";
+            }
+            else if (naoVerificaveis.Contains(a.Aplicativo))
+            {
+                statusExec = "não configurado (estado desconhecido)";
+            }
+            else
+            {
+                statusExec = "fechado";
+            }
+
+            if (!naoVerificavel)
+            {
+                if (procs.Length > 0)
+                {
+                    acoes.Add(new AcaoAplicativoPainel(def.Slug, def.NomeExibicao, PodeAbrir: false, PodeFechar: true));
+                }
+                else if (configurado)
+                {
+                    acoes.Add(new AcaoAplicativoPainel(def.Slug, def.NomeExibicao, PodeAbrir: true, PodeFechar: false));
+                }
+            }
+
             var flags = new List<string>();
             if (a.Favorito) flags.Add("favorito");
             if (a.IniciarComWindows) flags.Add("auto-início");
             if (a.MonitorarRecuperacao) flags.Add("recuperação");
             var flagsTexto = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : string.Empty;
-            return $"- {def.Slug} ({def.NomeExibicao}): {statusExec}{flagsTexto}";
-        });
+            linhasCatalogo.Add($"- {def.Slug} ({def.NomeExibicao}): {statusExec}{flagsTexto}");
+        }
 
         var cabecalho = erroSessao is null
             ? "Aplicativos autorizados (D5):"
             : $"Aplicativos autorizados (sessão indisponível: {erroSessao}):";
-        return $"{cabecalho}{Environment.NewLine}{string.Join(Environment.NewLine, linhasCatalogo)}";
+        var texto = $"{cabecalho}{Environment.NewLine}{string.Join(Environment.NewLine, linhasCatalogo)}";
+        return (texto, acoes);
+    }
+
+    private async Task<string> ProcessarComandoAppsAsync(CancellationToken cancellationToken)
+    {
+        var (texto, _) = await MontarAppsPainelAsync(cancellationToken).ConfigureAwait(false);
+        return texto;
     }
 
     private async Task<string> ProcessarComandoAbrirAppAsync(string[] argumentos, CancellationToken cancellationToken)

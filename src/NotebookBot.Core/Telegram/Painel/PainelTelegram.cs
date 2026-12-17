@@ -1,5 +1,3 @@
-using NotebookBot.Core.Aplicativos;
-
 namespace NotebookBot.Core.Telegram.Painel;
 
 /// <summary>Espera o atraso pedido antes da reedição agendada. Injetável para testes sem tempo real.</summary>
@@ -351,24 +349,58 @@ public sealed class PainelTelegram
         int quantidadeAgendamentosPreservados,
         CancellationToken cancellationToken)
     {
-        var texto = menu switch
-        {
-            MenuPainelTelegram.Energia => _roteador.DescreverEnergiaPainel(),
-            MenuPainelTelegram.Tela => TextoTela,
-            MenuPainelTelegram.Perfis => await _roteador.ProcessarComandoTextoAsync("/perfis", "/perfis", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
-            MenuPainelTelegram.Apps => await _roteador.ProcessarComandoTextoAsync("/apps", "/apps", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
-            MenuPainelTelegram.Agendamentos => await _roteador.ProcessarComandoTextoAsync("/agendamentos", "/agendamentos", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
-            MenuPainelTelegram.Historico => TextoHistorico,
-            MenuPainelTelegram.Avisos => await _roteador.ProcessarComandoTextoAsync("/avisos", "/avisos", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
-            MenuPainelTelegram.Status => await _roteador.ProcessarComandoAsync("/statuscompleto", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false),
-            _ => await _roteador.ProcessarComandoAsync("/status", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false)
-        };
+        bool? hibernacaoDisponivel = null;
+        IReadOnlyList<AcaoAplicativoPainel>? acoesApps = null;
+        string texto;
 
-        var linhas = MontarBotoes(menu);
+        switch (menu)
+        {
+            case MenuPainelTelegram.Energia:
+                hibernacaoDisponivel = await _roteador.ConsultarHibernacaoDisponivelPainelAsync(cancellationToken).ConfigureAwait(false);
+                texto = _roteador.DescreverEnergiaPainel(hibernacaoDisponivel);
+                break;
+
+            case MenuPainelTelegram.Tela:
+                texto = _roteador.DescreverTelaPainel();
+                break;
+
+            case MenuPainelTelegram.Perfis:
+                texto = await _roteador.ProcessarComandoTextoAsync("/perfis", "/perfis", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case MenuPainelTelegram.Apps:
+                (texto, acoesApps) = await _roteador.MontarAppsPainelAsync(cancellationToken).ConfigureAwait(false);
+                break;
+
+            case MenuPainelTelegram.Agendamentos:
+                texto = await _roteador.ProcessarComandoTextoAsync("/agendamentos", "/agendamentos", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case MenuPainelTelegram.Historico:
+                texto = _roteador.DescreverHistoricoPainel();
+                break;
+
+            case MenuPainelTelegram.Avisos:
+                texto = await _roteador.ProcessarComandoTextoAsync("/avisos", "/avisos", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case MenuPainelTelegram.Status:
+                texto = await _roteador.ProcessarComandoAsync("/statuscompleto", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false);
+                break;
+
+            default:
+                texto = await _roteador.ProcessarComandoAsync("/status", status, quantidadeAgendamentosPreservados, cancellationToken).ConfigureAwait(false);
+                break;
+        }
+
+        var linhas = MontarBotoes(menu, hibernacaoDisponivel, acoesApps);
         return (Limitar(texto), linhas);
     }
 
-    private IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> MontarBotoes(MenuPainelTelegram menu)
+    private IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> MontarBotoes(
+        MenuPainelTelegram menu,
+        bool? hibernacaoDisponivel,
+        IReadOnlyList<AcaoAplicativoPainel>? acoesApps)
     {
         var linhas = new List<IReadOnlyList<BotaoInlineTelegram>>();
         switch (menu)
@@ -394,16 +426,34 @@ public sealed class PainelTelegram
                 linhas.Add(Par(
                     new BotaoInlineTelegram("Desligar", $"{RoteadorComandosTelegram.PrefixoControleCallback}desligar_sistema"),
                     new BotaoInlineTelegram("Reiniciar", $"{RoteadorComandosTelegram.PrefixoControleCallback}reiniciar_sistema")));
-                linhas.Add(Par(
-                    new BotaoInlineTelegram("Suspender", $"{RoteadorComandosTelegram.PrefixoControleCallback}suspender_sistema"),
-                    new BotaoInlineTelegram("Hibernar", $"{RoteadorComandosTelegram.PrefixoControleCallback}hibernar_sistema")));
+                if (hibernacaoDisponivel == true)
+                {
+                    linhas.Add(Par(
+                        new BotaoInlineTelegram("Suspender", $"{RoteadorComandosTelegram.PrefixoControleCallback}suspender_sistema"),
+                        new BotaoInlineTelegram("Hibernar", $"{RoteadorComandosTelegram.PrefixoControleCallback}hibernar_sistema")));
+                }
+                else
+                {
+                    linhas.Add([new BotaoInlineTelegram("Suspender", $"{RoteadorComandosTelegram.PrefixoControleCallback}suspender_sistema")]);
+                }
                 break;
 
             case MenuPainelTelegram.Tela:
                 linhas.Add(Par(
                     new BotaoInlineTelegram("Apagar tela", $"{RoteadorComandosTelegram.PrefixoControleCallback}apagar_tela"),
                     new BotaoInlineTelegram("Reacender tela", $"{RoteadorComandosTelegram.PrefixoControleCallback}reacender_tela")));
-                linhas.Add([new BotaoInlineTelegram("Bloquear sessão", $"{RoteadorComandosTelegram.PrefixoControleCallback}bloquear_sessao")]);
+                var botaoAutonomo = _roteador.ModoAutonomoAtivoPainel()
+                    ? new BotaoInlineTelegram("Sair do autônomo", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.AcaoAutonomoSair}")
+                    : new BotaoInlineTelegram("Ativar autônomo", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.AcaoAutonomoAtivar}");
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Bloquear sessão", $"{RoteadorComandosTelegram.PrefixoControleCallback}bloquear_sessao"),
+                    botaoAutonomo));
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Tomada: continuar", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.AcaoTampaTomadaContinuar}"),
+                    new BotaoInlineTelegram("Tomada: suspender", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.AcaoTampaTomadaSuspender}")));
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Bateria: suspender", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.AcaoTampaBateriaSuspender}"),
+                    new BotaoInlineTelegram("Bateria: continuar", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.AcaoTampaBateriaContinuar}")));
                 break;
 
             case MenuPainelTelegram.Perfis:
@@ -414,19 +464,45 @@ public sealed class PainelTelegram
                 break;
 
             case MenuPainelTelegram.Apps:
-                foreach (var app in CatalogoAplicativosAutorizados.Todos)
+                var botoesApps = new List<BotaoInlineTelegram>();
+                foreach (var app in acoesApps ?? [])
                 {
-                    linhas.Add(Par(
-                        new BotaoInlineTelegram($"Abrir {app.NomeExibicao}", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoAbrirApp}{app.Slug}"),
-                        new BotaoInlineTelegram($"Fechar {app.NomeExibicao}", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}fechar_app_{app.Slug}")));
+                    if (app.PodeFechar)
+                    {
+                        botoesApps.Add(new BotaoInlineTelegram(
+                            $"Fechar {app.NomeExibicao}",
+                            $"{RoteadorComandosTelegram.PrefixoAcaoPainel}fechar_app_{app.Slug}"));
+                    }
+                    else if (app.PodeAbrir)
+                    {
+                        botoesApps.Add(new BotaoInlineTelegram(
+                            $"Abrir {app.NomeExibicao}",
+                            $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoAbrirApp}{app.Slug}"));
+                    }
                 }
+                AdicionarEmPares(linhas, botoesApps);
                 break;
 
             case MenuPainelTelegram.Agendamentos:
-                var cancelaveis = _roteador.ListarAgendamentosCancelaveisPainel()
-                    .Select(a => new BotaoInlineTelegram($"Cancelar {a.Id}", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoCancelarAgendamento}{a.Id}"))
-                    .ToList();
-                AdicionarEmPares(linhas, cancelaveis);
+                foreach (var agendamento in _roteador.ListarAgendamentosCancelaveisPainel())
+                {
+                    var rotulo = FormatarRotuloCancelarAgendamento(agendamento.Id, agendamento.Descricao);
+                    linhas.Add([new BotaoInlineTelegram(
+                        rotulo,
+                        $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoCancelarAgendamento}{agendamento.Id}")]);
+                }
+                break;
+
+            case MenuPainelTelegram.Historico:
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Relatório hoje", $"{RoteadorComandosTelegram.PrefixoMidiaPainel}relatorio_hoje"),
+                    new BotaoInlineTelegram("Relatório 7d", $"{RoteadorComandosTelegram.PrefixoMidiaPainel}relatorio_7d")));
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Gráfico CPU hoje", $"{RoteadorComandosTelegram.PrefixoMidiaPainel}grafico_cpu_hoje"),
+                    new BotaoInlineTelegram("Gráfico Bateria hoje", $"{RoteadorComandosTelegram.PrefixoMidiaPainel}grafico_bateria_hoje")));
+                linhas.Add(Par(
+                    new BotaoInlineTelegram("Exportar PDF 7d", $"{RoteadorComandosTelegram.PrefixoMidiaPainel}exportar_pdf_7d"),
+                    new BotaoInlineTelegram("Exportar CSV 7d", $"{RoteadorComandosTelegram.PrefixoMidiaPainel}exportar_csv_7d")));
                 break;
         }
 
@@ -457,23 +533,40 @@ public sealed class PainelTelegram
         }
     }
 
-    /// <summary>Corta no limite de mensagem do Telegram. Os textos vêm das fontes do roteador, sem segredos.</summary>
-    private static string Limitar(string? texto)
+    private const int LimiteDescricaoBotaoAgendamento = 38;
+    public const string AvisoTruncamentoPtBr = "\n… (texto truncado pelo limite de 4.000 caracteres do Telegram)";
+
+    private static string FormatarRotuloCancelarAgendamento(string id, string? descricao)
     {
-        var bruto = texto ?? string.Empty;
-        return bruto.Length <= LimiteTextoTelegram ? bruto : bruto[..LimiteTextoTelegram];
+        var texto = (descricao ?? string.Empty).ReplaceLineEndings(" ").Trim();
+        var prefixoId = $"{id}:";
+        if (texto.StartsWith(prefixoId, StringComparison.OrdinalIgnoreCase))
+        {
+            texto = texto[prefixoId.Length..].Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(texto))
+        {
+            texto = id;
+        }
+        else if (texto.Length > LimiteDescricaoBotaoAgendamento)
+        {
+            texto = texto[..(LimiteDescricaoBotaoAgendamento - 1)].TrimEnd() + "…";
+        }
+
+        return $"Cancelar: {texto}";
     }
 
-    private const string TextoTela =
-        "Tela e tampa:\n" +
-        "Apagar a tela não bloqueia a sessão do Windows.\n" +
-        "Bloquear a sessão pede confirmação de uso único (60 s).\n" +
-        "Tampa: /tampa <tomada|bateria> <continuar|suspender|hibernar>.";
+    /// <summary>Corta no limite de mensagem do Telegram reservando espaço para o aviso de truncamento.</summary>
+    public static string Limitar(string? texto)
+    {
+        var bruto = texto ?? string.Empty;
+        if (bruto.Length <= LimiteTextoTelegram)
+        {
+            return bruto;
+        }
 
-    private const string TextoHistorico =
-        "Histórico e relatórios:\n" +
-        "/relatorio [hoje|ontem|7d|mes] — indicadores com origem e eventos\n" +
-        "/grafico <cpu|gpu|ram|temperatura|bateria|energia> [hoje|ontem|7d] — gráfico PNG\n" +
-        "/exportar <csv|pdf> [hoje|ontem|7d|mes] — envia o relatório\n" +
-        "/tarifa [valor] — tarifa R$/kWh do custo estimado";
+        var limiteConteudo = LimiteTextoTelegram - AvisoTruncamentoPtBr.Length;
+        return bruto[..limiteConteudo].TrimEnd() + AvisoTruncamentoPtBr;
+    }
 }
