@@ -10,4 +10,11 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="NotebookBot.Service" />
+    <InternalsVisibleTo Include="NotebookBot.Tray" />
+    <InternalsVisibleTo Include="NotebookBot.Core.Tests" />
+    <InternalsVisibleTo Include="NotebookBot.Tray.Tests" />
+  </ItemGroup>
+
 </Project>

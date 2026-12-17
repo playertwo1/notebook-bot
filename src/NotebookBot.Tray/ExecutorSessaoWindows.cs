@@ -2,6 +2,7 @@ using System.Management;
 using System.Runtime.InteropServices;
 using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
+using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 
 namespace NotebookBot.Tray;
@@ -180,64 +181,56 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
             return new ResultadoExecutorSessaoWindows(false, "O tempo de desligamento do vídeo não pode ser negativo.");
         }
 
-        var statusGet = PowerGetActiveScheme(IntPtr.Zero, out var esquemaPtr);
-        if (statusGet != 0 || esquemaPtr == IntPtr.Zero)
+        var statusGet = NativosEnergiaWindows.ObterEsquemaAtivo(out var esquema);
+        if (statusGet != 0)
         {
             return new ResultadoExecutorSessaoWindows(
                 Sucesso: false,
                 MensagemPtBr: $"Não foi possível consultar o esquema de energia ativo (código {statusGet}).");
         }
 
-        try
+        var videoSubgroup = GuidVideoSubgroup;
+        var videoTimeout = GuidVideoPowerdownTimeout;
+
+        var statusAc = NativosEnergiaWindows.PowerWriteACValueIndex(
+            IntPtr.Zero,
+            ref esquema,
+            ref videoSubgroup,
+            ref videoTimeout,
+            (uint)segundosTomada);
+        if (statusAc != 0)
         {
-            var esquema = Marshal.PtrToStructure<Guid>(esquemaPtr);
-            var videoSubgroup = GuidVideoSubgroup;
-            var videoTimeout = GuidVideoPowerdownTimeout;
-
-            var statusAc = PowerWriteACValueIndex(
-                IntPtr.Zero,
-                ref esquema,
-                ref videoSubgroup,
-                ref videoTimeout,
-                (uint)segundosTomada);
-            if (statusAc != 0)
-            {
-                return new ResultadoExecutorSessaoWindows(
-                    Sucesso: false,
-                    MensagemPtBr: $"Falha ao definir tempo de vídeo na tomada (código {statusAc}).");
-            }
-
-            var statusDc = PowerWriteDCValueIndex(
-                IntPtr.Zero,
-                ref esquema,
-                ref videoSubgroup,
-                ref videoTimeout,
-                (uint)segundosBateria);
-            if (statusDc != 0)
-            {
-                return new ResultadoExecutorSessaoWindows(
-                    Sucesso: false,
-                    MensagemPtBr: $"Falha ao definir tempo de vídeo na bateria (código {statusDc}).");
-            }
-
-            var statusAtivar = PowerSetActiveScheme(IntPtr.Zero, ref esquema);
-            if (statusAtivar != 0)
-            {
-                return new ResultadoExecutorSessaoWindows(
-                    Sucesso: false,
-                    MensagemPtBr: $"Falha ao aplicar esquema após alterar tempo de vídeo (código {statusAtivar}).");
-            }
-
             return new ResultadoExecutorSessaoWindows(
-                Sucesso: true,
-                MensagemPtBr: $"Tempo de desligamento do vídeo atualizado: {segundosTomada}s na tomada e {segundosBateria}s na bateria.",
-                TempoVideoAcSegundos: segundosTomada,
-                TempoVideoDcSegundos: segundosBateria);
+                Sucesso: false,
+                MensagemPtBr: $"Falha ao definir tempo de vídeo na tomada (código {statusAc}).");
         }
-        finally
+
+        var statusDc = NativosEnergiaWindows.PowerWriteDCValueIndex(
+            IntPtr.Zero,
+            ref esquema,
+            ref videoSubgroup,
+            ref videoTimeout,
+            (uint)segundosBateria);
+        if (statusDc != 0)
         {
-            LocalFree(esquemaPtr);
+            return new ResultadoExecutorSessaoWindows(
+                Sucesso: false,
+                MensagemPtBr: $"Falha ao definir tempo de vídeo na bateria (código {statusDc}).");
         }
+
+        var statusAtivar = NativosEnergiaWindows.PowerSetActiveScheme(IntPtr.Zero, ref esquema);
+        if (statusAtivar != 0)
+        {
+            return new ResultadoExecutorSessaoWindows(
+                Sucesso: false,
+                MensagemPtBr: $"Falha ao aplicar esquema após alterar tempo de vídeo (código {statusAtivar}).");
+        }
+
+        return new ResultadoExecutorSessaoWindows(
+            Sucesso: true,
+            MensagemPtBr: $"Tempo de desligamento do vídeo atualizado: {segundosTomada}s na tomada e {segundosBateria}s na bateria.",
+            TempoVideoAcSegundos: segundosTomada,
+            TempoVideoDcSegundos: segundosBateria);
     }
 
     public ResultadoExecutorSessaoWindows DefinirInibicaoSuspensao(bool inibir, string? motivo)
@@ -280,7 +273,7 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
                     if (!PowerSetRequest(handle, PowerRequestSystemRequired))
                     {
                         var erroSet = Marshal.GetLastWin32Error();
-                        CloseHandle(handle);
+                        NativosEnergiaWindows.CloseHandle(handle);
                         return new ResultadoExecutorSessaoWindows(
                             Sucesso: false,
                             MensagemPtBr: $"Falha ao ativar inibição de suspensão no Windows (erro Win32 {erroSet}).");
@@ -304,7 +297,7 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
             {
                 var okClear = PowerClearRequest(_handleRequisicaoEnergia, PowerRequestSystemRequired);
                 var erroClear = okClear ? 0 : Marshal.GetLastWin32Error();
-                CloseHandle(_handleRequisicaoEnergia);
+                NativosEnergiaWindows.CloseHandle(_handleRequisicaoEnergia);
                 _handleRequisicaoEnergia = IntPtr.Zero;
                 _suspensaoInibida = false;
 
@@ -373,31 +366,22 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
 
     private static (int? AcSegundos, int? DcSegundos) LerTempoVideoAtual()
     {
-        var statusGet = PowerGetActiveScheme(IntPtr.Zero, out var esquemaPtr);
-        if (statusGet != 0 || esquemaPtr == IntPtr.Zero)
+        if (NativosEnergiaWindows.ObterEsquemaAtivo(out var esquema) != 0)
         {
             return (null, null);
         }
 
-        try
-        {
-            var esquema = Marshal.PtrToStructure<Guid>(esquemaPtr);
-            var videoSubgroup = GuidVideoSubgroup;
-            var videoTimeout = GuidVideoPowerdownTimeout;
+        var videoSubgroup = GuidVideoSubgroup;
+        var videoTimeout = GuidVideoPowerdownTimeout;
 
-            int? ac = PowerReadACValueIndex(IntPtr.Zero, ref esquema, ref videoSubgroup, ref videoTimeout, out var acVal) == 0
-                ? (int)acVal
-                : null;
-            int? dc = PowerReadDCValueIndex(IntPtr.Zero, ref esquema, ref videoSubgroup, ref videoTimeout, out var dcVal) == 0
-                ? (int)dcVal
-                : null;
+        int? ac = NativosEnergiaWindows.PowerReadACValueIndex(IntPtr.Zero, ref esquema, ref videoSubgroup, ref videoTimeout, out var acVal) == 0
+            ? (int)acVal
+            : null;
+        int? dc = NativosEnergiaWindows.PowerReadDCValueIndex(IntPtr.Zero, ref esquema, ref videoSubgroup, ref videoTimeout, out var dcVal) == 0
+            ? (int)dcVal
+            : null;
 
-            return (ac, dc);
-        }
-        finally
-        {
-            LocalFree(esquemaPtr);
-        }
+        return (ac, dc);
     }
 
     public void Dispose()
@@ -407,7 +391,7 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
             if (_handleRequisicaoEnergia != IntPtr.Zero)
             {
                 PowerClearRequest(_handleRequisicaoEnergia, PowerRequestSystemRequired);
-                CloseHandle(_handleRequisicaoEnergia);
+                NativosEnergiaWindows.CloseHandle(_handleRequisicaoEnergia);
                 _handleRequisicaoEnergia = IntPtr.Zero;
                 _suspensaoInibida = false;
             }
@@ -466,51 +450,6 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PowerClearRequest(IntPtr powerRequest, int requestType);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr hObject);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr LocalFree(IntPtr hMem);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerSetActiveScheme(IntPtr userRootPowerKey, ref Guid schemeGuid);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerReadACValueIndex(
-        IntPtr rootPowerKey,
-        ref Guid schemeGuid,
-        ref Guid subGroupOfPowerSettingsGuid,
-        ref Guid powerSettingGuid,
-        out uint acValueIndex);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerReadDCValueIndex(
-        IntPtr rootPowerKey,
-        ref Guid schemeGuid,
-        ref Guid subGroupOfPowerSettingsGuid,
-        ref Guid powerSettingGuid,
-        out uint dcValueIndex);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerWriteACValueIndex(
-        IntPtr rootPowerKey,
-        ref Guid schemeGuid,
-        ref Guid subGroupOfPowerSettingsGuid,
-        ref Guid powerSettingGuid,
-        uint acValueIndex);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerWriteDCValueIndex(
-        IntPtr rootPowerKey,
-        ref Guid schemeGuid,
-        ref Guid subGroupOfPowerSettingsGuid,
-        ref Guid powerSettingGuid,
-        uint dcValueIndex);
 
     public ResultadoExecutorSessaoWindows AbrirAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
         => ExecutorProcessosAutorizadosWindows.AbrirAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);

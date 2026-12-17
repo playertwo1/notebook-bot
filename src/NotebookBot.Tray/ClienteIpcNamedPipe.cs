@@ -398,19 +398,6 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
         return EnquadramentoIpc.DesserializarPayload<TResposta>(resposta);
     }
 
-    public async Task EnviarEventoSessaoAsync(EventoSessaoIpc evento, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(evento);
-        var canal = ObterCanalAtivo();
-        var envelope = EnquadramentoIpc.CriarEnvelope(
-            TipoMensagemIpc.EventoSessao,
-            evento,
-            _relogio.AgoraUtc,
-            correlacaoId: evento.ComandoIdCorrelacionado);
-
-        await canal.EnviarAsync(envelope, cancellationToken).ConfigureAwait(false);
-    }
-
     private async Task TratarMensagemDoServidorAsync(EnvelopeIpc envelope, CancellationToken cancellationToken)
     {
         var canal = _canal;

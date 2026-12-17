@@ -75,25 +75,12 @@ public sealed partial class CofreCredenciaisDpapi : ICofreCredenciais
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(CaminhoDiretorioCofre, _sidCriador);
-
             bytesCifrados = ProtectedData.Protect(bytesTexto, EntropiaPadrao, _escopoDpapi);
-            var caminhoTemporario = Path.Combine(CaminhoDiretorioCofre, $".tmp-{Guid.NewGuid():N}.dpapi");
-
-            try
-            {
-                await File.WriteAllBytesAsync(caminhoTemporario, bytesCifrados, cancellationToken).ConfigureAwait(false);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(caminhoTemporario, _sidCriador);
-                File.Move(caminhoTemporario, _caminhoArquivoDpapi, overwrite: true);
-                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(_caminhoArquivoDpapi, _sidCriador);
-            }
-            finally
-            {
-                if (File.Exists(caminhoTemporario))
-                {
-                    File.Delete(caminhoTemporario);
-                }
-            }
+            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+                _caminhoArquivoDpapi,
+                bytesCifrados,
+                _sidCriador,
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {

@@ -12,6 +12,8 @@ public sealed class PaginaVisaoGeralViewModel : PaginaBase
     {
     }
 
+    public override int ColunasCartoes => 2;
+
     public override void Atualizar(PainelServicoIpc painel)
     {
         Limpar();
@@ -174,6 +176,7 @@ public sealed class PaginaAplicativosViewModel : PaginaBase
     {
         Limpar();
 
+        var primeiroApp = true;
         foreach (var app in painel.Aplicativos)
         {
             var emExecucao = app.EstadoPtBr == "Em execução";
@@ -186,12 +189,23 @@ public sealed class PaginaAplicativosViewModel : PaginaBase
                 app.PodeFechar
                     ? ComandoConfirmado("Fechar", AcaoPainel.FecharAplicativo, "Fechar aplicativo",
                         $"Fechar {app.NomePtBr}? Trabalho não salvo pode ser perdido. Confirmar?", app.Id)
-                    : null));
+                    : null,
+                Secao: primeiroApp ? "Aplicativos autorizados" : null));
+            primeiroApp = false;
         }
 
+        var primeiroAgente = true;
         foreach (var agente in painel.Agentes)
         {
-            Linhas.Add(new LinhaPagina(agente.NomePtBr, agente.CotaPtBr ?? "Sem cota informada", agente.EstadoPtBr, Tons.Roxo, null, null));
+            Linhas.Add(new LinhaPagina(
+                agente.NomePtBr,
+                agente.CotaPtBr ?? "Sem cota informada",
+                agente.EstadoPtBr,
+                Tons.Roxo,
+                null,
+                null,
+                Secao: primeiroAgente ? "Agentes de IA" : null));
+            primeiroAgente = false;
         }
 
         Faixas.Add(new FaixaPagina("Apps com tarefas ativas pedem confirmação antes de fechar.", Tons.Azul, null));
