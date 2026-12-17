@@ -7,7 +7,7 @@ namespace NotebookBot.Core.Energia;
 /// Declarações P/Invoke compartilhadas entre NotebookBot.Service e NotebookBot.Tray para energia,
 /// bateria, alças nativas e tokens de processo do Windows, com restrição uniforme de busca em System32.
 /// </summary>
-internal static class NativosEnergiaWindows
+public static class NativosEnergiaWindows
 {
     [StructLayout(LayoutKind.Sequential)]
     internal struct SystemPowerStatus

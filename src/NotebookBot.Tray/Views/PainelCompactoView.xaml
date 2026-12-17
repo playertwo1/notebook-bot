@@ -89,6 +89,18 @@
                           SelectedValue="{Binding PerfilSelecionadoId, Mode=TwoWay}" />
             </Grid>
 
+            <Border Background="{DynamicResource PincelSuperficie}"
+                    BorderBrush="{DynamicResource PincelBorda}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12,8"
+                    Margin="0,0,0,12"
+                    Visibility="{Binding MensagemAcao, Converter={StaticResource ConversorNaoNulo}}">
+                <TextBlock Text="{Binding MensagemAcao}"
+                           FontSize="12"
+                           TextWrapping="Wrap" />
+            </Border>
+
             <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Abrir painel completo"
                     Command="{Binding AbrirPainelCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,10" Padding="14,10" />
 

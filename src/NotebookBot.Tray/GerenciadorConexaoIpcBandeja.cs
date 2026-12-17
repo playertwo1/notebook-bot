@@ -17,9 +17,23 @@ public enum EstadoConexaoIpcBandeja
 }
 
 /// <summary>
+/// Operações de vínculo do Telegram e rotação de token enviadas ao serviço via IPC local.
+/// </summary>
+public interface IOperacoesVinculoIpc
+{
+    Task<DesafioVinculoGeradoIpc> GerarDesafioVinculoAsync(bool ehTrocaProprietario, CancellationToken cancellationToken);
+
+    Task<ResultadoOperacaoVinculoIpc> ConfirmarVinculoAsync(Guid solicitacaoId, long userIdEsperado, CancellationToken cancellationToken);
+
+    Task<ResultadoOperacaoVinculoIpc> RejeitarVinculoAsync(Guid solicitacaoId, CancellationToken cancellationToken);
+
+    Task<ResultadoOperacaoVinculoIpc> RotacionarTokenAsync(string novoTokenBot, CancellationToken cancellationToken);
+}
+
+/// <summary>
 /// Gerencia reconexão automática da bandeja WPF ao serviço Windows via IPC local autenticado (N1.4, D13).
 /// </summary>
-public sealed class GerenciadorConexaoIpcBandeja : IAsyncDisposable
+public sealed class GerenciadorConexaoIpcBandeja : IOperacoesVinculoIpc, IAsyncDisposable
 {
     private readonly OpcoesIpcCliente _opcoes;
     private readonly IRelogio _relogio;
