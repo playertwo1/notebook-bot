@@ -1,4 +1,7 @@
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
 using System.Windows.Media;
 using NotebookBot.Tray.Painel;
 
@@ -126,6 +129,28 @@ public sealed class ControleGrafico : FrameworkElement
     {
         get => (Brush?)GetValue(CorGradeProperty);
         set => SetValue(CorGradeProperty, value);
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new ControleGraficoAutomationPeer(this);
+
+    internal string ResumoAcessivel()
+    {
+        var valores = Valores;
+        if (valores is null)
+        {
+            return "sem dados disponíveis";
+        }
+
+        var validos = valores.Where(v => v is not null).Select(v => v!.Value).ToList();
+        if (validos.Count == 0)
+        {
+            return "sem dados disponíveis";
+        }
+
+        var ultimo = validos[^1];
+        var minimo = validos.Min();
+        var maximo = validos.Max();
+        return $"atual {Rotulo(ultimo)}, mínimo {Rotulo(minimo)}, máximo {Rotulo(maximo)}";
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -377,6 +402,8 @@ public sealed class ControleBarraProgresso : FrameworkElement
         set => SetValue(TrilhaProperty, value);
     }
 
+    protected override AutomationPeer OnCreateAutomationPeer() => new ControleBarraProgressoAutomationPeer(this);
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
@@ -399,5 +426,109 @@ public sealed class ControleBarraProgresso : FrameworkElement
         {
             dc.DrawRoundedRectangle(cor, null, new Rect(0, 0, largura * fracao, altura), raio, raio);
         }
+    }
+}
+
+/// <summary>Glifo decorativo (Segoe Fluent Icons / MDL2) oculto da árvore de controle do UI Automation.</summary>
+public sealed class IconeDecorativo : TextBlock
+{
+    protected override AutomationPeer OnCreateAutomationPeer() => new IconeDecorativoAutomationPeer(this);
+}
+
+internal sealed class IconeDecorativoAutomationPeer : TextBlockAutomationPeer
+{
+    public IconeDecorativoAutomationPeer(IconeDecorativo owner)
+        : base(owner)
+    {
+    }
+
+    protected override bool IsControlElementCore() => false;
+
+    protected override bool IsContentElementCore() => false;
+
+    protected override string GetNameCore() => string.Empty;
+}
+
+internal sealed class ControleGraficoAutomationPeer : FrameworkElementAutomationPeer, IValueProvider
+{
+    public ControleGraficoAutomationPeer(ControleGrafico owner)
+        : base(owner)
+    {
+    }
+
+    private ControleGrafico Grafico => (ControleGrafico)Owner;
+
+    public bool IsReadOnly => true;
+
+    public string Value => Grafico.ResumoAcessivel();
+
+    public void SetValue(string value) =>
+        throw new InvalidOperationException("O gráfico de telemetria é somente leitura.");
+
+    public override object? GetPattern(PatternInterface patternInterface) =>
+        patternInterface == PatternInterface.Value ? this : base.GetPattern(patternInterface);
+
+    protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Image;
+
+    protected override string GetLocalizedControlTypeCore() => "gráfico";
+
+    protected override string GetClassNameCore() => nameof(ControleGrafico);
+
+    protected override bool IsControlElementCore() => true;
+
+    protected override bool IsContentElementCore() => true;
+
+    protected override string GetNameCore()
+    {
+        var titulo = base.GetNameCore();
+        var resumo = Grafico.ResumoAcessivel();
+        return string.IsNullOrWhiteSpace(titulo)
+            ? $"Gráfico: {resumo}"
+            : $"Gráfico {titulo}: {resumo}";
+    }
+}
+
+internal sealed class ControleBarraProgressoAutomationPeer : FrameworkElementAutomationPeer, IRangeValueProvider
+{
+    public ControleBarraProgressoAutomationPeer(ControleBarraProgresso owner)
+        : base(owner)
+    {
+    }
+
+    private ControleBarraProgresso Barra => (ControleBarraProgresso)Owner;
+
+    public bool IsReadOnly => true;
+
+    public double Minimum => 0;
+
+    public double Maximum => 100;
+
+    public double SmallChange => 1;
+
+    public double LargeChange => 10;
+
+    public double Value => Math.Round(Math.Clamp(Barra.Fracao, 0, 1) * 100.0, 1);
+
+    public void SetValue(double value) =>
+        throw new InvalidOperationException("A barra de progresso é somente leitura.");
+
+    public override object? GetPattern(PatternInterface patternInterface) =>
+        patternInterface == PatternInterface.RangeValue ? this : base.GetPattern(patternInterface);
+
+    protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.ProgressBar;
+
+    protected override string GetClassNameCore() => nameof(ControleBarraProgresso);
+
+    protected override bool IsControlElementCore() => true;
+
+    protected override bool IsContentElementCore() => true;
+
+    protected override string GetNameCore()
+    {
+        var nome = base.GetNameCore();
+        var percentual = Formatacao.Numero(Math.Round(Math.Clamp(Barra.Fracao, 0, 1) * 100.0), "0", "%");
+        return string.IsNullOrWhiteSpace(nome)
+            ? $"Progresso: {percentual}"
+            : $"{nome}: {percentual}";
     }
 }
