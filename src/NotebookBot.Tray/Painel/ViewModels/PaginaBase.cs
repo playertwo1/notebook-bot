@@ -58,6 +58,9 @@ public abstract class PaginaBase : ObservableObject
     /// <summary>Número de colunas da grade de cartões (padrão 3; páginas com 4 cartões podem usar 2).</summary>
     public virtual int ColunasCartoes => 3;
 
+    /// <summary>Indica se a página pode ser usada localmente mesmo sem contato com o serviço.</summary>
+    public virtual bool FuncionaSemContato => false;
+
     public ObservableCollection<ComandoPagina> Acoes { get; } = [];
 
     public ObservableCollection<FaixaPagina> Faixas { get; } = [];

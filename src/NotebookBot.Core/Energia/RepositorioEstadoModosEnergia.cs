@@ -95,14 +95,14 @@ public sealed class RepositorioEstadoModosEnergia : IRepositorioEstadoModosEnerg
         ArgumentNullException.ThrowIfNull(estado);
 
         var sanitizado = Sanitizar(estado);
-        var json = JsonSerializer.Serialize(sanitizado, OpcoesJson);
 
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+            await ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamenteAsync(
                 _caminhoArquivo,
-                json,
+                sanitizado,
+                OpcoesJson,
                 _sidCriador,
                 cancellationToken).ConfigureAwait(false);
         }

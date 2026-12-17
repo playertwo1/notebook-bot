@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows.Input;
+using NotebookBot.Core;
+using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Painel;
 
 namespace NotebookBot.Tray.Painel.ViewModels;
@@ -25,6 +27,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     private string _tomEstado = Tons.Vermelho;
     private string _atualizadoTexto = "Atualizado manualmente · —";
     private string _textoAgentes = "0 agentes ativos";
+    private string _mensagemAcao = string.Empty;
     private string? _perfilSelecionadoId;
     private bool _semContato = true;
 
@@ -40,6 +43,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         AbrirAgentesCommand = new RelayCommand(_ => { AbrirPainelSolicitado?.Invoke("aplicativos"); return Task.CompletedTask; });
 
         _contexto.Cliente.PainelInvalidado += AoPainelInvalidado;
+        _contexto.MensagemAlterada += AoMensagemAlterada;
         _contexto.AcaoConcluida += AoAcaoConcluida;
     }
 
@@ -86,6 +90,12 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     {
         get => _textoAgentes;
         private set => Definir(ref _textoAgentes, value);
+    }
+
+    public string MensagemAcao
+    {
+        get => _mensagemAcao;
+        private set => Definir(ref _mensagemAcao, value);
     }
 
     public bool SemContato
@@ -177,6 +187,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         _contexto.Cliente.PainelInvalidado -= AoPainelInvalidado;
+        _contexto.MensagemAlterada -= AoMensagemAlterada;
         _contexto.AcaoConcluida -= AoAcaoConcluida;
     }
 
@@ -245,5 +256,15 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         {
             _ = AtualizarAsync(manual: false);
         }
+    });
+
+    private void AoMensagemAlterada(string mensagem) => _contexto.DespacharUi(() =>
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        MensagemAcao = SanitizadorLogSeguro.SanitizarTexto(mensagem);
     });
 }

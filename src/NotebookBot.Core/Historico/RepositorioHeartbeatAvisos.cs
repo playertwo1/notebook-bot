@@ -56,8 +56,7 @@ public sealed class RepositorioHeartbeatAvisos
         ArgumentNullException.ThrowIfNull(heartbeat);
         lock (_trava)
         {
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(heartbeat);
-            EscritorArquivoAtomicoRestrito.GravarAtomicamente(_caminhoArquivo, bytes);
+            ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamente(_caminhoArquivo, heartbeat);
         }
     }
 }
