@@ -3,7 +3,6 @@ using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Seguranca;
 using NotebookBot.Core.Telegram;
-using NotebookBot.Tray;
 using Xunit;
 
 namespace NotebookBot.Tests;

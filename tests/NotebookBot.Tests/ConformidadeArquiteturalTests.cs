@@ -39,6 +39,12 @@ public sealed class ConformidadeArquiteturalTests
         Assert.Contains("NotebookBot.Core", trayAssemblyRefs);
         Assert.DoesNotContain("NotebookBot.Service", trayAssemblyRefs);
         Assert.DoesNotContain("Microsoft.Extensions.Hosting.WindowsServices", trayAssemblyRefs);
+
+        var trayExportedTypes = typeof(ConfiguracaoBandejaNotebookBot).Assembly.GetExportedTypes().Select(t => t.Name).ToArray();
+        Assert.DoesNotContain("DespachanteAcoesSessaoSimulado", trayExportedTypes);
+        Assert.DoesNotContain(
+            typeof(ConfiguracaoBandejaNotebookBot).Assembly.GetTypes(),
+            t => string.Equals(t.Name, "DespachanteAcoesSessaoSimulado", StringComparison.Ordinal));
     }
 
     [Fact]

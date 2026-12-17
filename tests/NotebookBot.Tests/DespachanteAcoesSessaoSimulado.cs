@@ -1,13 +1,13 @@
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
 
-namespace NotebookBot.Tray;
+namespace NotebookBot.Tests;
 
 /// <summary>
 /// Executor estritamente simulado das ações dependentes da sessão interativa (N1.5, D1, D6, D13).
 /// Nunca executa comandos de tela, energia ou processos reais no sistema operacional.
 /// </summary>
-public sealed class DespachanteAcoesSessaoSimulado : IDespachanteAcoesSessao, IObservadorEventosSessaoIpc
+internal sealed class DespachanteAcoesSessaoSimulado : IDespachanteAcoesSessao, IObservadorEventosSessaoIpc
 {
     private readonly IRelogio _relogio;
     private readonly object _trava = new();
