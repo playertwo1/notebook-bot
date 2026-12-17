@@ -1213,18 +1213,6 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
         }
     }
 
-    /// <summary>Compatibilidade: restauração pós-reinício ciente do boot (idempotente dentro do mesmo boot).</summary>
-    public async Task<ResultadoOperacaoAplicativo> RestaurarAposReinicioAsync(CancellationToken cancellationToken = default)
-    {
-        var resultado = await RestaurarNoBootAtualAsync(cancellationToken).ConfigureAwait(false);
-        return resultado.Estado switch
-        {
-            EstadoRestauracaoBoot.JaProcessadoNesteBoot => ResultadoOperacaoAplicativo.Ok(
-                "Restauração pós-reinício já processada neste boot do Windows; nada a fazer."),
-            _ => resultado.Resultado ?? ResultadoOperacaoAplicativo.Ok("Nada a restaurar.")
-        };
-    }
-
     private void MarcarBootProcessado(DateTimeOffset bootAtual)
     {
         lock (_trava)

@@ -50,7 +50,6 @@ public sealed class ExecutorProcessosAutorizadosInstancia : IDisposable
     private const uint CodigoDbgTerminateProcess = 0x40010004;
     private const uint CodigoControlCExit = 0xC000013A;
     private const uint LimiteNtstatusErro = 0xC0000000;
-    private const int CodigoStillActive = 259;
 
     private readonly IAmbienteProcessosWindows _ambiente;
     private readonly IProvedorSistemaArquivosExecutavel? _sistemaArquivos;
