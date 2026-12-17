@@ -19,9 +19,11 @@ public sealed class FontePainelDemonstracao : IClientePainelBandeja
         _simularSemContato = simularSemContato;
     }
 
-    public event Action? PainelInvalidado;
-
-    public void SimularInvalidacao() => PainelInvalidado?.Invoke();
+    public event Action? PainelInvalidado
+    {
+        add { }
+        remove { }
+    }
 
     public Task<PainelServicoIpc> ObterPainelAsync(CancellationToken cancellationToken) =>
         _simularSemContato
