@@ -43,8 +43,8 @@ public sealed class GerenciadorTemas
         [(TemaAplicativo.Escuro, AcentoDestaque.Roxo)] = ("#9B8AFF", "#9B8AFF", "#221E49"),
         [(TemaAplicativo.Escuro, AcentoDestaque.Ambar)] = ("#F5B851", "#F5B851", "#3A2B12"),
         [(TemaAplicativo.Claro, AcentoDestaque.Verde)] = ("#12A36F", "#0B7A52", "#DCF4EA"),
-        [(TemaAplicativo.Claro, AcentoDestaque.Azul)] = ("#2B74DA", "#2B74DA", "#DCE8FA"),
-        [(TemaAplicativo.Claro, AcentoDestaque.Roxo)] = ("#6D5AE6", "#6D5AE6", "#E7E3FC"),
+        [(TemaAplicativo.Claro, AcentoDestaque.Azul)] = ("#2B74DA", "#1D5BB8", "#DCE8FA"),
+        [(TemaAplicativo.Claro, AcentoDestaque.Roxo)] = ("#6D5AE6", "#543FD1", "#E7E3FC"),
         [(TemaAplicativo.Claro, AcentoDestaque.Ambar)] = ("#C97A12", "#8F5C0C", "#FBEBD3"),
         [(TemaAplicativo.Amoled, AcentoDestaque.Verde)] = ("#45EBA9", "#45EBA9", "#0E2D23"),
         [(TemaAplicativo.Amoled, AcentoDestaque.Azul)] = ("#64B0FF", "#64B0FF", "#0B2034"),
@@ -116,11 +116,14 @@ public sealed class GerenciadorTemas
         File.WriteAllText(_caminhoArquivo, JsonSerializer.Serialize(dados));
     }
 
-    /// <summary>Salva a escolha e aplica no destino padrão (Application.Resources no aplicativo).</summary>
+    /// <summary>Salva a escolha e aplica no destino padrão (Application.Resources no aplicativo), quando configurado.</summary>
     public void DefinirPreferencias(PreferenciasTema preferencias)
     {
         Salvar(preferencias);
-        Aplicar(_destinoPadrao ?? throw new InvalidOperationException("Destino de temas não configurado."), preferencias);
+        if (_destinoPadrao is not null)
+        {
+            Aplicar(_destinoPadrao, preferencias);
+        }
     }
 
     /// <summary>

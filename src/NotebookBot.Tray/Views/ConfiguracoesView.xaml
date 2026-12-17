@@ -21,23 +21,114 @@
                     <TextBlock Text="Aparência" FontWeight="SemiBold" FontSize="15" />
                     <TextBlock Text="{Binding TemaAtual, StringFormat='Tema atual: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,8" />
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotao}" Content="Escuro"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Escuro" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Claro"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Claro" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="AMOLED"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Amoled" />
+                        <Button Content="Escuro"
+                                AutomationProperties.Name="Tema Escuro"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Escuro">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding TemaAtual}" Value="Escuro">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Claro"
+                                AutomationProperties.Name="Tema Claro"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Claro">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding TemaAtual}" Value="Claro">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="AMOLED"
+                                AutomationProperties.Name="Tema AMOLED"
+                                Command="{Binding DefinirTemaCommand}" CommandParameter="Amoled">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding TemaAtual}" Value="AMOLED">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
                     </WrapPanel>
                     <TextBlock Text="{Binding DestaqueAtual, StringFormat='Cor de destaque: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,8,0,8" />
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotao}" Content="Verde padrão"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Verde" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Azul"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Azul" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Roxo"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Roxo" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Âmbar"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Ambar" />
+                        <Button Content="Verde padrão"
+                                AutomationProperties.Name="Cor de destaque Verde padrão"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Verde">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DestaqueAtual}" Value="Verde padrão">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Azul"
+                                AutomationProperties.Name="Cor de destaque Azul"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Azul">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DestaqueAtual}" Value="Azul">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Roxo"
+                                AutomationProperties.Name="Cor de destaque Roxo"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Roxo">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DestaqueAtual}" Value="Roxo">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Âmbar"
+                                AutomationProperties.Name="Cor de destaque Âmbar"
+                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Ambar">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DestaqueAtual}" Value="Âmbar">
+                                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
                     </WrapPanel>
                     <TextBlock Text="{Binding MensagemTema}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,0" />
                 </StackPanel>
@@ -47,36 +138,48 @@
                 <StackPanel>
                     <TextBlock FontWeight="SemiBold" FontSize="15" Text="Vínculo do Telegram" />
                     <TextBlock Margin="0,6,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.EstadoVinculoTelegram}" />
-                    <StackPanel Orientation="Horizontal"
-                                Margin="0,10,0,6"
+                    <StackPanel Margin="0,10,0,6"
                                 Visibility="{Binding Vinculo.CodigoDesafioTemporario, Converter={StaticResource ConversorNaoNulo}}">
-                        <TextBox x:Name="CaixaCodigoDesafio"
-                                 Width="210"
-                                 Margin="0,0,8,0"
-                                 FontFamily="Consolas"
-                                 IsReadOnly="True"
-                                 VerticalContentAlignment="Center"
-                                 Text="{Binding Vinculo.CodigoDesafioTemporario, Mode=OneWay}" />
-                        <Button Style="{StaticResource EstiloBotao}"
-                                Content="Copiar código"
-                                Margin="0"
-                                IsEnabled="{Binding Vinculo.PossuiCodigoDesafio}"
-                                Command="{Binding CopiarCodigoDesafioCommand}" />
+                        <TextBlock x:Name="RotuloCodigoDesafio"
+                                   Text="Código de desafio temporário"
+                                   Style="{StaticResource EstiloRotuloSecundario}"
+                                   Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal">
+                            <TextBox x:Name="CaixaCodigoDesafio"
+                                     Width="210"
+                                     Margin="0,0,8,0"
+                                     FontFamily="Consolas"
+                                     IsReadOnly="True"
+                                     VerticalContentAlignment="Center"
+                                     AutomationProperties.LabeledBy="{Binding ElementName=RotuloCodigoDesafio}"
+                                     AutomationProperties.Name="Código de desafio temporário do Telegram"
+                                     Text="{Binding Vinculo.CodigoDesafioTemporario, Mode=OneWay}" />
+                            <Button Style="{StaticResource EstiloBotao}"
+                                    Content="Copiar código"
+                                    AutomationProperties.Name="Copiar código de desafio"
+                                    Margin="0"
+                                    IsEnabled="{Binding Vinculo.PossuiCodigoDesafio}"
+                                    Command="{Binding CopiarCodigoDesafioCommand}" />
+                        </StackPanel>
                     </StackPanel>
                     <TextBlock Margin="0,2,0,8" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.TextoSolicitacaoPendente}" />
 
                     <WrapPanel Margin="0,0,0,4">
-                        <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Gerar código (5 min)" Command="{Binding GerarDesafioVinculoCommand}" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Confirmar vínculo" Command="{Binding ConfirmarVinculoCommand}"
-                                IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
-                        <Button Style="{StaticResource EstiloBotao}" Content="Rejeitar" Command="{Binding RejeitarVinculoCommand}"
-                                IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
+                        <Button Style="{StaticResource EstiloBotao}" Content="Gerar código (5 min)"
+                                AutomationProperties.Name="Gerar código de vínculo (5 minutos)"
+                                Command="{Binding GerarDesafioVinculoCommand}" />
+                        <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Confirmar vínculo"
+                                AutomationProperties.Name="Confirmar vínculo do Telegram"
+                                Command="{Binding ConfirmarVinculoCommand}" />
+                        <Button Style="{StaticResource EstiloBotaoPerigo}" Content="Rejeitar"
+                                AutomationProperties.Name="Rejeitar solicitação de vínculo"
+                                Command="{Binding RejeitarVinculoCommand}" />
                     </WrapPanel>
 
                     <Border Height="1" Background="{DynamicResource PincelBorda}" Margin="0,6,0,12" />
 
-                    <TextBlock Text="Novo token do bot" FontWeight="SemiBold" FontSize="13" />
-                    <TextBlock Text="O campo é limpo imediatamente após o envio."
+                    <TextBlock x:Name="RotuloTokenBot" Text="Novo token do bot" FontWeight="SemiBold" FontSize="13" />
+                    <TextBlock Text="O campo é limpo somente após a confirmação do serviço."
                                Style="{StaticResource EstiloRotuloSecundario}"
                                Margin="0,2,0,8" />
                     <Grid Margin="0,0,0,4">
@@ -84,8 +187,20 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <PasswordBox x:Name="CaixaTokenBot" Grid.Column="0" Margin="0,0,8,0" VerticalContentAlignment="Center" />
-                        <Button Grid.Column="1" Style="{StaticResource EstiloBotao}" Margin="0" Content="Rotacionar token" Click="AoRotacionarTokenClick" />
+                        <PasswordBox x:Name="CaixaTokenBot"
+                                     Grid.Column="0"
+                                     Margin="0,0,8,0"
+                                     VerticalContentAlignment="Center"
+                                     AutomationProperties.LabeledBy="{Binding ElementName=RotuloTokenBot}"
+                                     AutomationProperties.Name="Token do bot do Telegram"
+                                     IsEnabled="{Binding EstaExecutandoOperacaoVinculo, Converter={StaticResource ConversorBooleanoInverso}}" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource EstiloBotao}"
+                                Margin="0"
+                                Content="Rotacionar token"
+                                AutomationProperties.Name="Rotacionar token do bot"
+                                Command="{Binding RotacionarTokenCommand}"
+                                CommandParameter="{Binding ElementName=CaixaTokenBot}" />
                     </Grid>
 
                     <Border Margin="0,10,0,0"
@@ -109,24 +224,41 @@
                 <StackPanel>
                     <TextBlock FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"
                                Text="Executáveis locais autorizados (.exe, somente interface local)" />
-                    <ComboBox Margin="0,8,0,8"
+                    <TextBlock x:Name="RotuloAplicativoAutorizado"
+                               Text="Aplicativo autorizado"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Margin="0,8,0,4" />
+                    <ComboBox Margin="0,0,0,8"
+                              AutomationProperties.LabeledBy="{Binding ElementName=RotuloAplicativoAutorizado}"
+                              AutomationProperties.Name="Aplicativo autorizado"
                               ItemsSource="{Binding Vinculo.AplicativosAutorizados}"
                               DisplayMemberPath="NomeExibicao"
                               SelectedValuePath="Id"
                               SelectedValue="{Binding Vinculo.AplicativoConfigSelecionado, Mode=TwoWay}" />
+                    <TextBlock x:Name="RotuloCaminhoExecutavel"
+                               Text="Caminho do executável (.exe)"
+                               Style="{StaticResource EstiloRotuloSecundario}"
+                               Margin="0,0,0,4" />
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox Grid.Column="0" Margin="0,0,6,0" VerticalContentAlignment="Center"
+                                 AutomationProperties.LabeledBy="{Binding ElementName=RotuloCaminhoExecutavel}"
+                                 AutomationProperties.Name="Caminho do executável (.exe)"
                                  Text="{Binding Vinculo.CaminhoExecutavelConfigurado, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         <Button Grid.Column="1" Style="{StaticResource EstiloBotao}" Margin="0" Content="Procurar .exe..."
+                                AutomationProperties.Name="Procurar arquivo executável (.exe)"
                                 Click="AoProcurarExecutavelClick" />
                     </Grid>
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Salvar caminho" Click="AoSalvarCaminhoExecutavelClick" />
-                        <Button Style="{StaticResource EstiloBotaoPerigo}" Content="Remover caminho" Click="AoLimparCaminhoExecutavelClick" />
+                        <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Salvar caminho"
+                                AutomationProperties.Name="Salvar caminho do executável"
+                                Click="AoSalvarCaminhoExecutavelClick" />
+                        <Button Style="{StaticResource EstiloBotaoPerigo}" Content="Remover caminho"
+                                AutomationProperties.Name="Remover caminho do executável"
+                                Click="AoLimparCaminhoExecutavelClick" />
                     </WrapPanel>
                     <TextBlock Margin="0,2,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.MensagemConfiguracaoExecutavel}" />
                 </StackPanel>

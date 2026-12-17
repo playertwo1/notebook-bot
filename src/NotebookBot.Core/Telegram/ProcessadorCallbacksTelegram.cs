@@ -15,6 +15,7 @@ internal sealed class ProcessadorCallbacksTelegram
     private readonly GerenciadorConfirmacoesCallback _confirmacoesCallback;
     private readonly AutorizadorAtualizacoesTelegram _autorizador;
     private readonly ProcessadorNavegacaoPainelCallback _navegacaoPainel;
+    private readonly EnviadorMidiaTelegram _enviadorMidia;
     private readonly Action<string> _emitirLogSeguro;
 
     public ProcessadorCallbacksTelegram(
@@ -34,6 +35,7 @@ internal sealed class ProcessadorCallbacksTelegram
         _confirmacoesCallback = confirmacoesCallback;
         _autorizador = autorizador;
         _navegacaoPainel = new ProcessadorNavegacaoPainelCallback(relogio, transporte, avaliadorExpiracao, painel, emitirLogSeguro);
+        _enviadorMidia = new EnviadorMidiaTelegram(transporte, emitirLogSeguro);
         _emitirLogSeguro = emitirLogSeguro;
     }
 
@@ -45,6 +47,21 @@ internal sealed class ProcessadorCallbacksTelegram
         IReadOnlyList<AgendamentoConfirmado> agendamentosAtuais,
         CancellationToken cancellationToken)
     {
+        // Atalhos de leitura do painel Histórico (painel:midia:*): sem confirmação, usando o mesmo pipeline de /relatorio, /grafico e /exportar.
+        if (RoteadorComandosTelegram.TentarExtrairMidiaPainelCallback(
+            atualizacao.DadosCallback,
+            out var textoMidiaPainel,
+            out var comandoMidiaPainel))
+        {
+            return await ProcessarMidiaPainelAsync(
+                atualizacao,
+                token,
+                textoMidiaPainel,
+                comandoMidiaPainel,
+                agendamentosAtuais,
+                cancellationToken).ConfigureAwait(false);
+        }
+
         // Botões do painel fixado (N8.5): navegação é leitura e edita a mesma mensagem; ações seguem para a confirmação.
         if (CallbacksPainelTelegram.EhCallbackPainel(atualizacao.DadosCallback)
             && !RoteadorComandosTelegram.TentarExtrairAcaoPainelCallback(atualizacao.DadosCallback, out _))
@@ -263,5 +280,53 @@ internal sealed class ProcessadorCallbacksTelegram
                 return new ResultadoProcessamentoAtualizacao(true, false, msgCancelamento, null, agendamentosAtuais);
             },
             cancellationToken);
+    }
+
+    private async Task<ResultadoProcessamentoAtualizacao> ProcessarMidiaPainelAsync(
+        AtualizacaoTelegram atualizacao,
+        string? token,
+        string textoCompleto,
+        string comandoNormalizado,
+        IReadOnlyList<AgendamentoConfirmado> agendamentosAtuais,
+        CancellationToken cancellationToken)
+    {
+        if (atualizacao.EnviadoEmUtc.HasValue)
+        {
+            var atraso = _relogio.AgoraUtc.ToUniversalTime() - atualizacao.EnviadoEmUtc.Value.ToUniversalTime();
+            if (atraso > _avaliadorExpiracao.LimiteExpiracao)
+            {
+                var avisoExpirado =
+                    $"Solicitação por botão expirada ({atraso.TotalSeconds:0}s > {_avaliadorExpiracao.LimiteExpiracao.TotalSeconds:0}s) e descartada. " +
+                    "Toque no botão novamente para executar com a sessão atual.";
+                await _navegacaoPainel.ResponderCallbackEMensagemAsync(atualizacao, token, "Ação expirada (> 60s).", avisoExpirado, cancellationToken)
+                    .ConfigureAwait(false);
+                _emitirLogSeguro($"Callback de mídia do painel descartado por expiração ({atraso.TotalSeconds:0.0}s).");
+
+                return new ResultadoProcessamentoAtualizacao(
+                    Autorizada: true,
+                    DescartadaPorExpiracao: true,
+                    RespostaEnviadaPtBr: avisoExpirado,
+                    TentativaNaoAutorizada: null,
+                    AgendamentosPreservados: agendamentosAtuais);
+            }
+        }
+
+        var respostaMidia = await _roteador.ProcessarComandoHistoricoAsync(
+            textoCompleto,
+            comandoNormalizado,
+            cancellationToken).ConfigureAwait(false);
+
+        var relatoEnvio = await _enviadorMidia.EnviarRespostaMidiaAsync(atualizacao.ChatId, token, respostaMidia, cancellationToken)
+            .ConfigureAwait(false);
+
+        await _navegacaoPainel.ResponderCallbackAsync(atualizacao, token, "Histórico enviado.", cancellationToken)
+            .ConfigureAwait(false);
+
+        return new ResultadoProcessamentoAtualizacao(
+            Autorizada: true,
+            DescartadaPorExpiracao: false,
+            RespostaEnviadaPtBr: relatoEnvio,
+            TentativaNaoAutorizada: null,
+            AgendamentosPreservados: agendamentosAtuais);
     }
 }

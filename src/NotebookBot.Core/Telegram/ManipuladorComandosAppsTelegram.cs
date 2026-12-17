@@ -81,9 +81,13 @@ internal sealed class ManipuladorComandosAppsTelegram
         return null;
     }
 
-    private async Task<string> ProcessarComandoAppsAsync(CancellationToken cancellationToken)
+    public async Task<(string TextoPtBr, IReadOnlyList<AcaoAplicativoPainel> Acoes)> MontarAppsPainelAsync(
+        CancellationToken cancellationToken = default)
     {
-        if (_gerenciadorAplicativos is null) return "Gerenciador de aplicativos não configurado.";
+        if (_gerenciadorAplicativos is null)
+        {
+            return ("Gerenciador de aplicativos não configurado.", []);
+        }
 
         var estado = _gerenciadorAplicativos.ObterEstadoAtual();
         IReadOnlyList<ProcessoAutorizadoEmExecucao> abertos;
@@ -101,29 +105,64 @@ internal sealed class ManipuladorComandosAppsTelegram
             erroSessao = ex.Message;
         }
 
-        var linhasCatalogo = estado.Aplicativos.Select(a =>
+        var acoes = new List<AcaoAplicativoPainel>();
+        var linhasCatalogo = new List<string>();
+        foreach (var a in estado.Aplicativos)
         {
             var def = CatalogoAplicativosAutorizados.ObterDefinicao(a.Aplicativo)!;
             var procs = abertos.Where(p => p.Aplicativo == a.Aplicativo).ToArray();
-            var statusExec = erroSessao is not null
-                ? "desconhecido (sessão indisponível)"
-                : procs.Length == 0 && naoVerificaveis.Contains(a.Aplicativo)
-                ? "não configurado (estado desconhecido)"
-                : procs.Length == 0
-                ? "fechado"
-                : $"aberto ({procs.Length}, RAM {(procs.Sum(p => p.RamMb ?? 0)):0.0} MB, CPU {(procs.Any(p => p.CpuPercentual.HasValue) ? $"{procs.Max(p => p.CpuPercentual ?? 0):0.0}%" : "indisponível")}, GPU {(procs.Any(p => p.GpuPercentual.HasValue) ? $"{procs.Max(p => p.GpuPercentual ?? 0):0.0}%" : "indisponível")})";
+            var naoVerificavel = erroSessao is not null || (procs.Length == 0 && naoVerificaveis.Contains(a.Aplicativo));
+            var configurado = !string.IsNullOrWhiteSpace(a.CaminhoExecutavelLocal);
+
+            string statusExec;
+            if (erroSessao is not null)
+            {
+                statusExec = "desconhecido (sessão indisponível)";
+            }
+            else if (procs.Length > 0)
+            {
+                statusExec = $"aberto ({procs.Length}, RAM {(procs.Sum(p => p.RamMb ?? 0)):0.0} MB, CPU {(procs.Any(p => p.CpuPercentual.HasValue) ? $"{procs.Max(p => p.CpuPercentual ?? 0):0.0}%" : "indisponível")}, GPU {(procs.Any(p => p.GpuPercentual.HasValue) ? $"{procs.Max(p => p.GpuPercentual ?? 0):0.0}%" : "indisponível")})";
+            }
+            else if (naoVerificaveis.Contains(a.Aplicativo))
+            {
+                statusExec = "não configurado (estado desconhecido)";
+            }
+            else
+            {
+                statusExec = "fechado";
+            }
+
+            if (!naoVerificavel)
+            {
+                if (procs.Length > 0)
+                {
+                    acoes.Add(new AcaoAplicativoPainel(def.Slug, def.NomeExibicao, PodeAbrir: false, PodeFechar: true));
+                }
+                else if (configurado)
+                {
+                    acoes.Add(new AcaoAplicativoPainel(def.Slug, def.NomeExibicao, PodeAbrir: true, PodeFechar: false));
+                }
+            }
+
             var flags = new List<string>();
             if (a.Favorito) flags.Add("favorito");
             if (a.IniciarComWindows) flags.Add("auto-início");
             if (a.MonitorarRecuperacao) flags.Add("recuperação");
             var flagsTexto = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : string.Empty;
-            return $"- {def.Slug} ({def.NomeExibicao}): {statusExec}{flagsTexto}";
-        });
+            linhasCatalogo.Add($"- {def.Slug} ({def.NomeExibicao}): {statusExec}{flagsTexto}");
+        }
 
         var cabecalho = erroSessao is null
             ? "Aplicativos autorizados (D5):"
             : $"Aplicativos autorizados (sessão indisponível: {erroSessao}):";
-        return $"{cabecalho}{Environment.NewLine}{string.Join(Environment.NewLine, linhasCatalogo)}";
+        var texto = $"{cabecalho}{Environment.NewLine}{string.Join(Environment.NewLine, linhasCatalogo)}";
+        return (texto, acoes);
+    }
+
+    private async Task<string> ProcessarComandoAppsAsync(CancellationToken cancellationToken)
+    {
+        var (texto, _) = await MontarAppsPainelAsync(cancellationToken).ConfigureAwait(false);
+        return texto;
     }
 
     private async Task<string> ProcessarComandoAbrirAppAsync(string[] argumentos, CancellationToken cancellationToken)

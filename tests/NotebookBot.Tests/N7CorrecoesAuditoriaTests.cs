@@ -936,6 +936,21 @@ public sealed class N7CorrecoesAuditoriaTests
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return RelatorioComCpu();
         }
+
+        public async Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new SeriePeriodo(periodo, AgoraUtc, AgoraUtc, "Relatório de hoje",
+                new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), []));
+        }
+
+        public async Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new ResumoEnergiaHoje(AgoraUtc, AgoraUtc,
+                new IndicadorHistorico("consumo_kwh", "Consumo da bateria no período", null, "kWh", OrigemValor.Indisponivel, null),
+                new IndicadorHistorico("custo_reais", "Custo estimado", null, "R$", OrigemValor.Indisponivel, null));
+        }
     }
 
     /// <summary>Analítico fixo com uma série de CPU de 30 min de hoje.</summary>
@@ -952,6 +967,25 @@ public sealed class N7CorrecoesAuditoriaTests
                 [new IndicadorHistorico("cpu_media", "CPU média", 40, "%", OrigemValor.Medido, null)],
                 [new SerieHistorico(Cpu, "CPU", "%", [new PontoSerie(inicio.AddHours(5), 40, OrigemValor.Medido), new PontoSerie(inicio.AddHours(5).AddMinutes(1), 42, OrigemValor.Medido)])],
                 []));
+        }
+
+        public Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+        {
+            var inicio = new DateTimeOffset(2026, 12, 13, 8, 0, 0, TimeSpan.Zero);
+            var serie = metrica == Cpu
+                ? new SerieHistorico(Cpu, "CPU", "%", [new PontoSerie(inicio.AddHours(5), 40, OrigemValor.Medido), new PontoSerie(inicio.AddHours(5).AddMinutes(1), 42, OrigemValor.Medido)])
+                : new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), []);
+            return Task.FromResult(new SeriePeriodo(periodo, inicio, inicio.AddDays(1), "Relatório de hoje", serie));
+        }
+
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+        {
+            var inicio = new DateTimeOffset(2026, 12, 13, 8, 0, 0, TimeSpan.Zero);
+            return Task.FromResult(new ResumoEnergiaHoje(
+                inicio,
+                inicio.AddDays(1),
+                new IndicadorHistorico("consumo_kwh", "Consumo da bateria no período", null, "kWh", OrigemValor.Indisponivel, null),
+                new IndicadorHistorico("custo_reais", "Custo estimado", null, "R$", OrigemValor.Indisponivel, null)));
         }
     }
 
@@ -1019,6 +1053,18 @@ public sealed class N7CorrecoesAuditoriaTests
 
         public Task<SerieHistorico> ObterSerieAsync(MetricaHistorico metrica, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => Task.FromResult(new SerieHistorico(metrica, metrica.ToString(), string.Empty, []));
+
+        public Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>> ObterSeriesAsync(
+            IReadOnlyCollection<MetricaHistorico> metricas,
+            DateTimeOffset inicioUtc,
+            DateTimeOffset fimUtc,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyDictionary<MetricaHistorico, SerieHistorico> resultado = metricas
+                .Distinct()
+                .ToDictionary(m => m, m => new SerieHistorico(m, m.ToString(), string.Empty, []));
+            return Task.FromResult(resultado);
+        }
 
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<EventoHistorico>>([]);

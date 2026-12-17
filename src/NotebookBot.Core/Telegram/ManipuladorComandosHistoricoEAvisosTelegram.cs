@@ -41,6 +41,27 @@ internal sealed class ManipuladorComandosHistoricoEAvisosTelegram
     public string ProcessarComandoAvisos(string[] argumentos) =>
         _comandosAvisos is null ? "Central de avisos não configurada." : _comandosAvisos.Processar(argumentos);
 
+    public string DescreverHistoricoPainel()
+    {
+        var linhas = new List<string>
+        {
+            "Histórico e relatórios:",
+            _comandosHistorico is not null
+                ? "Histórico local: disponível."
+                : "Histórico local: não configurado neste serviço."
+        };
+
+        if (_provedorOpcoesHistorico is not null)
+        {
+            var cultura = CultureInfo.GetCultureInfo("pt-BR");
+            linhas.Add($"Tarifa atual: R$ {_provedorOpcoesHistorico.Atual.TarifaKwhReais.ToString("0.00", cultura)}/kWh (ajuste com /tarifa [valor]).");
+        }
+
+        linhas.Add("Toque em um botão abaixo para receber o relatório, gráfico PNG ou exportação direto no chat (leitura, sem confirmação).");
+        linhas.Add("Outros períodos ou métricas: /relatorio, /grafico, /exportar.");
+        return string.Join(Environment.NewLine, linhas);
+    }
+
     public string ProcessarComandoTarifa(string? textoCompleto)
     {
         if (_provedorOpcoesHistorico is null)

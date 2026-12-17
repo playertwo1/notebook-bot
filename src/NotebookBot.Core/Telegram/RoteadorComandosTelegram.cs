@@ -12,6 +12,9 @@ namespace NotebookBot.Core.Telegram;
 /// </summary>
 public sealed record PreparoControleAgendamento(string? AcaoControle, string MensagemPtBr);
 
+/// <summary>Ação contextual permitida para um aplicativo autorizado no submenu Apps do painel Telegram.</summary>
+public sealed record AcaoAplicativoPainel(string Slug, string NomeExibicao, bool PodeAbrir, bool PodeFechar);
+
 public sealed class RoteadorComandosTelegram
 {
     public const string PrefixoControleCallback = "controle:";
@@ -22,9 +25,16 @@ public sealed class RoteadorComandosTelegram
     public const string PrefixoAcaoAutorizar = "autorizar_";
     public const string PrefixoPainel = "painel:";
     public const string PrefixoAcaoPainel = "painel:acao:";
+    public const string PrefixoMidiaPainel = "painel:midia:";
     public const string PrefixoAplicarPerfil = "aplicar_perfil_";
     public const string PrefixoAbrirApp = "abrir_app_";
     public const string PrefixoCancelarAgendamento = "cancelar_agendamento_";
+    public const string AcaoAutonomoAtivar = "autonomo_ativar";
+    public const string AcaoAutonomoSair = "autonomo_sair";
+    public const string AcaoTampaTomadaContinuar = "tampa_tomada_continuar";
+    public const string AcaoTampaTomadaSuspender = "tampa_tomada_suspender";
+    public const string AcaoTampaBateriaSuspender = "tampa_bateria_suspender";
+    public const string AcaoTampaBateriaContinuar = "tampa_bateria_continuar";
 
     private readonly ManipuladorComandosTelemetriaTelegram _telemetria;
     private readonly ManipuladorComandosHistoricoEAvisosTelegram _historicoEAvisos;
@@ -92,6 +102,8 @@ public sealed class RoteadorComandosTelegram
     public static bool TentarExtrairAcaoDeControleCallback(string? dadosCallback, out string acaoControle) =>
         TentarExtrairAcaoControleCallback(dadosCallback, out acaoControle) || TentarExtrairAcaoPainelCallback(dadosCallback, out acaoControle);
     public static bool EhAcaoPainelConfirmavel(string? acao) => CatalogoComandosTelegram.EhAcaoPainelConfirmavel(acao);
+    public static bool TentarExtrairMidiaPainelCallback(string? dadosCallback, out string textoCompleto, out string comandoNormalizado) =>
+        CatalogoComandosTelegram.TentarExtrairMidiaPainelCallback(dadosCallback, out textoCompleto, out comandoNormalizado);
     public static bool TentarExtrairConfirmacaoCallback(string? dadosCallback, out string token, out string acaoControle) => CatalogoComandosTelegram.TentarExtrairConfirmacaoCallback(dadosCallback, out token, out acaoControle);
     public static bool TentarExtrairCancelamentoCallback(string? dadosCallback, out string token) => CatalogoComandosTelegram.TentarExtrairCancelamentoCallback(dadosCallback, out token);
 
@@ -188,7 +200,14 @@ public sealed class RoteadorComandosTelegram
     public static string ObterNomeComandoSeguroParaLog(string? textoMensagem) => CatalogoComandosTelegram.ObterNomeComandoSeguroParaLog(textoMensagem);
     public static string ObterRotuloAcaoControlePtBr(string acaoControle) => CatalogoComandosTelegram.ObterRotuloAcaoControlePtBr(acaoControle);
 
-    public string DescreverEnergiaPainel() => _energia.DescreverEnergiaPainel();
+    public Task<bool> ConsultarHibernacaoDisponivelPainelAsync(CancellationToken cancellationToken = default) =>
+        _energia.ConsultarHibernacaoDisponivelPainelAsync(cancellationToken);
+    public bool ModoAutonomoAtivoPainel() => _energia.ModoAutonomoAtivoPainel();
+    public string DescreverEnergiaPainel(bool? hibernacaoDisponivel = null) => _energia.DescreverEnergiaPainel(hibernacaoDisponivel);
+    public string DescreverTelaPainel() => _energia.DescreverTelaPainel();
+    public string DescreverHistoricoPainel() => _historicoEAvisos.DescreverHistoricoPainel();
+    public Task<(string TextoPtBr, IReadOnlyList<AcaoAplicativoPainel> Acoes)> MontarAppsPainelAsync(CancellationToken cancellationToken = default) =>
+        _apps.MontarAppsPainelAsync(cancellationToken);
     public IReadOnlyList<(string Id, string Nome)> ListarPerfisPainel() => _energia.ListarPerfisPainel();
     public IReadOnlyList<(string Id, string Descricao)> ListarAgendamentosCancelaveisPainel() => _agendamentos.ListarAgendamentosCancelaveisPainel();
 

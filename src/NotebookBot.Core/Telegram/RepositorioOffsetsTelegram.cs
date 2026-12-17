@@ -85,11 +85,11 @@ public sealed class RepositorioOffsetsTelegram : IRepositorioOffsetsTelegram
                 VersaoEsquema = 1,
                 OffsetsPorBot = novoMapa
             };
-            var json = JsonSerializer.Serialize(modelo, OpcoesJson);
 
-            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+            await ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamenteAsync(
                 _caminhoArquivo,
-                json,
+                modelo,
+                OpcoesJson,
                 _sidCriador,
                 cancellationToken).ConfigureAwait(false);
             _cacheOffsets = novoMapa;

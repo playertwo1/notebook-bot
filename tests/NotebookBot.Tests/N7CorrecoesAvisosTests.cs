@@ -859,6 +859,15 @@ public sealed class N7CorrecoesAvisosTests
 
             return Task.FromResult(new RelatorioPeriodo(periodo, BaseUtc.AddDays(-1), BaseUtc, periodo.ToString(), [], [], []));
         }
+
+        public Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+            => Task.FromResult(new SeriePeriodo(periodo, BaseUtc.AddDays(-1), BaseUtc, periodo.ToString(),
+                new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), [])));
+
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new ResumoEnergiaHoje(BaseUtc.AddDays(-1), BaseUtc,
+                new IndicadorHistorico("consumo_kwh", "Consumo da bateria no período", null, "kWh", OrigemValor.Indisponivel, null),
+                new IndicadorHistorico("custo_reais", "Custo estimado", null, "R$", OrigemValor.Indisponivel, null)));
     }
 
     /// <summary>Controle de energia falso que registra a ação e o estado do marcador no instante da ação.</summary>

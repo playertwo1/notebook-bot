@@ -11,7 +11,7 @@ namespace NotebookBot.Core.Historico;
 /// Consolidação por dia local encerrado, idempotente; expurgo de detalhes com mais de N dias somente de dias já consolidados.
 /// Resumos diários e mensais nunca são removidos (D9). Dia já consolidado é imutável: amostra ou evento tardio é descartado e contado.
 /// </summary>
-public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
+public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposable
 {
     public const string NomeArquivoPadrao = "historico.db";
     public const int VersaoEsquemaAtual = 2;
@@ -81,6 +81,7 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
 
     private readonly string _diretorioDados;
     private readonly string _stringConexao;
+    private readonly string _stringConexaoMigracao;
     private readonly Func<TimeZoneInfo> _fusoLocal;
     private readonly OpcoesHistorico _opcoes;
     private readonly IRelogio _relogio;
@@ -113,13 +114,25 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
         _registrarAviso = registrarAviso;
         _diretorioDados = diretorioDados;
         CaminhoBanco = Path.Combine(diretorioDados, NomeArquivoPadrao);
-        // Pooling desligado: cada operação fecha o arquivo ao terminar, o que permite aplicar a ACL restrita ao .db.
+        // Pooling ligado para leitura/escrita normais; a migração inicial usa conexão sem pool para fechar o arquivo antes da ACL restrita.
         _stringConexao = new SqliteConnectionStringBuilder
+        {
+            DataSource = CaminhoBanco,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = true
+        }.ToString();
+        _stringConexaoMigracao = new SqliteConnectionStringBuilder
         {
             DataSource = CaminhoBanco,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Pooling = false
         }.ToString();
+    }
+
+    public void Dispose()
+    {
+        using var conexao = new SqliteConnection(_stringConexao);
+        SqliteConnection.ClearPool(conexao);
     }
 
     public string CaminhoBanco { get; }
@@ -142,9 +155,22 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
                 return;
             }
 
-            FabricaAclArquivosWindows.GarantirDiretorioRestrito(_diretorioDados);
+            if (OperatingSystem.IsWindows())
+            {
+                FabricaAclArquivosWindows.GarantirDiretorioRestrito(_diretorioDados);
+            }
+            else
+            {
+                Directory.CreateDirectory(_diretorioDados);
+            }
+
             Migrar();
-            FabricaAclArquivosWindows.AplicarAclArquivoRestrito(CaminhoBanco);
+
+            if (OperatingSystem.IsWindows())
+            {
+                FabricaAclArquivosWindows.AplicarAclArquivoRestrito(CaminhoBanco);
+            }
+
             _esquemaPronto = true;
         }
     }
@@ -293,6 +319,71 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
         }
 
         return new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), pontos);
+    }
+
+    public async Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>> ObterSeriesAsync(
+        IReadOnlyCollection<MetricaHistorico> metricas,
+        DateTimeOffset inicioUtc,
+        DateTimeOffset fimUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(metricas);
+        ValidarIntervalo(inicioUtc, fimUtc);
+
+        var distintas = new List<MetricaHistorico>(metricas.Count);
+        var vistas = new HashSet<MetricaHistorico>();
+        foreach (var metrica in metricas)
+        {
+            if (!Enum.IsDefined(metrica))
+            {
+                throw new ArgumentException("Métrica de histórico desconhecida.", nameof(metricas));
+            }
+
+            if (vistas.Add(metrica))
+            {
+                distintas.Add(metrica);
+            }
+        }
+
+        if (distintas.Count == 0)
+        {
+            return new Dictionary<MetricaHistorico, SerieHistorico>();
+        }
+
+        var pontosPorMetrica = distintas.ToDictionary(m => m, _ => new List<PontoSerie>());
+        // Para múltiplas métricas, +metrica orienta o SQLite a usar ix_amostras_instante em ordem natural (instante_utc_ms, rowid) sem temp B-tree.
+        var filtroMetrica = distintas.Count == 1
+            ? "metrica = $m0"
+            : $"+metrica IN ({string.Join(", ", Enumerable.Range(0, distintas.Count).Select(i => $"$m{i}"))})";
+
+        await using var conexao = await AbrirAsync(cancellationToken).ConfigureAwait(false);
+        await using var consulta = Comando(conexao, null,
+            $"SELECT metrica, instante_utc_ms, valor, origem FROM amostras WHERE {filtroMetrica} AND instante_utc_ms >= $inicio AND instante_utc_ms < $fim ORDER BY instante_utc_ms, rowid;");
+        for (var i = 0; i < distintas.Count; i++)
+        {
+            consulta.Parameters.AddWithValue($"$m{i}", (int)distintas[i]);
+        }
+
+        consulta.Parameters.AddWithValue("$inicio", inicioUtc.ToUnixTimeMilliseconds());
+        consulta.Parameters.AddWithValue("$fim", fimUtc.ToUnixTimeMilliseconds());
+
+        await using var leitor = await consulta.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await leitor.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var metrica = (MetricaHistorico)leitor.GetInt32(0);
+            var instante = DateTimeOffset.FromUnixTimeMilliseconds(leitor.GetInt64(1));
+            var valor = leitor.IsDBNull(2) ? (double?)null : leitor.GetDouble(2);
+            var origem = valor is null ? OrigemValor.Indisponivel : (OrigemValor)leitor.GetInt32(3);
+            pontosPorMetrica[metrica].Add(new PontoSerie(instante, valor, origem));
+        }
+
+        return pontosPorMetrica.ToDictionary(
+            kvp => kvp.Key,
+            kvp => new SerieHistorico(
+                kvp.Key,
+                CatalogoHistorico.NomePtBr(kvp.Key),
+                CatalogoHistorico.Unidade(kvp.Key),
+                kvp.Value));
     }
 
     public async Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
@@ -597,7 +688,7 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico
 
     private void Migrar()
     {
-        using var conexao = new SqliteConnection(_stringConexao);
+        using var conexao = new SqliteConnection(_stringConexaoMigracao);
         conexao.Open();
 
         using (var wal = conexao.CreateCommand())

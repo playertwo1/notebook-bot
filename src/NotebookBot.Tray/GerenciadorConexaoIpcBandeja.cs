@@ -30,10 +30,15 @@ public interface IOperacoesVinculoIpc
     Task<ResultadoOperacaoVinculoIpc> RotacionarTokenAsync(string novoTokenBot, CancellationToken cancellationToken);
 }
 
+/// <summary>Operações IPC de vínculo do Telegram e rotação de token usadas pela página Configurações.</summary>
+public interface IClienteVinculoTelegramBandeja : IOperacoesVinculoIpc
+{
+}
+
 /// <summary>
 /// Gerencia reconexão automática da bandeja WPF ao serviço Windows via IPC local autenticado (N1.4, D13).
 /// </summary>
-public sealed class GerenciadorConexaoIpcBandeja : IOperacoesVinculoIpc, IAsyncDisposable
+public sealed class GerenciadorConexaoIpcBandeja : IClienteVinculoTelegramBandeja, IAsyncDisposable
 {
     private readonly OpcoesIpcCliente _opcoes;
     private readonly IRelogio _relogio;

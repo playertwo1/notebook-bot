@@ -19,13 +19,6 @@ public partial class ConfiguracoesView : UserControl
 
     private PaginaConfiguracoesViewModel? Pagina => DataContext as PaginaConfiguracoesViewModel;
 
-    private void AoRotacionarTokenClick(object sender, RoutedEventArgs e)
-    {
-        var token = CaixaTokenBot.Password;
-        CaixaTokenBot.Clear();
-        Pagina?.RotacionarTokenCommand.Execute(token);
-    }
-
     private void AoProcurarExecutavelClick(object sender, RoutedEventArgs e)
     {
         var vinculo = Pagina?.Vinculo;

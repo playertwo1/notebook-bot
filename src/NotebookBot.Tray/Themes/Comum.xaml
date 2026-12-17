@@ -4,6 +4,7 @@
     <BooleanToVisibilityConverter x:Key="ConversorVisibilidade" />
     <v:ConversorNaoNuloVisibilidade x:Key="ConversorNaoNulo" />
     <v:ConversorVisibilidadeInversa x:Key="ConversorVisibilidadeInversa" />
+    <v:ConversorBooleanoInverso x:Key="ConversorBooleanoInverso" />
     <v:ConversorTemItens x:Key="ConversorTemItens" />
 
     <!-- Tons semanticos: o ViewModel informa o tom em Tag ("Destaque", "Azul", "Roxo", "Ambar", "Vermelho"). -->
@@ -111,6 +112,11 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Fundo" Property="Opacity" Value="0.82" /></Trigger>
                         <Trigger Property="IsPressed" Value="True"><Setter TargetName="Fundo" Property="Opacity" Value="0.6" /></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Fundo" Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                            <Setter TargetName="Fundo" Property="BorderThickness" Value="2" />
+                            <Setter TargetName="Fundo" Property="Margin" Value="-1" />
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -139,7 +145,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Fundo" CornerRadius="8" Padding="12,8" Background="Transparent">
+                    <Border x:Name="Fundo" CornerRadius="8" Padding="12,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
                         <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -149,6 +155,11 @@
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Fundo" Property="Background" Value="{DynamicResource PincelBorda}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Fundo" Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                            <Setter TargetName="Fundo" Property="BorderThickness" Value="2" />
+                            <Setter TargetName="Fundo" Property="Margin" Value="-1" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -328,6 +339,10 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True"><Setter TargetName="Marca" Property="Visibility" Value="Visible" /></Trigger>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Caixa" Property="BorderBrush" Value="{DynamicResource PincelTextoSecundario}" /></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Caixa" Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                            <Setter TargetName="Caixa" Property="BorderThickness" Value="2" />
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5" /></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -365,6 +380,10 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True"><Setter TargetName="Ponto" Property="Visibility" Value="Visible" /></Trigger>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Caixa" Property="BorderBrush" Value="{DynamicResource PincelTextoSecundario}" /></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Caixa" Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                            <Setter TargetName="Caixa" Property="BorderThickness" Value="2" />
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5" /></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -411,6 +430,7 @@
                         <ToggleButton x:Name="PART_Alternador"
                                       Background="{TemplateBinding Background}"
                                       BorderBrush="{TemplateBinding BorderBrush}"
+                                      BorderThickness="{TemplateBinding BorderThickness}"
                                       IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
                                       Focusable="False"
                                       ClickMode="Press">
@@ -419,7 +439,7 @@
                                     <Border x:Name="Borda"
                                             Background="{TemplateBinding Background}"
                                             BorderBrush="{TemplateBinding BorderBrush}"
-                                            BorderThickness="1"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
                                             CornerRadius="8">
                                         <Path Width="10"
                                               Height="6"
@@ -470,6 +490,13 @@
                             </Border>
                         </Popup>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="PART_Alternador" Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                            <Setter TargetName="PART_Alternador" Property="BorderThickness" Value="2" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55" /></Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

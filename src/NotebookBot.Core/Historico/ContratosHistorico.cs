@@ -29,11 +29,25 @@ public sealed record RelatorioPeriodo(
     IReadOnlyList<SerieHistorico> Series,            // CPU, GPU, RAM, temperatura, bateria, potência
     IReadOnlyList<EventoHistorico> Eventos);
 
+public sealed record SeriePeriodo(
+    PeriodoRelatorio Periodo,
+    DateTimeOffset InicioUtc,
+    DateTimeOffset FimUtc,
+    string TituloPtBr,
+    SerieHistorico Serie);
+
+public sealed record ResumoEnergiaHoje(
+    DateTimeOffset InicioUtc,
+    DateTimeOffset FimUtc,
+    IndicadorHistorico ConsumoKwh,
+    IndicadorHistorico CustoReais);
+
 public interface IRepositorioHistorico
 {
     Task RegistrarAmostrasAsync(IReadOnlyList<AmostraHistorico> amostras, CancellationToken cancellationToken = default);
     Task RegistrarEventoAsync(EventoHistorico evento, CancellationToken cancellationToken = default);
     Task<SerieHistorico> ObterSerieAsync(MetricaHistorico metrica, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default);
+    Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>> ObterSeriesAsync(IReadOnlyCollection<MetricaHistorico> metricas, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ResumoMensal>> ObterResumosMensaisAsync(int anoInicio, int mesInicio, int anoFim, int mesFim, CancellationToken cancellationToken = default);
@@ -43,6 +57,8 @@ public interface IRepositorioHistorico
 public interface IAnaliticoHistorico
 {
     Task<RelatorioPeriodo> GerarRelatorioAsync(PeriodoRelatorio periodo, CancellationToken cancellationToken = default);
+    Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default);
+    Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default);
 }
 
 // Os 26 avisos de D4, numerados como no questionário.

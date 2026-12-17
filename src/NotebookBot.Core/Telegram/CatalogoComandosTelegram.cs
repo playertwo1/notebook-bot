@@ -72,12 +72,42 @@ internal static class CatalogoComandosTelegram
         return true;
     }
 
+    public static bool TentarExtrairMidiaPainelCallback(
+        string? dadosCallback,
+        out string textoCompleto,
+        out string comandoNormalizado)
+    {
+        textoCompleto = string.Empty;
+        comandoNormalizado = string.Empty;
+        if (string.IsNullOrWhiteSpace(dadosCallback)) return false;
+
+        var normalizado = dadosCallback.Trim().ToLowerInvariant();
+        if (!normalizado.StartsWith(RoteadorComandosTelegram.PrefixoMidiaPainel, StringComparison.Ordinal)) return false;
+
+        var atalho = normalizado[RoteadorComandosTelegram.PrefixoMidiaPainel.Length..].Trim();
+        (textoCompleto, comandoNormalizado) = atalho switch
+        {
+            "relatorio_hoje" => ("/relatorio hoje", "/relatorio"),
+            "relatorio_7d" => ("/relatorio 7d", "/relatorio"),
+            "grafico_cpu_hoje" => ("/grafico cpu hoje", "/grafico"),
+            "grafico_bateria_hoje" => ("/grafico bateria hoje", "/grafico"),
+            "exportar_pdf_7d" => ("/exportar pdf 7d", "/exportar"),
+            "exportar_csv_7d" => ("/exportar csv 7d", "/exportar"),
+            _ => (string.Empty, string.Empty)
+        };
+
+        return !string.IsNullOrEmpty(comandoNormalizado);
+    }
+
     public static bool EhAcaoPainelConfirmavel(string? acao)
     {
         var normalizada = (acao ?? string.Empty).Trim().ToLowerInvariant();
         if (normalizada.Length > 32) return false;
 
-        return normalizada.StartsWith(RoteadorComandosTelegram.PrefixoAplicarPerfil, StringComparison.Ordinal) && normalizada.Length > RoteadorComandosTelegram.PrefixoAplicarPerfil.Length
+        return normalizada is RoteadorComandosTelegram.AcaoAutonomoAtivar or RoteadorComandosTelegram.AcaoAutonomoSair
+                or RoteadorComandosTelegram.AcaoTampaTomadaContinuar or RoteadorComandosTelegram.AcaoTampaTomadaSuspender
+                or RoteadorComandosTelegram.AcaoTampaBateriaSuspender or RoteadorComandosTelegram.AcaoTampaBateriaContinuar
+            || normalizada.StartsWith(RoteadorComandosTelegram.PrefixoAplicarPerfil, StringComparison.Ordinal) && normalizada.Length > RoteadorComandosTelegram.PrefixoAplicarPerfil.Length
             || normalizada.StartsWith(RoteadorComandosTelegram.PrefixoAbrirApp, StringComparison.Ordinal) && normalizada.Length > RoteadorComandosTelegram.PrefixoAbrirApp.Length
             || normalizada.StartsWith("fechar_app_", StringComparison.Ordinal) && normalizada.Length > "fechar_app_".Length
             || normalizada.StartsWith(RoteadorComandosTelegram.PrefixoCancelarAgendamento, StringComparison.Ordinal) && normalizada.Length > RoteadorComandosTelegram.PrefixoCancelarAgendamento.Length;
@@ -213,6 +243,7 @@ internal static class CatalogoComandosTelegram
     public static string ObterCategoriaSeguraCallback(string? dadosCallback)
     {
         if (EhCallbackNavegacaoPainel(dadosCallback)) return "callback:navegacao";
+        if (TentarExtrairMidiaPainelCallback(dadosCallback, out _, out _)) return "callback:painel:midia";
         if (dadosCallback is not null && dadosCallback.Trim().StartsWith(RoteadorComandosTelegram.PrefixoPainel, StringComparison.OrdinalIgnoreCase)
             && !TentarExtrairAcaoPainelCallback(dadosCallback, out _)) return "callback:painel";
         if (TentarExtrairAcaoControleCallback(dadosCallback, out var acaoControle)) return $"callback:controle:{acaoControle}";
@@ -255,6 +286,12 @@ internal static class CatalogoComandosTelegram
             var s when s.StartsWith(RoteadorComandosTelegram.PrefixoAplicarPerfil, StringComparison.Ordinal) => $"Aplicar perfil de energia ({s[RoteadorComandosTelegram.PrefixoAplicarPerfil.Length..]})",
             var s when s.StartsWith(RoteadorComandosTelegram.PrefixoAbrirApp, StringComparison.Ordinal) => $"Abrir aplicativo autorizado ({s[RoteadorComandosTelegram.PrefixoAbrirApp.Length..]})",
             var s when s.StartsWith(RoteadorComandosTelegram.PrefixoCancelarAgendamento, StringComparison.Ordinal) => $"Cancelar agendamento ({s[RoteadorComandosTelegram.PrefixoCancelarAgendamento.Length..]})",
+            RoteadorComandosTelegram.AcaoAutonomoAtivar => "Ativar modo autônomo",
+            RoteadorComandosTelegram.AcaoAutonomoSair => "Sair do modo autônomo",
+            RoteadorComandosTelegram.AcaoTampaTomadaContinuar => "Tampa na tomada: continuar funcionando",
+            RoteadorComandosTelegram.AcaoTampaTomadaSuspender => "Tampa na tomada: suspender",
+            RoteadorComandosTelegram.AcaoTampaBateriaSuspender => "Tampa na bateria: suspender",
+            RoteadorComandosTelegram.AcaoTampaBateriaContinuar => "Tampa na bateria: continuar funcionando",
             _ => "Ação de controle desconhecida"
         };
     }

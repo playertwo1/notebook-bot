@@ -107,10 +107,10 @@ public sealed class RepositorioPainelTelegram
             }
 
             var persistido = new EstadoPainelPersistido { VersaoEsquema = 2, MensagensPorChat = mensagens, MenusPorChat = menus };
-            var json = JsonSerializer.Serialize(persistido, OpcoesJson);
-            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+            await ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamenteAsync(
                 _caminhoArquivo,
-                json,
+                persistido,
+                OpcoesJson,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             _cache = new EstadoCache(mensagens, menus);
         }

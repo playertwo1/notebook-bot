@@ -175,14 +175,14 @@ public sealed class ComandosHistoricoTelegram
             return new RespostaMidiaTelegram(UsoGrafico, []);
         }
 
-        var relatorio = await _analitico.GerarRelatorioAsync(periodo, ct).ConfigureAwait(false);
-        var serie = ReduzirSerie(ObterSerie(relatorio, metrica));
-        var titulo = $"{metrica.Nome} - {relatorio.TituloPtBr}";
+        var resultado = await _analitico.ObterSeriePeriodoAsync(periodo, metrica.Metrica, ct).ConfigureAwait(false);
+        var serie = ReduzirSerie(resultado.Serie);
+        var titulo = $"{metrica.Nome} - {resultado.TituloPtBr}";
 
         if (!TemDados(serie))
         {
             return new RespostaMidiaTelegram(
-                $"Sem dados de {metrica.Nome} no período ({relatorio.TituloPtBr}). Nenhum gráfico foi gerado.",
+                $"Sem dados de {metrica.Nome} no período ({resultado.TituloPtBr}). Nenhum gráfico foi gerado.",
                 []);
         }
 
@@ -261,12 +261,6 @@ public sealed class ComandosHistoricoTelegram
                 $"PDF de {relatorio.TituloPtBr} com indicadores, gráficos e eventos.");
 
         return new RespostaMidiaTelegram(string.Empty, [arquivo]);
-    }
-
-    private static SerieHistorico ObterSerie(RelatorioPeriodo relatorio, (MetricaHistorico Metrica, string Nome, string Unidade) metrica)
-    {
-        return relatorio.Series.FirstOrDefault(s => s.Metrica == metrica.Metrica)
-            ?? new SerieHistorico(metrica.Metrica, metrica.Nome, metrica.Unidade, []);
     }
 
     private static bool TemDados(SerieHistorico serie)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using NotebookBot.Core.Energia;
 
 namespace NotebookBot.Core.Telegram;
@@ -129,26 +130,102 @@ internal sealed class ManipuladorComandosEnergiaTelegram
                     origemAutomatica: false,
                     cancellationToken).ConfigureAwait(false)).MensagemPtBr;
 
+            case RoteadorComandosTelegram.AcaoAutonomoAtivar:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.AtivarModoAutonomoAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case RoteadorComandosTelegram.AcaoAutonomoSair:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.SairModoAutonomoAsync(cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case RoteadorComandosTelegram.AcaoTampaTomadaContinuar:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.DefinirAcaoTampaExplicitaAsync(TipoAlimentacao.Tomada, AcaoTampa.ContinuarFuncionando, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case RoteadorComandosTelegram.AcaoTampaTomadaSuspender:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.DefinirAcaoTampaExplicitaAsync(TipoAlimentacao.Tomada, AcaoTampa.Suspender, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case RoteadorComandosTelegram.AcaoTampaBateriaSuspender:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.DefinirAcaoTampaExplicitaAsync(TipoAlimentacao.Bateria, AcaoTampa.Suspender, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
+            case RoteadorComandosTelegram.AcaoTampaBateriaContinuar:
+                if (_gerenciadorModos is null) return "Gerenciador de modos de energia não configurado.";
+                return (await _gerenciadorModos.DefinirAcaoTampaExplicitaAsync(TipoAlimentacao.Bateria, AcaoTampa.ContinuarFuncionando, cancellationToken).ConfigureAwait(false)).MensagemPtBr;
+
             default:
                 return null;
         }
     }
 
-    public string DescreverEnergiaPainel()
+    public Task<bool> ConsultarHibernacaoDisponivelPainelAsync(CancellationToken cancellationToken = default) =>
+        _gerenciadorAcoes is null
+            ? Task.FromResult(false)
+            : _gerenciadorAcoes.ConsultarHibernacaoDisponivelAsync(cancellationToken);
+
+    public bool ModoAutonomoAtivoPainel() => _gerenciadorModos?.ObterEstadoAtual().ModoAutonomoAtivo ?? false;
+
+    public string DescreverEnergiaPainel(bool? hibernacaoDisponivel = null)
     {
         var perfilId = _gerenciadorPerfis?.PerfilAtivoId ?? "não configurado";
         var nomePerfil = _gerenciadorPerfis?.ListarPerfis().FirstOrDefault(p => p.Id == perfilId)?.Nome ?? perfilId;
         var modos = _gerenciadorModos?.ObterEstadoAtual();
+        var linhas = new List<string>
+        {
+            "Energia:",
+            $"Perfil ativo: {nomePerfil}",
+            $"Modo autônomo: {(modos?.ModoAutonomoAtivo == true ? "ativo" : "inativo")}",
+            $"Modo transporte: {(modos?.ModoTransporteAtivo == true ? "ativo" : "inativo")}"
+        };
+
+        if (hibernacaoDisponivel == false)
+        {
+            linhas.Add("Hibernação indisponível no Windows (powercfg /a): o botão está oculto. O desligamento nunca substitui a hibernação.");
+            linhas.Add("Desligar, reiniciar e suspender pedem confirmação de uso único (60 s) antes de qualquer efeito.");
+        }
+        else
+        {
+            linhas.Add("Desligar, reiniciar, suspender e hibernar pedem confirmação de uso único (60 s) antes de qualquer efeito.");
+        }
+
+        return string.Join(Environment.NewLine, linhas);
+    }
+
+    public string DescreverTelaPainel()
+    {
+        var modos = _gerenciadorModos?.ObterEstadoAtual();
+        var tampaTomada = FormatarAcaoTampaPainel(modos?.AcaoTampaTomadaAtual, _gerenciadorModos is not null);
+        var tampaBateria = FormatarAcaoTampaPainel(modos?.AcaoTampaBateriaAtual, _gerenciadorModos is not null);
+
+        var estadoAutonomo = modos?.ModoAutonomoAtivo == true
+            ? modos.AutonomoExpiraEmUtc is { } expira
+                ? $"ativo (expira às {TimeZoneInfo.ConvertTimeFromUtc(expira.UtcDateTime, TimeZoneInfo.Local).ToString("HH:mm", CultureInfo.GetCultureInfo("pt-BR"))})"
+                : "ativo"
+            : "inativo";
+
+        var estadoTransporte = modos?.ModoTransporteAtivo == true ? "ativo" : "inativo";
+
         return string.Join(
             Environment.NewLine,
             [
-                "Energia:",
-                $"Perfil ativo: {nomePerfil}",
-                $"Modo autônomo: {(modos?.ModoAutonomoAtivo == true ? "ativo" : "inativo")}",
-                $"Modo transporte: {(modos?.ModoTransporteAtivo == true ? "ativo" : "inativo")}",
-                "Desligar, reiniciar, suspender e hibernar pedem confirmação de uso único (60 s) antes de qualquer efeito."
+                "Tela e tampa:",
+                $"Tampa na tomada: {tampaTomada}",
+                $"Tampa na bateria: {tampaBateria}",
+                $"Modo autônomo: {estadoAutonomo}",
+                $"Modo transporte: {estadoTransporte}",
+                "Apagar a tela não bloqueia a sessão do Windows.",
+                "Ações de tela, tampa e modo autônomo pedem confirmação de uso único (60 s)."
             ]);
     }
+
+    private static string FormatarAcaoTampaPainel(AcaoTampa? acao, bool gerenciadorDisponivel) => acao switch
+    {
+        AcaoTampa.ContinuarFuncionando => "continuar funcionando",
+        AcaoTampa.Suspender => "suspender",
+        AcaoTampa.Hibernar => "hibernar",
+        _ => gerenciadorDisponivel ? "padrão do Windows (não alterada)" : "não informada"
+    };
 
     public IReadOnlyList<(string Id, string Nome)> ListarPerfisPainel() =>
         _gerenciadorPerfis is null ? [] : _gerenciadorPerfis.ListarPerfis().Select(p => (p.Id, p.Nome)).ToArray();
