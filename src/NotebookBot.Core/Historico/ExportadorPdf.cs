@@ -25,7 +25,7 @@ public sealed class ExportadorPdf
         ArgumentNullException.ThrowIfNull(fusoLocal);
         ArgumentNullException.ThrowIfNull(renderizador);
         // Falha clara antes de montar o documento se o sistema não tiver nenhuma fonte TrueType.
-        if (ResolvedorFontesPdf.EscolherArquivo(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), negrito: false) is null)
+        if (ResolvedorFontesPdf.EscolherArquivoSistema(negrito: false) is null)
         {
             throw new FontesPdfIndisponiveisException();
         }

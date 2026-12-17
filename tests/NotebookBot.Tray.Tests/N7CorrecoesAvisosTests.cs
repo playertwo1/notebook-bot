@@ -81,11 +81,11 @@ public sealed class N7CorrecoesAvisosTests
         var intervalos = new[] { 27, 33, 31 };
         var i = 0;
 
-        await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
+        await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
         while (ctx.Relogio.AgoraUtc - inicio < TimeSpan.FromMinutes(9))
         {
             ctx.Relogio.Avancar(TimeSpan.FromSeconds(intervalos[i++ % intervalos.Length]));
-            await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
+            await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
         }
 
         Assert.DoesNotContain(ctx.Transporte.Enviados, t => t.Contains("Consumo anormal"));
@@ -93,7 +93,7 @@ public sealed class N7CorrecoesAvisosTests
         while (ctx.Relogio.AgoraUtc - inicio < TimeSpan.FromMinutes(10.5))
         {
             ctx.Relogio.Avancar(TimeSpan.FromSeconds(intervalos[i++ % intervalos.Length]));
-            await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
+            await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
         }
 
         Assert.Single(ctx.Transporte.Enviados, t => t.Contains("Consumo anormal"));
@@ -107,7 +107,7 @@ public sealed class N7CorrecoesAvisosTests
 
         for (var k = 0; k < 12; k++)                    // 6 min contínuos, amostra a cada 30 s
         {
-            await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
+            await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
             ctx.Relogio.Avancar(TimeSpan.FromSeconds(30));
         }
 
@@ -115,7 +115,7 @@ public sealed class N7CorrecoesAvisosTests
 
         for (var k = 0; k < 12; k++)                    // mais 6 min: a janela nova não chega a 10 min
         {
-            await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
+            await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 70, watts: 25));
             ctx.Relogio.Avancar(TimeSpan.FromSeconds(30));
         }
 
@@ -157,7 +157,7 @@ public sealed class N7CorrecoesAvisosTests
 
         for (var k = 0; k < 12; k++)
         {
-            await motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, cpu: 95));
+            await motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, cpu: 95));
             ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
         }
 
@@ -180,9 +180,9 @@ public sealed class N7CorrecoesAvisosTests
         });
         var motor = new MotorAvisosTelemetria(ctx.Relogio, central, ctx.Historico, ctx.Repo, null, () => TimeZoneInfo.Utc, ctx.Logs.Add);
 
-        await motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 50));
+        await motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 50));
         ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
-        await motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 9));
+        await motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, carregador: false, nivel: 9));
 
         Assert.Equal(TipoAviso.BateriaCritica, central.Recebidos[0].Tipo);
         Assert.Contains(central.Recebidos, r => r.Tipo == TipoAviso.BateriaBaixa);
@@ -538,7 +538,7 @@ public sealed class N7CorrecoesAvisosTests
         using var ctx = new CtxC();
         for (var k = 0; k < 7; k++)
         {
-            await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, cpu: 90));
+            await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, cpu: 90));
             ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
         }
 
@@ -546,7 +546,7 @@ public sealed class N7CorrecoesAvisosTests
 
         for (var k = 0; k < 7; k++)
         {
-            await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, cpu: 90.5));
+            await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, cpu: 90.5));
             ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
         }
 
@@ -559,7 +559,7 @@ public sealed class N7CorrecoesAvisosTests
         using var ctx = new CtxC();
         for (var k = 0; k < 4; k++)                       // t0..t3 alto
         {
-            await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, cpu: 95));
+            await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, cpu: 95));
             ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
         }
 
@@ -571,7 +571,7 @@ public sealed class N7CorrecoesAvisosTests
 
         for (var k = 0; k < 2; k++)                       // t8..t9 alto de novo: janela recomeça em t8
         {
-            await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, cpu: 95));
+            await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, cpu: 95));
             ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
         }
 
@@ -582,13 +582,13 @@ public sealed class N7CorrecoesAvisosTests
     public async Task SsdJaAvisado_NaoRepeteAposReinicioDoServico()
     {
         using var ctx = new CtxC();
-        await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, livreGb: 10));
+        await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, livreGb: 10));
         Assert.Single(ctx.Transporte.Enviados, t => t.Contains("Pouco espaço no SSD"));
 
         ctx.Relogio.Avancar(TimeSpan.FromMinutes(31));     // passou o cooldown: só o episódio persistido impede
         var reiniciado = new MotorAvisosTelemetria(ctx.Relogio, new CentralAvisos(ctx.Relogio, ctx.Repo, ctx.Destino, ctx.Transporte, ctx.Historico),
             ctx.Historico, new RepositorioEstadoAvisos(ctx.Dir, ctx.Relogio), null, () => TimeZoneInfo.Utc);
-        await reiniciado.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, livreGb: 10));
+        await reiniciado.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, livreGb: 10));
 
         Assert.Single(ctx.Transporte.Enviados, t => t.Contains("Pouco espaço no SSD"));
     }
@@ -597,11 +597,11 @@ public sealed class N7CorrecoesAvisosTests
     public async Task SaudeDaBateria_GravaNoMaximoUmaVezPorDia()
     {
         using var ctx = new CtxC();
-        await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, capOrig: 1000, capAtual: 950));
+        await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, capOrig: 1000, capAtual: 950));
         ctx.Relogio.Avancar(TimeSpan.FromHours(1));
-        await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, capOrig: 1000, capAtual: 940));
+        await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, capOrig: 1000, capAtual: 940));
         ctx.Relogio.Avancar(TimeSpan.FromHours(1));
-        await ctx.Motor.AvaliarSnapshotAsync(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, capOrig: 1000, capAtual: 930));
+        await ctx.Motor.AvaliarSnapshotAsync(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, capOrig: 1000, capAtual: 930));
 
         var hoje = ctx.Repo.Carregar().SaudeBateria;
         var linha = Assert.Single(hoje);
@@ -658,7 +658,7 @@ public sealed class N7CorrecoesAvisosTests
     public async Task ColetorTelemetriaWorker_MotorECentral_EmitemSsdPeloCaminhoDeProducao()
     {
         using var ctx = new CtxC();
-        var agregador = new AgregadorFalso(N7AvisosTests.Snap(ctx.Relogio.AgoraUtc, livreGb: 10));
+        var agregador = new AgregadorFalso(AuxiliaresAvisosTeste.Snap(ctx.Relogio.AgoraUtc, livreGb: 10));
         var worker = new ColetorTelemetriaWorker(
             NullLogger<ColetorTelemetriaWorker>.Instance, ctx.Relogio, agregador, OpcoesColetaTelemetria.Padrao, ctx.Motor);
 
@@ -706,7 +706,7 @@ public sealed class N7CorrecoesAvisosTests
 
     private static SnapshotSistema CpuIndisponivel(DateTimeOffset t)
     {
-        var s = N7AvisosTests.Snap(t, cpu: 95);
+        var s = AuxiliaresAvisosTeste.Snap(t, cpu: 95);
         return s with { Desempenho = s.Desempenho with { UsoCpuPercentual = ValorTelemetria<double>.Indisponivel(null, "%") } };
     }
 
@@ -716,8 +716,8 @@ public sealed class N7CorrecoesAvisosTests
         public string Dir { get; } = Path.Combine(Path.GetTempPath(), "n7c-" + Guid.NewGuid().ToString("N"));
         public RelogioFalso Relogio { get; } = new(BaseUtc);
         public TransporteRoteirizado Transporte { get; } = new();
-        public N7AvisosTests.DestinoFalso Destino { get; } = new();
-        public N7AvisosTests.HistoricoFalso Historico { get; } = new();
+        public AuxiliaresAvisosTeste.DestinoFalso Destino { get; } = new();
+        public AuxiliaresAvisosTeste.HistoricoFalso Historico { get; } = new();
         public List<string> Logs { get; } = [];
         public RepositorioEstadoAvisos Repo { get; }
         public RepositorioHeartbeatAvisos Heartbeat { get; }
@@ -734,7 +734,7 @@ public sealed class N7CorrecoesAvisosTests
             Central = new CentralAvisos(Relogio, Repo, Destino, Transporte, Historico, Logs.Add);
             Motor = new MotorAvisosTelemetria(Relogio, Central, Historico, Repo, null, () => TimeZoneInfo.Utc, Logs.Add);
             Ciclo = new CicloVidaAvisos(Relogio, Repo, Heartbeat, Central, () => TimeZoneInfo.Utc);
-            Relatorios = new RelatoriosAvisos(Relogio, Repo, Central, new N7AvisosTests.AnaliticoFalso(), () => TimeZoneInfo.Utc);
+            Relatorios = new RelatoriosAvisos(Relogio, Repo, Central, new AuxiliaresAvisosTeste.AnaliticoFalso(), () => TimeZoneInfo.Utc);
         }
 
         /// <summary>Mesmo caminho do serviço: encerramento limpo, depois avisos 2/3 e 26 na execução da contagem.</summary>

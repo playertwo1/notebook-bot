@@ -134,17 +134,21 @@ public sealed class RepositorioConfiguracaoSegura
         string? sidProprietario = null;
         if (!string.IsNullOrWhiteSpace(configuracao.SidProprietarioAutorizado))
         {
-            sidProprietario = FabricaAclPipeWindows.ValidarSid(
-                configuracao.SidProprietarioAutorizado,
-                nameof(ConfiguracaoSegurancaPersistida.SidProprietarioAutorizado)).Value;
+            sidProprietario = OperatingSystem.IsWindows()
+                ? FabricaAclPipeWindows.ValidarSid(
+                    configuracao.SidProprietarioAutorizado,
+                    nameof(ConfiguracaoSegurancaPersistida.SidProprietarioAutorizado)).Value
+                : configuracao.SidProprietarioAutorizado.Trim();
         }
 
         string? sidServidor = null;
         if (!string.IsNullOrWhiteSpace(configuracao.SidServidorEsperado))
         {
-            sidServidor = FabricaAclPipeWindows.ValidarSid(
-                configuracao.SidServidorEsperado,
-                nameof(ConfiguracaoSegurancaPersistida.SidServidorEsperado)).Value;
+            sidServidor = OperatingSystem.IsWindows()
+                ? FabricaAclPipeWindows.ValidarSid(
+                    configuracao.SidServidorEsperado,
+                    nameof(ConfiguracaoSegurancaPersistida.SidServidorEsperado)).Value
+                : configuracao.SidServidorEsperado.Trim();
         }
 
         var historico = (configuracao.HistoricoEventos ?? [])

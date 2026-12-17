@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -18,6 +19,7 @@ public sealed partial class CofreCredenciaisDpapi : ICofreCredenciais
     private readonly SecurityIdentifier? _sidCriador;
     private readonly SemaphoreSlim _semaforo = new(1, 1);
 
+    [SupportedOSPlatform("windows")]
     public CofreCredenciaisDpapi(
         string caminhoDiretorioCofre,
         DataProtectionScope escopoDpapi = DataProtectionScope.LocalMachine,
@@ -58,6 +60,7 @@ public sealed partial class CofreCredenciaisDpapi : ICofreCredenciais
         }
     }
 
+    [SupportedOSPlatform("windows")]
     public async Task SalvarTokenAsync(string tokenBot, CancellationToken cancellationToken = default)
     {
         if (!ValidarFormatoTokenTelegram(tokenBot))
@@ -104,6 +107,7 @@ public sealed partial class CofreCredenciaisDpapi : ICofreCredenciais
         }
     }
 
+    [SupportedOSPlatform("windows")]
     public async Task<string?> ObterTokenAsync(CancellationToken cancellationToken = default)
     {
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);

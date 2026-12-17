@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using NotebookBot.Core.Ipc;
@@ -9,6 +10,7 @@ namespace NotebookBot.Core.Seguranca;
 /// </summary>
 public static class FabricaAclArquivosWindows
 {
+    [SupportedOSPlatform("windows")]
     public static DirectorySecurity CriarAclDiretorioRestrito(SecurityIdentifier? sidCriador = null)
     {
         var seguranca = new DirectorySecurity();
@@ -36,6 +38,7 @@ public static class FabricaAclArquivosWindows
         return seguranca;
     }
 
+    [SupportedOSPlatform("windows")]
     public static FileSecurity CriarAclArquivoRestrito(SecurityIdentifier? sidCriador = null)
     {
         var seguranca = new FileSecurity();
@@ -63,6 +66,12 @@ public static class FabricaAclArquivosWindows
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(caminhoDiretorio);
 
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(caminhoDiretorio);
+            return;
+        }
+
         var acl = CriarAclDiretorioRestrito(sidCriador);
         var info = new DirectoryInfo(caminhoDiretorio);
         if (!info.Exists)
@@ -77,6 +86,11 @@ public static class FabricaAclArquivosWindows
     public static void AplicarAclArquivoRestrito(string caminhoArquivo, SecurityIdentifier? sidCriador = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(caminhoArquivo);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
 
         var acl = CriarAclArquivoRestrito(sidCriador);
         var info = new FileInfo(caminhoArquivo);

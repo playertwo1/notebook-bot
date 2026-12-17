@@ -1,5 +1,6 @@
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
@@ -27,6 +28,7 @@ public interface IResolvedorIdentidadePipe
 /// <summary>
 /// Implementação real Windows que obtém SID e localidade diretamente do token e do descritor de segurança do kernel.
 /// </summary>
+[SupportedOSPlatform("windows")]
 public sealed class ResolvedorIdentidadePipeWindows : IResolvedorIdentidadePipe
 {
     private static readonly SecurityIdentifier NetworkSid = new(WellKnownSidType.NetworkSid, null);
@@ -130,6 +132,7 @@ public sealed class ResolvedorIdentidadePipeWindows : IResolvedorIdentidadePipe
 /// <summary>
 /// Fábrica de ACL mínima do Named Pipe (LocalSystem + proprietário autorizado, negando acesso de rede).
 /// </summary>
+[SupportedOSPlatform("windows")]
 public static class FabricaAclPipeWindows
 {
     public const PipeAccessRights DireitosMinimosCliente =
