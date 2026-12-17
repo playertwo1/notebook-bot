@@ -417,6 +417,95 @@ public sealed class N8InterfaceWpfTests
         });
     }
 
+    [Fact]
+    public void VisaoGeral_UsaGradeDeDuasColunasEOutrasPaginasUsamTres()
+    {
+        var (janela, _) = CriarJanela(new ClienteFalso(), new TemporizadorFalso());
+
+        var visaoGeral = janela.Paginas.Single(p => p.Id == "visao-geral");
+        Assert.Equal(2, visaoGeral.ColunasCartoes);
+
+        foreach (var pagina in janela.Paginas.Where(p => p.Id != "visao-geral"))
+        {
+            Assert.Equal(3, pagina.ColunasCartoes);
+        }
+    }
+
+    [Fact]
+    public async Task AplicativosEAgentes_AgrupamLinhasComCabecalhosDeSecao()
+    {
+        var painel = CriarPainel(
+            aplicativos:
+            [
+                new AplicativoPainel("claude", "Claude", "Em execução", true, false, true),
+                new AplicativoPainel("codex", "Codex", "Fechado", false, true, false),
+            ],
+            agentes:
+            [
+                new AgentePainel("claude", "Claude", "Em execução", "Cota 50%"),
+                new AgentePainel("orca", "Orca", "Parado", null),
+            ]);
+        var cliente = new ClienteFalso(_ => Task.FromResult(painel));
+        var (janela, _) = CriarJanela(cliente, new TemporizadorFalso());
+
+        await janela.AtualizarAsync();
+
+        var aplicativos = janela.Paginas.Single(p => p.Id == "aplicativos");
+        Assert.Equal(4, aplicativos.Linhas.Count);
+        Assert.Equal("Aplicativos autorizados", aplicativos.Linhas[0].Secao);
+        Assert.Null(aplicativos.Linhas[1].Secao);
+        Assert.Equal("Agentes de IA", aplicativos.Linhas[2].Secao);
+        Assert.Null(aplicativos.Linhas[3].Secao);
+        Assert.True(aplicativos.Linhas[0].Secundario?.Perigo);
+    }
+
+    [Fact]
+    public async Task PainelCompacto_RotuloDeBateriaNaoAfirmaTomada()
+    {
+        var cliente = new ClienteFalso();
+        var (_, contexto) = CriarJanela(cliente, new TemporizadorFalso());
+        var compacto = new PainelCompactoViewModel(contexto);
+
+        await compacto.AtualizarAsync();
+
+        Assert.Contains(compacto.Barras, b => b.Rotulo == "Bateria");
+        Assert.DoesNotContain(compacto.Barras, b => b.Rotulo.Contains("tomada", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ViewsWpf_AplicamHierarquiaDeAcoesCabecalhosParticionadosEGradeDinamica()
+    {
+        var comum = File.ReadAllText(CaminhoRecurso("Comum.xaml"));
+        var paginaGenerica = File.ReadAllText(CaminhoView("PaginaGenericaView.xaml"));
+        var configuracoes = File.ReadAllText(CaminhoView("ConfiguracoesView.xaml"));
+        var painelCompacto = File.ReadAllText(CaminhoView("PainelCompactoView.xaml"));
+
+        Assert.Contains("<Style x:Key=\"EstiloBotaoPerigo\"", comum);
+        Assert.Contains("<Setter Property=\"BorderBrush\" Value=\"{DynamicResource PincelVermelho}\" />", comum);
+
+        Assert.Contains("Columns=\"{Binding ColunasCartoes}\"", paginaGenerica);
+        Assert.Contains("Binding=\"{Binding Perigo}\"", paginaGenerica);
+        Assert.Contains("Binding=\"{Binding Comando.Perigo", paginaGenerica);
+        Assert.Contains("Binding=\"{Binding Primario.Perigo", paginaGenerica);
+        Assert.Contains("Binding=\"{Binding Secundario.Perigo", paginaGenerica);
+        Assert.Contains("Text=\"{Binding Secao}\"", paginaGenerica);
+        Assert.Contains("TextTrimming=\"CharacterEllipsis\"", paginaGenerica);
+
+        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"Escuro\"", configuracoes);
+        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"Claro\"", configuracoes);
+        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"AMOLED\"", configuracoes);
+        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Verde padrão\"", configuracoes);
+        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Azul\"", configuracoes);
+        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Roxo\"", configuracoes);
+        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Âmbar\"", configuracoes);
+        Assert.Contains("Style=\"{StaticResource EstiloBotaoPrimario}\" Content=\"Confirmar vínculo\"", configuracoes);
+        Assert.Contains("Style=\"{StaticResource EstiloBotaoPerigo}\" Content=\"Rejeitar\"", configuracoes);
+        Assert.Contains("Style=\"{StaticResource EstiloBotaoPrimario}\" Content=\"Salvar caminho\"", configuracoes);
+        Assert.Contains("Style=\"{StaticResource EstiloBotaoPerigo}\" Content=\"Remover caminho\"", configuracoes);
+
+        Assert.Contains("TextTrimming=\"CharacterEllipsis\"", painelCompacto);
+    }
+
     private static (JanelaPrincipalViewModel Janela, ContextoPainel Contexto) CriarJanela(
         IClientePainelBandeja cliente,
         ITemporizadorPainel temporizador,
@@ -436,7 +525,9 @@ public sealed class N8InterfaceWpfTests
         double? cpu = 24,
         ContagemEnergiaPainel? contagem = null,
         IEnumerable<IndicadorPainel>? adicionais = null,
-        IReadOnlyList<SeriePainel>? series = null)
+        IReadOnlyList<SeriePainel>? series = null,
+        IReadOnlyList<AplicativoPainel>? aplicativos = null,
+        IReadOnlyList<AgentePainel>? agentes = null)
     {
         var indicadores = new List<IndicadorPainel>
         {
@@ -464,8 +555,8 @@ public sealed class N8InterfaceWpfTests
             Perfis: [new PerfilPainel("equilibrado", "Equilibrado", "Adapta consumo", true)],
             Agendamentos: Array.Empty<AgendamentoPainel>(),
             AvisosRecentes: Array.Empty<AvisoRecentePainel>(),
-            Aplicativos: Array.Empty<AplicativoPainel>(),
-            Agentes: Array.Empty<AgentePainel>(),
+            Aplicativos: aplicativos ?? Array.Empty<AplicativoPainel>(),
+            Agentes: agentes ?? Array.Empty<AgentePainel>(),
             ContagemEmAndamento: contagem);
     }
 
@@ -510,6 +601,18 @@ public sealed class N8InterfaceWpfTests
 
         Assert.NotNull(atual);
         return Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Themes", nomeArquivo);
+    }
+
+    private static string CaminhoView(string nomeArquivo)
+    {
+        var atual = new DirectoryInfo(AppContext.BaseDirectory);
+        while (atual is not null && !Directory.Exists(Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Views")))
+        {
+            atual = atual.Parent;
+        }
+
+        Assert.NotNull(atual);
+        return Path.Combine(atual.FullName, "src", "NotebookBot.Tray", "Views", nomeArquivo);
     }
 
     private static Color CorDo(ResourceDictionary dicionario, string chave) =>

@@ -191,7 +191,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         var total = Indicador(painel, ContratoPainel.ChaveRamTotalGb);
         var gpu = Indicador(painel, ContratoPainel.ChaveGpu);
 
-        Barras.Add(Barra("Bateria (tomada)", bateria, Formatacao.TomBateria(bateria?.Valor)));
+        Barras.Add(Barra("Bateria", bateria, Formatacao.TomBateria(bateria?.Valor)));
         Barras.Add(Barra($"CPU · {Formatacao.Numero(temperatura?.Valor, "0", "°C")}", cpu, Tons.Azul));
         Barras.Add(Barra($"RAM · {Formatacao.Numero(usada?.Valor, "0.0")} / {Formatacao.Numero(total?.Valor, "0", " GB")}", ram, Tons.Roxo));
         Barras.Add(Barra("GPU integrada", gpu, Tons.Destaque));

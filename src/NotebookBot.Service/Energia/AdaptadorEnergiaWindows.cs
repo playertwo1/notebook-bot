@@ -1,5 +1,6 @@
 using System.Management;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using NotebookBot.Core.Energia;
 
 namespace NotebookBot.Service.Energia;
@@ -321,7 +322,7 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
             var naTomada = false;
             int? nivel = null;
 
-            if (GetSystemPowerStatus(out var sps))
+            if (NativosEnergiaWindows.GetSystemPowerStatus(out var sps))
             {
                 if (sps.ACLineStatus is 0 or 1)
                 {
@@ -369,38 +370,16 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
             return capabilities.SystemS4 != 0 && capabilities.HiberFilePresent != 0;
         }
 
-        public uint ObterEsquemaAtivo(out Guid esquema)
-        {
-            esquema = Guid.Empty;
-            var statusGet = PowerGetActiveScheme(IntPtr.Zero, out var esquemaPtr);
-            if (statusGet != 0)
-            {
-                return statusGet;
-            }
-
-            if (esquemaPtr == IntPtr.Zero)
-            {
-                return 1;
-            }
-
-            try
-            {
-                esquema = Marshal.PtrToStructure<Guid>(esquemaPtr);
-                return 0;
-            }
-            finally
-            {
-                LocalFree(esquemaPtr);
-            }
-        }
+        public uint ObterEsquemaAtivo(out Guid esquema) =>
+            NativosEnergiaWindows.ObterEsquemaAtivo(out esquema);
 
         public uint LerIndiceTampa(TipoAlimentacao alimentacao, Guid esquema, out uint valor)
         {
             var subgrupo = GuidSystemButtonSubgroup;
             var setting = GuidLidCloseAction;
             return alimentacao == TipoAlimentacao.Tomada
-                ? PowerReadACValueIndex(IntPtr.Zero, ref esquema, ref subgrupo, ref setting, out valor)
-                : PowerReadDCValueIndex(IntPtr.Zero, ref esquema, ref subgrupo, ref setting, out valor);
+                ? NativosEnergiaWindows.PowerReadACValueIndex(IntPtr.Zero, ref esquema, ref subgrupo, ref setting, out valor)
+                : NativosEnergiaWindows.PowerReadDCValueIndex(IntPtr.Zero, ref esquema, ref subgrupo, ref setting, out valor);
         }
 
         public uint GravarIndiceTampa(TipoAlimentacao alimentacao, Guid esquema, uint valor)
@@ -408,12 +387,12 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
             var subgrupo = GuidSystemButtonSubgroup;
             var setting = GuidLidCloseAction;
             return alimentacao == TipoAlimentacao.Tomada
-                ? PowerWriteACValueIndex(IntPtr.Zero, ref esquema, ref subgrupo, ref setting, valor)
-                : PowerWriteDCValueIndex(IntPtr.Zero, ref esquema, ref subgrupo, ref setting, valor);
+                ? NativosEnergiaWindows.PowerWriteACValueIndex(IntPtr.Zero, ref esquema, ref subgrupo, ref setting, valor)
+                : NativosEnergiaWindows.PowerWriteDCValueIndex(IntPtr.Zero, ref esquema, ref subgrupo, ref setting, valor);
         }
 
         public uint AtivarEsquema(Guid esquema) =>
-            PowerSetActiveScheme(IntPtr.Zero, ref esquema);
+            NativosEnergiaWindows.PowerSetActiveScheme(IntPtr.Zero, ref esquema);
 
         public IReadOnlySet<Guid> EnumerarEsquemasInstalados()
         {
@@ -542,13 +521,16 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
         private static bool TentarHabilitarPrivilegioShutdown(out string erro)
         {
             erro = string.Empty;
-            if (!OpenProcessToken(GetCurrentProcess(), TokenAdjustPrivileges | TokenQuery, out var tokenHandle))
+            using var processoAtual = new SafeProcessHandle(GetCurrentProcess(), ownsHandle: false);
+            if (!NativosEnergiaWindows.OpenProcessToken(processoAtual, TokenAdjustPrivileges | TokenQuery, out var tokenHandle))
             {
-                erro = $"OpenProcessToken erro Win32 {Marshal.GetLastWin32Error()}";
+                var erroWin32 = Marshal.GetLastWin32Error();
+                tokenHandle.Dispose();
+                erro = $"OpenProcessToken erro Win32 {erroWin32}";
                 return false;
             }
 
-            try
+            using (tokenHandle)
             {
                 if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out var luid))
                 {
@@ -578,22 +560,7 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
 
                 return true;
             }
-            finally
-            {
-                CloseHandle(tokenHandle);
-            }
         }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SystemPowerStatus
-    {
-        public byte ACLineStatus;
-        public byte BatteryFlag;
-        public byte BatteryLifePercent;
-        public byte SystemStatusFlag;
-        public uint BatteryLifeTime;
-        public uint BatteryFullLifeTime;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -663,19 +630,8 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
         public uint Attributes;
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetSystemPowerStatus(out SystemPowerStatus lpSystemPowerStatus);
-
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr hObject);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr LocalFree(IntPtr hMem);
 
     [DllImport("powrprof.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -687,12 +643,6 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
         [MarshalAs(UnmanagedType.Bool)] bool hibernate,
         [MarshalAs(UnmanagedType.Bool)] bool forceCritical,
         [MarshalAs(UnmanagedType.Bool)] bool disableWakeEvent);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerSetActiveScheme(IntPtr userRootPowerKey, ref Guid schemeGuid);
 
     [DllImport("powrprof.dll", SetLastError = true)]
     private static extern uint PowerSetActiveOverlayScheme(ref Guid overlayPolicyGuid);
@@ -710,45 +660,9 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
         IntPtr buffer,
         ref uint bufferSize);
 
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerReadACValueIndex(
-        IntPtr rootPowerKey,
-        ref Guid schemeGuid,
-        ref Guid subGroupOfPowerSettingsGuid,
-        ref Guid powerSettingGuid,
-        out uint acValueIndex);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerReadDCValueIndex(
-        IntPtr rootPowerKey,
-        ref Guid schemeGuid,
-        ref Guid subGroupOfPowerSettingsGuid,
-        ref Guid powerSettingGuid,
-        out uint dcValueIndex);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerWriteACValueIndex(
-        IntPtr rootPowerKey,
-        ref Guid schemeGuid,
-        ref Guid subGroupOfPowerSettingsGuid,
-        ref Guid powerSettingGuid,
-        uint acValueIndex);
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerWriteDCValueIndex(
-        IntPtr rootPowerKey,
-        ref Guid schemeGuid,
-        ref Guid subGroupOfPowerSettingsGuid,
-        ref Guid powerSettingGuid,
-        uint dcValueIndex);
-
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ExitWindowsEx(uint uFlags, uint dwReason);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
 
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -757,7 +671,7 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AdjustTokenPrivileges(
-        IntPtr tokenHandle,
+        SafeAccessTokenHandle tokenHandle,
         [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
         ref TokenPrivileges newState,
         uint bufferLength,

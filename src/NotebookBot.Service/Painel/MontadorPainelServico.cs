@@ -93,9 +93,12 @@ public sealed class MontadorPainelServico
             "eventos do histórico",
             t => _historico.ObterEventosAsync(agora.Subtract(JanelaAvisosRecentes), agora, t),
             ct);
+        var estadoAplicativos = Tentar("aplicativos", () => _aplicativos.ObterEstadoAtual());
         var tarefaRelatorio = ObterRelatorioHojeAsync(agora, ct);
-        var tarefaAgentes = TentarAsync("agentes", t => _aplicativos.ConsultarAgentesAsync(t), ct);
-        var tarefaAplicativos = MontarAplicativosAsync(ct);
+        var tarefaAplicativosEAgentes = TentarAsync(
+            "aplicativos e agentes",
+            t => _aplicativos.ConsultarProgramasEAgentesAsync(t),
+            ct);
         var tarefasSeries = MetricasSerie
             .Select(m => (Metrica: m, Tarefa: TentarAsync(
                 $"série {m}",
@@ -108,9 +111,9 @@ public sealed class MontadorPainelServico
         var hibernacaoDisponivel = await AguardarOrcamentoAsync(tarefaHibernacao, ct, cancellationToken);
         var eventos = await AguardarOrcamentoAsync(tarefaEventos, ct, cancellationToken);
         var relatorioHoje = await AguardarOrcamentoAsync(tarefaRelatorio, ct, cancellationToken);
-        var agentes = await AguardarOrcamentoAsync(tarefaAgentes, ct, cancellationToken);
-        var aplicativos = await AguardarOrcamentoAsync(tarefaAplicativos, ct, cancellationToken)
-            ?? AplicativosSemLeitura();
+        var leituraAplicativosEAgentes = await AguardarOrcamentoAsync(tarefaAplicativosEAgentes, ct, cancellationToken);
+        var agentes = leituraAplicativosEAgentes?.Agentes;
+        var aplicativos = MontarAplicativos(estadoAplicativos, leituraAplicativosEAgentes?.Processos);
 
         var series = new List<SeriePainel>();
         foreach (var (metrica, tarefa) in tarefasSeries)
@@ -191,11 +194,6 @@ public sealed class MontadorPainelServico
 
         return relatorio;
     }
-
-    private static IReadOnlyList<AplicativoPainel> AplicativosSemLeitura()
-        => CatalogoAplicativosAutorizados.Todos
-            .Select(d => new AplicativoPainel(d.Slug, d.NomeExibicao, "Estado desconhecido", false, false, false))
-            .ToArray();
 
     private static readonly MetricaHistorico[] MetricasSerie =
     [
@@ -442,11 +440,10 @@ public sealed class MontadorPainelServico
     /// Abrir só vale para app configurado e fechado; fechar só para app em execução. Sem leitura, estado desconhecido
     /// e nenhuma ação. Fechar continua passando pela regra de segurança N5 (tarefa ativa mantém aberto).
     /// </summary>
-    private async Task<IReadOnlyList<AplicativoPainel>> MontarAplicativosAsync(CancellationToken cancellationToken)
+    private static IReadOnlyList<AplicativoPainel> MontarAplicativos(
+        EstadoCatalogoAplicativos? estado,
+        SnapshotProcessosSessao? processos)
     {
-        var estado = Tentar("aplicativos", () => _aplicativos.ObterEstadoAtual());
-        var processos = await TentarAsync("processos dos aplicativos", ct => _aplicativos.ConsultarProgramasAsync(ct), cancellationToken);
-
         return CatalogoAplicativosAutorizados.Todos
             .Select(definicao =>
             {
