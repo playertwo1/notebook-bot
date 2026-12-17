@@ -1308,10 +1308,6 @@ public sealed class RoteadorComandosTelegram
             {
                 statusExec = "não configurado (estado desconhecido)";
             }
-            else if (!configurado)
-            {
-                statusExec = "não configurado";
-            }
             else
             {
                 statusExec = "fechado";
