@@ -24,6 +24,19 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposa
 
     private const string FormatoDia = "yyyy-MM-dd";
 
+    internal const string SqlVerificarDiaConsolidado =
+        "SELECT 1 FROM dias_consolidados WHERE dia = $dia LIMIT 1;";
+
+    internal const string SqlLerDiasConsolidadosIntervalo =
+        "SELECT dia FROM dias_consolidados WHERE dia >= $inicio AND dia < $fim;";
+
+    internal static string MontarSqlLerDiasConsolidadosLista(int quantidade)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantidade);
+        var parametros = string.Join(", ", Enumerable.Range(0, quantidade).Select(i => $"$d{i}"));
+        return $"SELECT dia FROM dias_consolidados WHERE dia IN ({parametros});";
+    }
+
     // Cada posição é a migração da versão (índice + 1). Nunca alterar migrações já publicadas: acrescentar uma nova.
     private static readonly string[] Migracoes =
     [
@@ -190,11 +203,75 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposa
         var descartadasInstante = 0;
         var descartadasConsolidado = 0;
 
+        var candidatas = new List<(AmostraHistorico Amostra, string Dia)>(amostras.Count);
+        DateOnly? ultimoDiaLocal = null;
+        string? ultimoDiaFormatado = null;
+        string? primeiroDia = null;
+        HashSet<string>? diasDistintos = null;
+
+        foreach (var amostra in amostras)
+        {
+            if (!Enum.IsDefined(amostra.Metrica))
+            {
+                throw new ArgumentException($"Métrica de histórico desconhecida: {amostra.Metrica}.", nameof(amostras));
+            }
+
+            if (amostra.InstanteUtc > limiteFuturo || amostra.InstanteUtc < limitePassado)
+            {
+                descartadasInstante++;
+                continue;
+            }
+
+            var diaLocal = CatalogoHistorico.DiaLocal(amostra.InstanteUtc, fuso);
+            string diaFormatado;
+            if (ultimoDiaLocal == diaLocal && ultimoDiaFormatado is not null)
+            {
+                diaFormatado = ultimoDiaFormatado;
+            }
+            else
+            {
+                diaFormatado = FormatarDia(diaLocal);
+                ultimoDiaLocal = diaLocal;
+                ultimoDiaFormatado = diaFormatado;
+            }
+
+            candidatas.Add((amostra, diaFormatado));
+
+            if (primeiroDia is null)
+            {
+                primeiroDia = diaFormatado;
+            }
+            else if (!string.Equals(primeiroDia, diaFormatado, StringComparison.Ordinal))
+            {
+                diasDistintos ??= new HashSet<string>(StringComparer.Ordinal) { primeiroDia };
+                diasDistintos.Add(diaFormatado);
+            }
+        }
+
+        if (candidatas.Count == 0)
+        {
+            RegistrarDescartes(descartadasInstante, 0, "amostras");
+            return;
+        }
+
         await using var conexao = await AbrirAsync(cancellationToken).ConfigureAwait(false);
         // BEGIN IMMEDIATE: a checagem de dia consolidado e a gravação ficam serializadas com a consolidação.
         using var tx = conexao.BeginTransaction(IsolationLevel.Serializable);
 
-        var consolidados = await LerDiasConsolidadosAsync(conexao, tx, cancellationToken).ConfigureAwait(false);
+        HashSet<string>? consolidados = null;
+        if (diasDistintos is null)
+        {
+            if (await DiaEstaConsolidadoAsync(conexao, tx, primeiroDia!, cancellationToken).ConfigureAwait(false))
+            {
+                tx.Rollback();
+                RegistrarDescartes(descartadasInstante, candidatas.Count, "amostras");
+                return;
+            }
+        }
+        else
+        {
+            consolidados = await LerDiasConsolidadosPorListaAsync(conexao, tx, diasDistintos, cancellationToken).ConfigureAwait(false);
+        }
 
         await using (var insercao = Comando(conexao, tx, "INSERT INTO amostras (instante_utc_ms, metrica, valor, origem) VALUES ($instante, $metrica, $valor, $origem);"))
         {
@@ -203,20 +280,9 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposa
             var pValor = insercao.Parameters.Add("$valor", SqliteType.Real);
             var pOrigem = insercao.Parameters.Add("$origem", SqliteType.Integer);
 
-            foreach (var amostra in amostras)
+            foreach (var (amostra, dia) in candidatas)
             {
-                if (!Enum.IsDefined(amostra.Metrica))
-                {
-                    throw new ArgumentException($"Métrica de histórico desconhecida: {amostra.Metrica}.", nameof(amostras));
-                }
-
-                if (amostra.InstanteUtc > limiteFuturo || amostra.InstanteUtc < limitePassado)
-                {
-                    descartadasInstante++;
-                    continue;
-                }
-
-                if (consolidados.Contains(FormatarDia(CatalogoHistorico.DiaLocal(amostra.InstanteUtc, fuso))))
+                if (consolidados is not null && consolidados.Contains(dia))
                 {
                     descartadasConsolidado++;
                     continue;
@@ -244,11 +310,11 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposa
         }
 
         var fuso = _fusoLocal();
+        var diaEvento = FormatarDia(CatalogoHistorico.DiaLocal(evento.InstanteUtc, fuso));
         await using var conexao = await AbrirAsync(cancellationToken).ConfigureAwait(false);
         using var tx = conexao.BeginTransaction(IsolationLevel.Serializable);
 
-        var consolidados = await LerDiasConsolidadosAsync(conexao, tx, cancellationToken).ConfigureAwait(false);
-        if (consolidados.Contains(FormatarDia(CatalogoHistorico.DiaLocal(evento.InstanteUtc, fuso))))
+        if (await DiaEstaConsolidadoAsync(conexao, tx, diaEvento, cancellationToken).ConfigureAwait(false))
         {
             tx.Rollback();
             RegistrarDescartes(0, 1, "eventos");
@@ -503,7 +569,12 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposa
         }
 
         var diaInicial = CatalogoHistorico.DiaLocal(DateTimeOffset.FromUnixTimeMilliseconds(menores.Min()), fuso);
-        var jaConsolidados = await LerDiasConsolidadosAsync(conexao, tx, ct).ConfigureAwait(false);
+        if (diaInicial >= hoje)
+        {
+            return 0;
+        }
+
+        var jaConsolidados = await LerDiasConsolidadosNoIntervaloAsync(conexao, tx, diaInicial, hoje, ct).ConfigureAwait(false);
 
         var novos = 0;
         var meses = new SortedSet<(int Ano, int Mes)>();
@@ -758,10 +829,47 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposa
         return resultado is null or DBNull ? null : Convert.ToInt64(resultado, CultureInfo.InvariantCulture);
     }
 
-    private static async Task<HashSet<string>> LerDiasConsolidadosAsync(SqliteConnection conexao, SqliteTransaction tx, CancellationToken ct)
+    private static async Task<bool> DiaEstaConsolidadoAsync(
+        SqliteConnection conexao, SqliteTransaction tx, string dia, CancellationToken ct)
+    {
+        await using var cmd = Comando(conexao, tx, SqlVerificarDiaConsolidado);
+        cmd.Parameters.AddWithValue("$dia", dia);
+        var resultado = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return resultado is not null and not DBNull;
+    }
+
+    private static async Task<HashSet<string>> LerDiasConsolidadosPorListaAsync(
+        SqliteConnection conexao, SqliteTransaction tx, IReadOnlyCollection<string> dias, CancellationToken ct)
+    {
+        var encontrados = new HashSet<string>(StringComparer.Ordinal);
+        if (dias.Count == 0)
+        {
+            return encontrados;
+        }
+
+        await using var cmd = Comando(conexao, tx, MontarSqlLerDiasConsolidadosLista(dias.Count));
+        var indice = 0;
+        foreach (var dia in dias)
+        {
+            cmd.Parameters.AddWithValue($"$d{indice++}", dia);
+        }
+
+        await using var leitor = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await leitor.ReadAsync(ct).ConfigureAwait(false))
+        {
+            encontrados.Add(leitor.GetString(0));
+        }
+
+        return encontrados;
+    }
+
+    private static async Task<HashSet<string>> LerDiasConsolidadosNoIntervaloAsync(
+        SqliteConnection conexao, SqliteTransaction tx, DateOnly inicioInclusivo, DateOnly fimExclusivo, CancellationToken ct)
     {
         var dias = new HashSet<string>(StringComparer.Ordinal);
-        await using var cmd = Comando(conexao, tx, "SELECT dia FROM dias_consolidados;");
+        await using var cmd = Comando(conexao, tx, SqlLerDiasConsolidadosIntervalo);
+        cmd.Parameters.AddWithValue("$inicio", FormatarDia(inicioInclusivo));
+        cmd.Parameters.AddWithValue("$fim", FormatarDia(fimExclusivo));
         await using var leitor = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await leitor.ReadAsync(ct).ConfigureAwait(false))
         {
