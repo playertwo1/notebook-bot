@@ -75,14 +75,14 @@ public sealed class RepositorioConfiguracaoSegura
         ArgumentNullException.ThrowIfNull(configuracao);
 
         var validada = ValidarESanitizar(configuracao);
-        var json = JsonSerializer.Serialize(validada, OpcoesJson);
 
         await _semaforo.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+            await ArmazenamentoArquivoJsonAtomico.EscreverJsonAtomicamenteAsync(
                 _caminhoArquivo,
-                json,
+                validada,
+                OpcoesJson,
                 _sidCriador,
                 cancellationToken).ConfigureAwait(false);
         }

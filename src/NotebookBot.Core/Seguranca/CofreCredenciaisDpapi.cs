@@ -76,7 +76,7 @@ public sealed partial class CofreCredenciaisDpapi : ICofreCredenciais
         try
         {
             bytesCifrados = ProtectedData.Protect(bytesTexto, EntropiaPadrao, _escopoDpapi);
-            await EscritorArquivoAtomicoRestrito.GravarAtomicamenteAsync(
+            await ArmazenamentoArquivoJsonAtomico.EscreverBytesAtomicamenteAsync(
                 _caminhoArquivoDpapi,
                 bytesCifrados,
                 _sidCriador,

@@ -10,6 +10,19 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
 {
     private const string SemDadoNoPeriodo = "Sem dado no período";
     private const string SnapshotAusente = "Snapshot de telemetria ainda não disponível";
+    private const string SensorSemTaxa = "Sem taxa de descarga da bateria no período; consumo na tomada é Indisponível";
+
+    private static readonly MetricaHistorico[] MetricasAtivas =
+    [
+        MetricaHistorico.CpuPercentual,
+        MetricaHistorico.GpuPercentual,
+        MetricaHistorico.RamPercentual,
+        MetricaHistorico.SsdUsoPercentual,
+        MetricaHistorico.TemperaturaMaximaCelsius,
+        MetricaHistorico.BateriaPercentual,
+        MetricaHistorico.PotenciaWatts,
+        MetricaHistorico.NaTomada
+    ];
 
     private static readonly MetricaHistorico[] MetricasDoRelatorio =
     [
@@ -56,11 +69,7 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
         var fuso = _fusoLocal();
         var (inicio, fim) = Janela(periodo, agora, fuso);
 
-        var series = new Dictionary<MetricaHistorico, SerieHistorico>();
-        foreach (var metrica in Enum.GetValues<MetricaHistorico>())
-        {
-            series[metrica] = await _repositorio.ObterSerieAsync(metrica, inicio, fim, cancellationToken).ConfigureAwait(false);
-        }
+        var series = await _repositorio.ObterSeriesAsync(MetricasAtivas, inicio, fim, cancellationToken).ConfigureAwait(false);
 
         var eventos = await _repositorio.ObterEventosAsync(inicio, fim, cancellationToken).ConfigureAwait(false);
         var snapshot = _obterSnapshot();
@@ -117,6 +126,39 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
             eventos);
     }
 
+    public async Task<SeriePeriodo> ObterSeriePeriodoAsync(
+        PeriodoRelatorio periodo,
+        MetricaHistorico metrica,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(periodo))
+        {
+            throw new ArgumentOutOfRangeException(nameof(periodo));
+        }
+
+        if (!Enum.IsDefined(metrica))
+        {
+            throw new ArgumentOutOfRangeException(nameof(metrica));
+        }
+
+        var agora = _relogio.AgoraUtc;
+        var fuso = _fusoLocal();
+        var (inicio, fim) = Janela(periodo, agora, fuso);
+        var serie = await _repositorio.ObterSerieAsync(metrica, inicio, fim, cancellationToken).ConfigureAwait(false);
+        return new SeriePeriodo(periodo, inicio, fim, TituloPtBr(periodo), serie);
+    }
+
+    public async Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+    {
+        var agora = _relogio.AgoraUtc;
+        var fuso = _fusoLocal();
+        var (inicio, fim) = Janela(PeriodoRelatorio.Hoje, agora, fuso);
+        var potencia = await _repositorio.ObterSerieAsync(MetricaHistorico.PotenciaWatts, inicio, fim, cancellationToken).ConfigureAwait(false);
+        var energia = IntegrarKwh(potencia);
+        var (consumo, custo) = CriarIndicadoresConsumoECusto(energia);
+        return new ResumoEnergiaHoje(inicio, fim, consumo, custo);
+    }
+
     // ------------------------------------------------------------------ energia (1–7)
 
     private void AdicionarIndicadoresDeEnergia(
@@ -127,21 +169,17 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
     {
         var potencia = series[MetricaHistorico.PotenciaWatts];
         var ultimo = potencia.Pontos.LastOrDefault(p => p.Valor is not null);
-        var sensorSemTaxa = "Sem taxa de descarga da bateria no período; consumo na tomada é Indisponível";
 
         indicadores.Add(Indicador("potencia_instantanea", "Watts instantâneos", ultimo?.Valor, "W",
-            ultimo?.Origem ?? OrigemValor.Indisponivel, sensorSemTaxa));
+            ultimo?.Origem ?? OrigemValor.Indisponivel, SensorSemTaxa));
 
         var estatisticasPotencia = Estatisticas(potencia);
         indicadores.Add(Indicador("potencia_media_horaria", "Média de watts no período", estatisticasPotencia.Media, "W",
-            estatisticasPotencia.Origem, sensorSemTaxa));
+            estatisticasPotencia.Origem, SensorSemTaxa));
 
-        indicadores.Add(Indicador("consumo_kwh", "Consumo da bateria no período", energia.Kwh, "kWh", energia.Origem,
-            sensorSemTaxa));
-
-        var custo = energia.Kwh is null ? (double?)null : energia.Kwh.Value * (double)Opcoes.TarifaKwhReais;
-        indicadores.Add(Indicador("custo_reais", "Custo estimado", custo, "R$", OrigemValor.Estimado,
-            $"Tarifa de R$ {Opcoes.TarifaKwhReais:0.00}/kWh (Estimado)"));
+        var (consumo, custo) = CriarIndicadoresConsumoECusto(energia);
+        indicadores.Add(consumo);
+        indicadores.Add(custo);
 
         indicadores.Add(new IndicadorHistorico("comparacao_perfis", "Comparação entre perfis", null, "", OrigemValor.Indisponivel,
             "O histórico ainda não grava o perfil ativo em cada amostra"));
@@ -154,7 +192,16 @@ public sealed class AnaliticoHistorico : IAnaliticoHistorico
                 ? Indicador("autonomia_horas", "Autonomia estimada",
                     snapshot.Bateria.CapacidadeRestanteMwh.Valor / (1000d * estatisticasPotencia.Media.Value), "h", OrigemValor.Estimado)
                 : Indicador("autonomia_horas", "Autonomia estimada", null, "h", OrigemValor.Indisponivel,
-                    estatisticasPotencia.Media is null ? sensorSemTaxa : "Capacidade restante indisponível no snapshot"));
+                    estatisticasPotencia.Media is null ? SensorSemTaxa : "Capacidade restante indisponível no snapshot"));
+    }
+
+    private (IndicadorHistorico ConsumoKwh, IndicadorHistorico CustoReais) CriarIndicadoresConsumoECusto((double? Kwh, OrigemValor Origem) energia)
+    {
+        var consumo = Indicador("consumo_kwh", "Consumo da bateria no período", energia.Kwh, "kWh", energia.Origem, SensorSemTaxa);
+        var custoValor = energia.Kwh is null ? (double?)null : energia.Kwh.Value * (double)Opcoes.TarifaKwhReais;
+        var custo = Indicador("custo_reais", "Custo estimado", custoValor, "R$", OrigemValor.Estimado,
+            $"Tarifa de R$ {Opcoes.TarifaKwhReais:0.00}/kWh (Estimado)");
+        return (consumo, custo);
     }
 
     // ------------------------------------------------------------------ bateria (8–14)

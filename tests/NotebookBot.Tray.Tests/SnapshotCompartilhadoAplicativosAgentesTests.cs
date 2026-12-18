@@ -411,6 +411,13 @@ public sealed class SnapshotCompartilhadoAplicativosAgentesTests
         public Task RegistrarEventoAsync(EventoHistorico evento, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<SerieHistorico> ObterSerieAsync(MetricaHistorico metrica, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => Task.FromResult(new SerieHistorico(metrica, metrica.ToString(), "%", []));
+        public Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>> ObterSeriesAsync(
+            IReadOnlyCollection<MetricaHistorico> metricas,
+            DateTimeOffset inicioUtc,
+            DateTimeOffset fimUtc,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>>(
+                metricas.Distinct().ToDictionary(m => m, m => new SerieHistorico(m, m.ToString(), "%", [])));
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<EventoHistorico>>([]);
         public Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default)
@@ -425,6 +432,14 @@ public sealed class SnapshotCompartilhadoAplicativosAgentesTests
     {
         public Task<RelatorioPeriodo> GerarRelatorioAsync(PeriodoRelatorio periodo, CancellationToken cancellationToken = default)
             => Task.FromResult(new RelatorioPeriodo(periodo, InicioUtc, InicioUtc, "Hoje", [], [], []));
+        public Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+            => Task.FromResult(new SeriePeriodo(periodo, InicioUtc, InicioUtc, "Hoje", new SerieHistorico(metrica, metrica.ToString(), "%", [])));
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new ResumoEnergiaHoje(
+                InicioUtc,
+                InicioUtc,
+                new IndicadorHistorico("consumo_kwh", "Consumo", null, "kWh", OrigemValor.Indisponivel, "Sem dados."),
+                new IndicadorHistorico("custo_reais", "Custo", null, "R$", OrigemValor.Indisponivel, "Sem dados.")));
     }
 
     private sealed class AgendamentosVaziosFake : IFonteAgendamentosPainel

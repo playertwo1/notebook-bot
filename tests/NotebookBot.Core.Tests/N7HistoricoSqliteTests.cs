@@ -345,6 +345,184 @@ public sealed class N7HistoricoSqliteTests
         Assert.Equal(OrigemValor.Estimado, Indicador(hoje, "falhas").Origem);
     }
 
+    // ------------------------------------------------------------------ buscas delimitadas em dias_consolidados
+
+    [Fact]
+    public async Task RegistrarAmostras_LoteDiaUnico_GravaEmDiaAbertoEDescartaEmDiaConsolidado()
+    {
+        var avisos = new List<string>();
+        using var ctx = new Ctx(avisos.Add);
+        var ontem = Local(2026, 12, 12, 10);
+        var hoje = Local(2026, 12, 13, 10);
+
+        // Consolida ontem (e semeia histórico extenso de dias consolidados).
+        ctx.Relogio.DefinirUtc(ontem.AddMinutes(10));
+        await ctx.Repo.RegistrarAmostrasAsync([Amostra(ontem, Cpu, 25)]);
+        ctx.Relogio.DefinirUtc(AgoraUtc);
+        await ctx.Repo.ConsolidarEExpurgarAsync(AgoraUtc);
+        SemearDiasConsolidados(ctx.Diretorio, new DateOnly(2026, 12, 11), 3650);
+
+        // Lote de dia único em dia aberto (hoje): grava todas as métricas.
+        await ctx.Repo.RegistrarAmostrasAsync([Amostra(hoje, Cpu, 40), Amostra(hoje.AddMinutes(1), Gpu, 50)]);
+        Assert.Equal(40, Assert.Single((await ctx.Repo.ObterSerieAsync(Cpu, hoje.AddHours(-1), hoje.AddHours(1))).Pontos).Valor);
+        Assert.Equal(50, Assert.Single((await ctx.Repo.ObterSerieAsync(Gpu, hoje.AddHours(-1), hoje.AddHours(1))).Pontos).Valor);
+        Assert.Equal(0, ctx.Repo.DescartadasDiaConsolidado);
+
+        // Lote de dia único em dia já consolidado (ontem): descarta todas, conta e registra aviso.
+        await ctx.Repo.RegistrarAmostrasAsync([Amostra(ontem.AddMinutes(5), Cpu, 99), Amostra(ontem.AddMinutes(6), Gpu, 88)]);
+        Assert.Equal(2, ctx.Repo.DescartadasDiaConsolidado);
+        Assert.Contains(avisos, a => a.Contains("2 amostras tardia(s)", StringComparison.Ordinal));
+        Assert.Equal(new double?[] { 25 }, (await ctx.Repo.ObterSerieAsync(Cpu, ontem.AddHours(-1), ontem.AddHours(1))).Pontos.Select(p => p.Valor).ToArray());
+    }
+
+    [Fact]
+    public async Task RegistrarAmostras_LoteMultiplosDias_DescartaSoDiaConsolidadoEGravaDiaAberto()
+    {
+        var avisos = new List<string>();
+        using var ctx = new Ctx(avisos.Add);
+        var ontem = Local(2026, 12, 12, 23, 55);
+        var hoje = Local(2026, 12, 13, 0, 5);
+        var muitoAntiga = AgoraUtc.AddDays(-5);
+
+        ctx.Relogio.DefinirUtc(ontem.AddMinutes(1));
+        await ctx.Repo.RegistrarAmostrasAsync([Amostra(ontem, Cpu, 30)]);
+        ctx.Relogio.DefinirUtc(AgoraUtc);
+        await ctx.Repo.ConsolidarEExpurgarAsync(AgoraUtc);
+        SemearDiasConsolidados(ctx.Diretorio, new DateOnly(2026, 12, 11), 3650);
+
+        // Lote abrangendo dia consolidado (ontem), dia aberto (hoje) e amostra fora da janela.
+        await ctx.Repo.RegistrarAmostrasAsync(
+        [
+            Amostra(ontem.AddMinutes(2), Cpu, 90),
+            Amostra(hoje, Cpu, 60),
+            Amostra(hoje.AddMinutes(1), Gpu, 70),
+            Amostra(muitoAntiga, Cpu, 10)
+        ]);
+
+        Assert.Equal(1, ctx.Repo.DescartadasDiaConsolidado);
+        Assert.Equal(1, ctx.Repo.DescartadasInstanteInvalido);
+        Assert.Contains(avisos, a => a.Contains("1 amostras descartada(s) por horário fora da janela", StringComparison.Ordinal));
+        Assert.Contains(avisos, a => a.Contains("1 amostras tardia(s)", StringComparison.Ordinal));
+
+        var serieCpuOntem = await ctx.Repo.ObterSerieAsync(Cpu, Local(2026, 12, 12, 0), Local(2026, 12, 13, 0));
+        Assert.Equal(new double?[] { 30 }, serieCpuOntem.Pontos.Select(p => p.Valor).ToArray());
+
+        var serieCpuHoje = await ctx.Repo.ObterSerieAsync(Cpu, Local(2026, 12, 13, 0), Local(2026, 12, 14, 0));
+        Assert.Equal(new double?[] { 60 }, serieCpuHoje.Pontos.Select(p => p.Valor).ToArray());
+
+        var serieGpuHoje = await ctx.Repo.ObterSerieAsync(Gpu, Local(2026, 12, 13, 0), Local(2026, 12, 14, 0));
+        Assert.Equal(new double?[] { 70 }, serieGpuHoje.Pontos.Select(p => p.Valor).ToArray());
+    }
+
+    [Fact]
+    public async Task RegistrarAmostras_TodasForaDaJanela_DescartaSemCriarBancoOuConsultarDiasConsolidados()
+    {
+        var avisos = new List<string>();
+        using var ctx = new Ctx(avisos.Add);
+
+        await ctx.Repo.RegistrarAmostrasAsync(
+        [
+            Amostra(AgoraUtc.AddMinutes(10), Cpu, 1),
+            Amostra(AgoraUtc.AddDays(-3), Gpu, 2)
+        ]);
+
+        Assert.Equal(2, ctx.Repo.DescartadasInstanteInvalido);
+        Assert.Equal(0, ctx.Repo.DescartadasDiaConsolidado);
+        Assert.Contains(avisos, a => a.Contains("2 amostras descartada(s) por horário fora da janela", StringComparison.Ordinal));
+        // Nenhuma amostra entrou na janela: não precisa sequer abrir o banco para consultar dias_consolidados.
+        Assert.False(File.Exists(ctx.Repo.CaminhoBanco));
+    }
+
+    [Fact]
+    public async Task RegistrarEvento_ComHistoricoExtensoDeDiasConsolidados_DescartaTardioEGravaDiaAberto()
+    {
+        var avisos = new List<string>();
+        using var ctx = new Ctx(avisos.Add);
+        var ontem = Local(2026, 12, 12, 14);
+        var hoje = Local(2026, 12, 13, 14);
+
+        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(ontem, CatalogoHistorico.CategoriaEventoAviso, "ontem-ok", "D4-03|1"));
+        await ctx.Repo.ConsolidarEExpurgarAsync(AgoraUtc);
+        SemearDiasConsolidados(ctx.Diretorio, new DateOnly(2026, 12, 11), 3650);
+
+        // Evento tardio em dia consolidado: descartado e contado.
+        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(ontem.AddMinutes(5), CatalogoHistorico.CategoriaEventoAviso, "ontem-tardio", "D4-03|2"));
+        // Evento em dia aberto: gravado normalmente.
+        await ctx.Repo.RegistrarEventoAsync(new EventoHistorico(hoje, CatalogoHistorico.CategoriaEventoAviso, "hoje-ok", "D4-03|3"));
+
+        Assert.Equal(1, ctx.Repo.DescartadasDiaConsolidado);
+        Assert.Contains(avisos, a => a.Contains("1 eventos tardia(s)", StringComparison.Ordinal));
+
+        var eventos = await ctx.Repo.ObterEventosAsync(Local(2026, 12, 12, 0), Local(2026, 12, 14, 0));
+        Assert.Equal(["ontem-ok", "hoje-ok"], eventos.Select(e => e.DescricaoPtBr).ToArray());
+    }
+
+    [Fact]
+    public async Task Consolidacao_ComHistoricoExtensoEmDiasConsolidados_UsaFaixaDelimitadaEGeraResumosExatos()
+    {
+        using var ctx = new Ctx();
+        var dia11 = Local(2026, 12, 11, 10);
+        var dia12 = Local(2026, 12, 12, 10);
+
+        ctx.Relogio.DefinirUtc(dia11.AddMinutes(5));
+        await ctx.Repo.RegistrarAmostrasAsync([Amostra(dia11, Cpu, 20), Amostra(dia11.AddMinutes(1), Cpu, 40)]);
+        ctx.Relogio.DefinirUtc(dia12.AddMinutes(5));
+        await ctx.Repo.RegistrarAmostrasAsync([Amostra(dia12, Cpu, 60), Amostra(dia12.AddMinutes(1), Cpu, 80)]);
+        ctx.Relogio.DefinirUtc(AgoraUtc);
+
+        // Semeia 3.650 dias consolidados anteriores a 2026-12-11 (10 anos de histórico).
+        SemearDiasConsolidados(ctx.Diretorio, new DateOnly(2026, 12, 10), 3650);
+
+        var resultado = await ctx.Repo.ConsolidarEExpurgarAsync(AgoraUtc);
+        Assert.Equal(2, resultado.DiasConsolidados);
+
+        var diarios = await ctx.Repo.ObterResumosDiariosAsync(new DateOnly(2026, 12, 11), new DateOnly(2026, 12, 12));
+        Assert.Equal(2, diarios.Count);
+        Assert.Equal(30, diarios[0].Media);
+        Assert.Equal(70, diarios[1].Media);
+
+        var mensal = Assert.Single(await ctx.Repo.ObterResumosMensaisAsync(2026, 12, 2026, 12));
+        Assert.Equal(20, mensal.Minimo);
+        Assert.Equal(50, mensal.Media);
+        Assert.Equal(80, mensal.Maximo);
+        Assert.Equal(4, mensal.Amostras);
+
+        // Segunda execução continua idempotente.
+        Assert.Equal(new ResultadoManutencaoHistorico(0, 0, 0), await ctx.Repo.ConsolidarEExpurgarAsync(AgoraUtc));
+    }
+
+    [Fact]
+    public async Task ExplainQueryPlan_ConsultasEmDiasConsolidados_UsamIndiceDeChavePrimariaSemFullScan()
+    {
+        using var ctx = new Ctx();
+        await ctx.Repo.RegistrarAmostrasAsync([Amostra(AgoraUtc, Cpu, 25)]);
+        SemearDiasConsolidados(ctx.Diretorio, new DateOnly(2026, 12, 12), 3650);
+
+        var planoPonto = ObterPlanoConsulta(
+            ctx.Diretorio,
+            RepositorioHistoricoSqlite.SqlVerificarDiaConsolidado,
+            ("$dia", "2026-12-12"));
+        Assert.Contains(planoPonto, l => l.Contains("SEARCH dias_consolidados USING", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(planoPonto, l => l.Contains("SCAN dias_consolidados", StringComparison.OrdinalIgnoreCase));
+
+        var planoLista = ObterPlanoConsulta(
+            ctx.Diretorio,
+            RepositorioHistoricoSqlite.MontarSqlLerDiasConsolidadosLista(3),
+            ("$d0", "2026-12-11"),
+            ("$d1", "2026-12-12"),
+            ("$d2", "2026-12-13"));
+        Assert.Contains(planoLista, l => l.Contains("SEARCH dias_consolidados USING", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(planoLista, l => l.Contains("SCAN dias_consolidados", StringComparison.OrdinalIgnoreCase));
+
+        var planoIntervalo = ObterPlanoConsulta(
+            ctx.Diretorio,
+            RepositorioHistoricoSqlite.SqlLerDiasConsolidadosIntervalo,
+            ("$inicio", "2026-12-01"),
+            ("$fim", "2026-12-13"));
+        Assert.Contains(planoIntervalo, l => l.Contains("SEARCH dias_consolidados USING", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(planoIntervalo, l => l.Contains("SCAN dias_consolidados", StringComparison.OrdinalIgnoreCase));
+    }
+
     // ------------------------------------------------------------------ apoio
 
     private static AmostraHistorico Amostra(DateTimeOffset instante, MetricaHistorico metrica, double? valor, OrigemValor origem = OrigemValor.Medido)
@@ -367,6 +545,50 @@ public sealed class N7HistoricoSqliteTests
         DataSource = Path.Combine(diretorio, RepositorioHistoricoSqlite.NomeArquivoPadrao),
         Pooling = false
     }.ToString());
+
+    private static void SemearDiasConsolidados(string diretorio, DateOnly ultimoDia, int quantidade)
+    {
+        using var conexao = AbrirArquivo(diretorio);
+        conexao.Open();
+        using var tx = conexao.BeginTransaction();
+        using var cmd = conexao.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "INSERT OR IGNORE INTO dias_consolidados (dia, consolidado_em_utc_ms, fuso_id) VALUES ($dia, $ts, $fuso);";
+        var pDia = cmd.Parameters.Add("$dia", SqliteType.Text);
+        var pTs = cmd.Parameters.Add("$ts", SqliteType.Integer);
+        var pFuso = cmd.Parameters.Add("$fuso", SqliteType.Text);
+        var ts = AgoraUtc.ToUnixTimeMilliseconds();
+        for (var i = 0; i < quantidade; i++)
+        {
+            pDia.Value = ultimoDia.AddDays(-i).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            pTs.Value = ts;
+            pFuso.Value = FusoLocal.Id;
+            cmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+
+    private static string[] ObterPlanoConsulta(string diretorio, string sql, params (string Nome, object Valor)[] parametros)
+    {
+        using var conexao = AbrirArquivo(diretorio);
+        conexao.Open();
+        using var cmd = conexao.CreateCommand();
+        cmd.CommandText = $"EXPLAIN QUERY PLAN {sql}";
+        foreach (var (nome, valor) in parametros)
+        {
+            cmd.Parameters.AddWithValue(nome, valor);
+        }
+
+        using var leitor = cmd.ExecuteReader();
+        var detalhes = new List<string>();
+        while (leitor.Read())
+        {
+            detalhes.Add(leitor.GetString(3));
+        }
+
+        return detalhes.ToArray();
+    }
 
     private static int LerVersaoEsquema(string diretorio)
     {
@@ -420,11 +642,11 @@ public sealed class N7HistoricoSqliteTests
 
     private sealed class Ctx : IDisposable
     {
-        public Ctx()
+        public Ctx(Action<string>? registrarAviso = null)
         {
             Diretorio = Path.Combine(Path.GetTempPath(), $"notebookbot-n7-{Guid.NewGuid():N}");
             Relogio = new RelogioFalso(AgoraUtc);
-            Repo = new RepositorioHistoricoSqlite(Diretorio, () => FusoLocal, relogio: Relogio);
+            Repo = new RepositorioHistoricoSqlite(Diretorio, () => FusoLocal, relogio: Relogio, registrarAviso: registrarAviso);
             Analitico = new AnaliticoHistorico(Repo, Relogio, () => FusoLocal, () => null);
         }
 
@@ -433,6 +655,10 @@ public sealed class N7HistoricoSqliteTests
         public RepositorioHistoricoSqlite Repo { get; }
         public AnaliticoHistorico Analitico { get; }
 
-        public void Dispose() => ApagarPasta(Diretorio);
+        public void Dispose()
+        {
+            Repo.Dispose();
+            ApagarPasta(Diretorio);
+        }
     }
 }

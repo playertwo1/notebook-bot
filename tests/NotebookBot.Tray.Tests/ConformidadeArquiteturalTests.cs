@@ -118,19 +118,12 @@ public sealed class ConformidadeArquiteturalTests
     }
 
     [Fact]
-    public void PersistenciaAtomica_NenhumFileMoveForaDoEscritorAtomicoExcetoQuarentenasDeLeitura()
+    public void PersistenciaAtomica_NenhumFileMoveForaDoArmazenamentoArquivoJsonAtomico()
     {
         var raiz = LocalizarRaizRepositorio();
         var pastaCore = Path.Combine(raiz, "src", "NotebookBot.Core");
         var regexFileMove = new Regex(@"\bFile\.Move\s*\(", RegexOptions.CultureInvariant);
         var regexOverwrite = new Regex(@"\bFile\.Move\s*\([^;]*overwrite\s*:\s*true", RegexOptions.CultureInvariant);
-
-        // Apenas os dois movimentos de quarentena no caminho de leitura (sem overwrite) permanecem fora do escritor atômico.
-        var arquivosQuarentenaPermitidos = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Automacoes/RepositorioAgendamentosProtegidos.cs",
-            "Historico/EstadoAvisos.cs"
-        };
 
         var arquivosCore = Directory
             .EnumerateFiles(pastaCore, "*.cs", SearchOption.AllDirectories)
@@ -144,31 +137,25 @@ public sealed class ConformidadeArquiteturalTests
         foreach (var arquivo in arquivosCore)
         {
             var relativo = Path.GetRelativePath(pastaCore, arquivo).Replace('\\', '/');
-            var conteudo = File.ReadAllText(arquivo);
-            var chamadasFileMove = regexFileMove.Matches(conteudo).Count;
+            var conteudoSemComentarios = string.Join(
+                '\n',
+                File.ReadLines(arquivo).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+            var chamadasFileMove = regexFileMove.Matches(conteudoSemComentarios).Count;
 
-            if (string.Equals(relativo, "Seguranca/EscritorArquivoAtomicoRestrito.cs", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(relativo, "Seguranca/ArmazenamentoArquivoJsonAtomico.cs", StringComparison.OrdinalIgnoreCase))
             {
                 Assert.Equal(2, chamadasFileMove);
-                Assert.Equal(2, regexOverwrite.Matches(conteudo).Count);
+                Assert.Single(regexOverwrite.Matches(conteudoSemComentarios));
                 continue;
             }
 
             Assert.False(
-                regexOverwrite.IsMatch(conteudo),
-                $"Chamada direta a File.Move(..., overwrite: true) proibida em {relativo}; utilize EscritorArquivoAtomicoRestrito.");
-
-            if (arquivosQuarentenaPermitidos.Contains(relativo))
-            {
-                Assert.True(
-                    chamadasFileMove <= 1,
-                    $"Esperada no máximo 1 chamada File.Move (quarentena) em {relativo}, mas foram encontradas {chamadasFileMove}.");
-                continue;
-            }
+                regexOverwrite.IsMatch(conteudoSemComentarios),
+                $"Chamada direta a File.Move(..., overwrite: true) proibida em {relativo}; utilize ArmazenamentoArquivoJsonAtomico.");
 
             Assert.True(
                 chamadasFileMove == 0,
-                $"Chamada direta a File.Move proibida em {relativo}; utilize EscritorArquivoAtomicoRestrito.");
+                $"Chamada direta a File.Move proibida em {relativo}; utilize ArmazenamentoArquivoJsonAtomico.");
         }
 
         string[] repositoriosMigrados =
@@ -190,7 +177,7 @@ public sealed class ConformidadeArquiteturalTests
         {
             var caminho = Path.Combine(pastaCore, relativo.Replace('/', Path.DirectorySeparatorChar));
             var conteudo = File.ReadAllText(caminho);
-            Assert.Contains("EscritorArquivoAtomicoRestrito.GravarAtomicamente", conteudo, StringComparison.Ordinal);
+            Assert.Contains("ArmazenamentoArquivoJsonAtomico.Escrever", conteudo, StringComparison.Ordinal);
         }
     }
 

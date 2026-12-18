@@ -170,18 +170,16 @@
                                 Command="{Binding GerarDesafioVinculoCommand}" />
                         <Button Style="{StaticResource EstiloBotaoPrimario}" Content="Confirmar vínculo"
                                 AutomationProperties.Name="Confirmar vínculo do Telegram"
-                                Command="{Binding ConfirmarVinculoCommand}"
-                                IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
+                                Command="{Binding ConfirmarVinculoCommand}" />
                         <Button Style="{StaticResource EstiloBotaoPerigo}" Content="Rejeitar"
                                 AutomationProperties.Name="Rejeitar solicitação de vínculo"
-                                Command="{Binding RejeitarVinculoCommand}"
-                                IsEnabled="{Binding Vinculo.PossuiSolicitacaoPendente}" />
+                                Command="{Binding RejeitarVinculoCommand}" />
                     </WrapPanel>
 
                     <Border Height="1" Background="{DynamicResource PincelBorda}" Margin="0,6,0,12" />
 
                     <TextBlock x:Name="RotuloTokenBot" Text="Novo token do bot" FontWeight="SemiBold" FontSize="13" />
-                    <TextBlock Text="O campo é limpo imediatamente após o envio."
+                    <TextBlock Text="O campo é limpo somente após a confirmação do serviço."
                                Style="{StaticResource EstiloRotuloSecundario}"
                                Margin="0,2,0,8" />
                     <Grid Margin="0,0,0,4">
@@ -194,13 +192,15 @@
                                      Margin="0,0,8,0"
                                      VerticalContentAlignment="Center"
                                      AutomationProperties.LabeledBy="{Binding ElementName=RotuloTokenBot}"
-                                     AutomationProperties.Name="Token do bot do Telegram" />
+                                     AutomationProperties.Name="Token do bot do Telegram"
+                                     IsEnabled="{Binding EstaExecutandoOperacaoVinculo, Converter={StaticResource ConversorBooleanoInverso}}" />
                         <Button Grid.Column="1"
                                 Style="{StaticResource EstiloBotao}"
                                 Margin="0"
                                 Content="Rotacionar token"
                                 AutomationProperties.Name="Rotacionar token do bot"
-                                Click="AoRotacionarTokenClick" />
+                                Command="{Binding RotacionarTokenCommand}"
+                                CommandParameter="{Binding ElementName=CaixaTokenBot}" />
                     </Grid>
 
                     <Border Margin="0,10,0,0"

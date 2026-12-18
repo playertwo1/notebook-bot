@@ -99,6 +99,18 @@ internal static class AuxiliaresAvisosTeste
         public Task<SerieHistorico> ObterSerieAsync(MetricaHistorico metrica, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => Task.FromResult(new SerieHistorico(metrica, metrica.ToString(), "W", metrica == MetricaHistorico.PotenciaWatts ? SerieBaseline : []));
 
+        public Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>> ObterSeriesAsync(
+            IReadOnlyCollection<MetricaHistorico> metricas,
+            DateTimeOffset inicioUtc,
+            DateTimeOffset fimUtc,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyDictionary<MetricaHistorico, SerieHistorico> resultado = metricas
+                .Distinct()
+                .ToDictionary(m => m, m => new SerieHistorico(m, m.ToString(), "W", m == MetricaHistorico.PotenciaWatts ? SerieBaseline : []));
+            return Task.FromResult(resultado);
+        }
+
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<EventoHistorico>>(Eventos.ToArray());
 
@@ -123,5 +135,20 @@ internal static class AuxiliaresAvisosTeste
                 [new IndicadorHistorico("consumo", "Consumo", 1.2, "kWh", OrigemValor.Estimado, null)],
                 [],
                 []));
+
+        public Task<SeriePeriodo> ObterSeriePeriodoAsync(PeriodoRelatorio periodo, MetricaHistorico metrica, CancellationToken cancellationToken = default)
+            => Task.FromResult(new SeriePeriodo(
+                periodo,
+                BaseUtc.AddDays(-1),
+                BaseUtc,
+                periodo.ToString(),
+                new SerieHistorico(metrica, CatalogoHistorico.NomePtBr(metrica), CatalogoHistorico.Unidade(metrica), [])));
+
+        public Task<ResumoEnergiaHoje> ObterResumoEnergiaHojeAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new ResumoEnergiaHoje(
+                BaseUtc.AddDays(-1),
+                BaseUtc,
+                new IndicadorHistorico("consumo_kwh", "Consumo da bateria no período", 1.2, "kWh", OrigemValor.Estimado, null),
+                new IndicadorHistorico("custo_reais", "Custo estimado", 0.96, "R$", OrigemValor.Estimado, null)));
     }
 }
