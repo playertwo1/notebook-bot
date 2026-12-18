@@ -21,44 +21,58 @@
                     <TextBlock Text="Aparência" FontWeight="SemiBold" FontSize="15" />
                     <TextBlock Text="{Binding TemaAtual, StringFormat='Tema atual: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,8" />
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotaoSelecionavel}"
-                                Tag="{Binding TemaAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Escuro}"
-                                Content="Escuro"
-                                AutomationProperties.Name="Tema Escuro"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Escuro" />
-                        <Button Style="{StaticResource EstiloBotaoSelecionavel}"
-                                Tag="{Binding TemaAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Claro}"
-                                Content="Claro"
-                                AutomationProperties.Name="Tema Claro"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Claro" />
-                        <Button Style="{StaticResource EstiloBotaoSelecionavel}"
-                                Tag="{Binding TemaAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=AMOLED}"
-                                Content="AMOLED"
-                                AutomationProperties.Name="Tema AMOLED"
-                                Command="{Binding DefinirTemaCommand}" CommandParameter="Amoled" />
+                        <RadioButton Style="{StaticResource EstiloOpcaoSeletor}"
+                                     GroupName="TemaAplicativo"
+                                     Content="Escuro"
+                                     AutomationProperties.Name="Tema Escuro"
+                                     IsChecked="{Binding TemaAtual, Mode=OneWay, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Escuro}"
+                                     Command="{Binding DefinirTemaCommand}"
+                                     CommandParameter="Escuro" />
+                        <RadioButton Style="{StaticResource EstiloOpcaoSeletor}"
+                                     GroupName="TemaAplicativo"
+                                     Content="Claro"
+                                     AutomationProperties.Name="Tema Claro"
+                                     IsChecked="{Binding TemaAtual, Mode=OneWay, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Claro}"
+                                     Command="{Binding DefinirTemaCommand}"
+                                     CommandParameter="Claro" />
+                        <RadioButton Style="{StaticResource EstiloOpcaoSeletor}"
+                                     GroupName="TemaAplicativo"
+                                     Content="AMOLED"
+                                     AutomationProperties.Name="Tema AMOLED"
+                                     IsChecked="{Binding TemaAtual, Mode=OneWay, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=AMOLED}"
+                                     Command="{Binding DefinirTemaCommand}"
+                                     CommandParameter="Amoled" />
                     </WrapPanel>
                     <TextBlock Text="{Binding DestaqueAtual, StringFormat='Cor de destaque: {0}'}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,8,0,8" />
                     <WrapPanel>
-                        <Button Style="{StaticResource EstiloBotaoSelecionavel}"
-                                Tag="{Binding DestaqueAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter='Verde padrão'}"
-                                Content="Verde padrão"
-                                AutomationProperties.Name="Cor de destaque Verde padrão"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Verde" />
-                        <Button Style="{StaticResource EstiloBotaoSelecionavel}"
-                                Tag="{Binding DestaqueAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Azul}"
-                                Content="Azul"
-                                AutomationProperties.Name="Cor de destaque Azul"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Azul" />
-                        <Button Style="{StaticResource EstiloBotaoSelecionavel}"
-                                Tag="{Binding DestaqueAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Roxo}"
-                                Content="Roxo"
-                                AutomationProperties.Name="Cor de destaque Roxo"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Roxo" />
-                        <Button Style="{StaticResource EstiloBotaoSelecionavel}"
-                                Tag="{Binding DestaqueAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Âmbar}"
-                                Content="Âmbar"
-                                AutomationProperties.Name="Cor de destaque Âmbar"
-                                Command="{Binding DefinirDestaqueCommand}" CommandParameter="Ambar" />
+                        <RadioButton Style="{StaticResource EstiloOpcaoSeletor}"
+                                     GroupName="CorDestaque"
+                                     Content="Verde padrão"
+                                     AutomationProperties.Name="Cor de destaque Verde padrão"
+                                     IsChecked="{Binding DestaqueAtual, Mode=OneWay, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter='Verde padrão'}"
+                                     Command="{Binding DefinirDestaqueCommand}"
+                                     CommandParameter="Verde" />
+                        <RadioButton Style="{StaticResource EstiloOpcaoSeletor}"
+                                     GroupName="CorDestaque"
+                                     Content="Azul"
+                                     AutomationProperties.Name="Cor de destaque Azul"
+                                     IsChecked="{Binding DestaqueAtual, Mode=OneWay, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Azul}"
+                                     Command="{Binding DefinirDestaqueCommand}"
+                                     CommandParameter="Azul" />
+                        <RadioButton Style="{StaticResource EstiloOpcaoSeletor}"
+                                     GroupName="CorDestaque"
+                                     Content="Roxo"
+                                     AutomationProperties.Name="Cor de destaque Roxo"
+                                     IsChecked="{Binding DestaqueAtual, Mode=OneWay, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Roxo}"
+                                     Command="{Binding DefinirDestaqueCommand}"
+                                     CommandParameter="Roxo" />
+                        <RadioButton Style="{StaticResource EstiloOpcaoSeletor}"
+                                     GroupName="CorDestaque"
+                                     Content="Âmbar"
+                                     AutomationProperties.Name="Cor de destaque Âmbar"
+                                     IsChecked="{Binding DestaqueAtual, Mode=OneWay, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Âmbar}"
+                                     Command="{Binding DefinirDestaqueCommand}"
+                                     CommandParameter="Ambar" />
                     </WrapPanel>
                 </StackPanel>
             </Border>

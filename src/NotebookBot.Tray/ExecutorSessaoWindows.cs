@@ -470,6 +470,12 @@ public sealed partial class ExecutorSessaoWindows : IExecutorSessaoWindows, IDis
     public ResultadoExecutorSessaoWindows ReiniciarAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
         => _executorProcessos.ReiniciarAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
 
+    public Task<ResultadoExecutorSessaoWindows> ReiniciarAplicativoAutorizadoAsync(
+        AplicativoSessaoAutorizado aplicativo,
+        string? caminhoExecutavelLocal,
+        CancellationToken cancellationToken)
+        => _executorProcessos.ReiniciarAplicativoAutorizadoAsync(aplicativo, caminhoExecutavelLocal, cancellationToken);
+
     public ResultadoExecutorSessaoWindows ListarProcessosAutorizados()
         => _executorProcessos.ListarProcessosAutorizados();
 
@@ -479,6 +485,9 @@ public sealed partial class ExecutorSessaoWindows : IExecutorSessaoWindows, IDis
 
     public ResultadoExecutorSessaoWindows ConsultarCotasOpenUsage()
         => _leitorOpenUsage.ConsultarCotasOpenUsage();
+
+    public Task<ResultadoExecutorSessaoWindows> ConsultarCotasOpenUsageAsync(CancellationToken cancellationToken)
+        => _leitorOpenUsage.ConsultarCotasOpenUsageAsync(cancellationToken);
 
     public ResultadoExecutorSessaoWindows ConsultarAtividadeSessao()
         => SondaAtividadeSessaoWindows.Consultar();

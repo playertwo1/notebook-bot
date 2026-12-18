@@ -172,16 +172,13 @@
                     </StackPanel>
                 </Grid>
                 <Grid Grid.Row="1" Margin="0,8,0,0">
-                    <!-- Com painel anterior e sem contato, a página fica esmaecida com o último estado. -->
+                    <!-- Com painel anterior e sem contato, a página mantém leitura nítida enquanto as ações ficam desabilitadas. -->
                     <ContentControl Content="{Binding PaginaSelecionada}">
                         <ContentControl.Style>
                             <Style TargetType="ContentControl">
                                 <Setter Property="Opacity" Value="1" />
                                 <Setter Property="Visibility" Value="Visible" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding EsmaecerPaginaAtual}" Value="True">
-                                        <Setter Property="Opacity" Value="0.4" />
-                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding CarregandoInicial}" Value="True">
                                         <Setter Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>

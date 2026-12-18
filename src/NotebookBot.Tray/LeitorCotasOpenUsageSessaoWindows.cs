@@ -77,59 +77,69 @@ public sealed class LeitorCotasOpenUsageSessaoWindows
 
     public async Task<ResultadoExecutorSessaoWindows> ConsultarCotasOpenUsageAsync(CancellationToken cancellationToken)
     {
-        var config = _ambiente.LerConfiguracaoQuotaRouter();
-        if (config is null)
-        {
-            return ResultadoIndisponivel(
-                "Cotas OpenUsage indisponíveis: configuração local OpenUsage.QuotaRouter (router.json) não encontrada no perfil do usuário.");
-        }
+        cancellationToken.ThrowIfCancellationRequested();
 
-        if (!TryValidarLoopback(config.BridgeUrl, out var baseUri))
+        try
         {
-            return ResultadoIndisponivel(
-                "Cotas OpenUsage indisponíveis: bridgeUrl configurada não é um endereço loopback local válido.");
-        }
-
-        var token = _ambiente.LerTokenPareadoCredentialManager();
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            return ResultadoIndisponivel(
-                "Cotas OpenUsage indisponíveis: credencial pareada somente leitura (openusage:quota-router) ausente no Credential Manager do usuário.");
-        }
-
-        var resposta = await _ambiente.ConsultarSnapshotHttpLoopbackAsync(baseUri!, token, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (!resposta.Sucesso
-            && resposta.CodigoErro is "bridge_unavailable" or "bridge_disabled"
-            && config.LanFallback
-            && !string.IsNullOrWhiteSpace(config.HostId)
-            && config.LanPort is >= 1024 and <= 65535)
-        {
-            resposta = await _ambiente.ConsultarSnapshotLanLoopbackAsync(config.LanPort, token, config.HostId!, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (!resposta.Sucesso || string.IsNullOrWhiteSpace(resposta.CorpoJson))
-        {
-            var motivo = resposta.CodigoErro switch
+            var config = _ambiente.LerConfiguracaoQuotaRouter();
+            if (config is null)
             {
-                "bridge_unauthorized" => "Credencial do OpenUsage.QuotaRouter recusada pela ponte local (revogada ou inválida).",
-                "bridge_disabled" => "Ponte local do OpenUsage desativada (Settings → Android Companion).",
-                "bridge_initializing" => "Ponte local do OpenUsage ainda coletando a primeira leitura; tente novamente em instantes.",
-                "bridge_unavailable" => "Ponte local do OpenUsage indisponível (OpenUsage fechado ou porta inacessível).",
-                "bridge_too_large" => "Resposta SnapshotV1 da ponte do OpenUsage excedeu o limite seguro.",
-                _ => $"Ponte local do OpenUsage indisponível ({SanitizadorLogSeguro.SanitizarTexto(resposta.CodigoErro ?? "sem resposta")})."
-            };
+                return ResultadoIndisponivel(
+                    "Cotas OpenUsage indisponíveis: configuração local OpenUsage.QuotaRouter (router.json) não encontrada no perfil do usuário.");
+            }
 
-            return ResultadoIndisponivel(motivo);
+            if (!TryValidarLoopback(config.BridgeUrl, out var baseUri))
+            {
+                return ResultadoIndisponivel(
+                    "Cotas OpenUsage indisponíveis: bridgeUrl configurada não é um endereço loopback local válido.");
+            }
+
+            var token = _ambiente.LerTokenPareadoCredentialManager();
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return ResultadoIndisponivel(
+                    "Cotas OpenUsage indisponíveis: credencial pareada somente leitura (openusage:quota-router) ausente no Credential Manager do usuário.");
+            }
+
+            var resposta = await _ambiente.ConsultarSnapshotHttpLoopbackAsync(baseUri!, token, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!resposta.Sucesso
+                && resposta.CodigoErro is "bridge_unavailable" or "bridge_disabled"
+                && config.LanFallback
+                && !string.IsNullOrWhiteSpace(config.HostId)
+                && config.LanPort is >= 1024 and <= 65535)
+            {
+                resposta = await _ambiente.ConsultarSnapshotLanLoopbackAsync(config.LanPort, token, config.HostId!, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (!resposta.Sucesso || string.IsNullOrWhiteSpace(resposta.CorpoJson))
+            {
+                var motivo = resposta.CodigoErro switch
+                {
+                    "bridge_unauthorized" => "Credencial do OpenUsage.QuotaRouter recusada pela ponte local (revogada ou inválida).",
+                    "bridge_disabled" => "Ponte local do OpenUsage desativada (Settings → Android Companion).",
+                    "bridge_initializing" => "Ponte local do OpenUsage ainda coletando a primeira leitura; tente novamente em instantes.",
+                    "bridge_unavailable" => "Ponte local do OpenUsage indisponível (OpenUsage fechado ou porta inacessível).",
+                    "bridge_too_large" => "Resposta SnapshotV1 da ponte do OpenUsage excedeu o limite seguro.",
+                    _ => $"Ponte local do OpenUsage indisponível ({SanitizadorLogSeguro.SanitizarTexto(resposta.CodigoErro ?? "sem resposta")})."
+                };
+
+                return ResultadoIndisponivel(motivo);
+            }
+
+            var resumo = AnalisadorSnapshotOpenUsageV1.AnalisarJson(resposta.CorpoJson, _relogio.AgoraUtc);
+            return new ResultadoExecutorSessaoWindows(
+                Sucesso: true,
+                MensagemPtBr: resumo.MensagemPtBr,
+                CotasOpenUsage: resumo);
         }
-
-        var resumo = AnalisadorSnapshotOpenUsageV1.AnalisarJson(resposta.CorpoJson, _relogio.AgoraUtc);
-        return new ResultadoExecutorSessaoWindows(
-            Sucesso: true,
-            MensagemPtBr: resumo.MensagemPtBr,
-            CotasOpenUsage: resumo);
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ResultadoIndisponivel(
+                $"Cotas OpenUsage indisponíveis no contexto do usuário: {SanitizadorLogSeguro.SanitizarTexto(ex.Message)}");
+        }
     }
 
     private static ResultadoExecutorSessaoWindows ResultadoIndisponivel(string mensagemPtBr)
@@ -176,8 +186,35 @@ internal sealed partial class AmbienteOpenUsageWindowsReal : IAmbienteOpenUsageL
     private const string ProtocoloLan = "openusage-lan-v1";
     private static readonly TimeSpan TimeoutHttp = TimeSpan.FromMilliseconds(2200);
     private static readonly TimeSpan TimeoutLan = TimeSpan.FromMilliseconds(1800);
+    private static readonly HttpClient ClienteHttpLoopback = CriarHttpClientCompartilhado();
 
     public static readonly AmbienteOpenUsageWindowsReal Instancia = new();
+    internal static HttpClient HttpClientCompartilhado => ClienteHttpLoopback;
+
+    private static HttpClient CriarHttpClientCompartilhado()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false,
+            UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        };
+
+        try
+        {
+            return new HttpClient(handler, disposeHandler: true)
+            {
+                Timeout = Timeout.InfiniteTimeSpan,
+                MaxResponseContentBufferSize = MaxResponseBytes
+            };
+        }
+        catch
+        {
+            handler.Dispose();
+            throw;
+        }
+    }
 
     public ConfiguracaoPonteOpenUsageLocal? LerConfiguracaoQuotaRouter()
     {
@@ -258,33 +295,21 @@ internal sealed partial class AmbienteOpenUsageWindowsReal : IAmbienteOpenUsageL
         string token,
         CancellationToken cancellationToken)
     {
-        using var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseProxy = false,
-            UseCookies = false
-        };
-        using var http = new HttpClient(handler)
-        {
-            Timeout = TimeoutHttp,
-            MaxResponseContentBufferSize = MaxResponseBytes
-        };
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var ctsTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        ctsTimeout.CancelAfter(TimeoutHttp);
 
         using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(bridgeBaseUrl, "/companion/v1/snapshot"));
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        HttpResponseMessage resp;
         try
         {
-            resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or SocketException)
-        {
-            return new RespostaPonteOpenUsage(false, 0, null, "bridge_unavailable");
-        }
+            using var resp = await ClienteHttpLoopback.SendAsync(
+                req,
+                HttpCompletionOption.ResponseHeadersRead,
+                ctsTimeout.Token).ConfigureAwait(false);
 
-        using (resp)
-        {
             var code = (int)resp.StatusCode;
             if (code is >= 300 and < 400) return new(false, code, null, "bridge_redirect");
             if (code == 401) return new(false, code, null, "bridge_unauthorized");
@@ -297,11 +322,11 @@ internal sealed partial class AmbienteOpenUsageWindowsReal : IAmbienteOpenUsageL
                 return new(false, code, null, "bridge_too_large");
             }
 
-            await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using var stream = await resp.Content.ReadAsStreamAsync(ctsTimeout.Token).ConfigureAwait(false);
             using var buffer = new MemoryStream();
             var chunk = new byte[16 * 1024];
             int lidos;
-            while ((lidos = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+            while ((lidos = await stream.ReadAsync(chunk, ctsTimeout.Token).ConfigureAwait(false)) > 0)
             {
                 if (buffer.Length + lidos > MaxResponseBytes)
                 {
@@ -312,6 +337,14 @@ internal sealed partial class AmbienteOpenUsageWindowsReal : IAmbienteOpenUsageL
             }
 
             return new(true, code, Encoding.UTF8.GetString(buffer.ToArray()), null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or SocketException or IOException)
+        {
+            return new RespostaPonteOpenUsage(false, 0, null, "bridge_unavailable");
         }
     }
 
@@ -398,6 +431,10 @@ internal sealed partial class AmbienteOpenUsageWindowsReal : IAmbienteOpenUsageL
                 Encoding.UTF8.GetBytes($"{ProtocoloLan}|snapshot|{nonce}"));
 
             return new(true, 200, Encoding.UTF8.GetString(plain), null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (CryptographicException)
         {

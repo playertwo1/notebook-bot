@@ -46,6 +46,7 @@ public abstract class PaginaBase : ObservableObject, IDisposable
         Titulo = titulo;
         Subtitulo = subtitulo;
         Contexto.ExecutandoAcaoAlterado += AoExecutandoAcaoAlterado;
+        Contexto.EstadoIconeAlterado += AoEstadoIconeAlterado;
     }
 
     protected ContextoPainel Contexto { get; }
@@ -86,6 +87,7 @@ public abstract class PaginaBase : ObservableObject, IDisposable
 
         _disposed = true;
         Contexto.ExecutandoAcaoAlterado -= AoExecutandoAcaoAlterado;
+        Contexto.EstadoIconeAlterado -= AoEstadoIconeAlterado;
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }
@@ -179,15 +181,28 @@ public abstract class PaginaBase : ObservableObject, IDisposable
         bool perigo = true) =>
         new(texto, CriarComandoAcao(_ => Contexto.ExecutarComConfirmacaoAsync(acao, argumento, titulo, mensagem)), perigo);
 
+    private bool PodeExecutarAcao() =>
+        !Contexto.EstaExecutandoAcao
+        && (FuncionaSemContato || Contexto.EstadoIcone != EstadoIconeBandeja.SemContato);
+
     private RelayCommand CriarComandoAcao(Func<object?, Task> executar)
     {
-        var comando = new RelayCommand(executar, () => !Contexto.EstaExecutandoAcao);
+        var comando = new RelayCommand(executar, PodeExecutarAcao);
         _comandosAcao.Add(comando);
         return comando;
     }
 
-    private void AoExecutandoAcaoAlterado(bool _) => Contexto.DespacharUi(() =>
+    private void AoExecutandoAcaoAlterado(bool _) => AtualizarEstadoComandosAcao();
+
+    private void AoEstadoIconeAlterado(EstadoIconeBandeja _) => AtualizarEstadoComandosAcao();
+
+    private void AtualizarEstadoComandosAcao() => Contexto.DespacharUi(() =>
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         foreach (var comando in _comandosAcao)
         {
             comando.AtualizarPodeExecutar();

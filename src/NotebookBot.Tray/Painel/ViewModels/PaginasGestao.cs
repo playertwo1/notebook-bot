@@ -566,11 +566,15 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         }
         catch (IOException ex)
         {
+            Notificar(nameof(TemaAtual));
+            Notificar(nameof(DestaqueAtual));
             MensagemTema = $"Não foi possível salvar a escolha: {ex.Message}";
             Contexto.Informar(MensagemTema, TomNotificacaoPainel.Erro);
         }
         catch (UnauthorizedAccessException ex)
         {
+            Notificar(nameof(TemaAtual));
+            Notificar(nameof(DestaqueAtual));
             MensagemTema = $"Não foi possível salvar a escolha: {ex.Message}";
             Contexto.Informar(MensagemTema, TomNotificacaoPainel.Erro);
         }

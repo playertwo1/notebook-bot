@@ -46,16 +46,14 @@ public sealed class ConversorBooleanoInverso : IValueConverter
         value is not true;
 }
 
-/// <summary>Retorna "Selecionado" quando o texto vinculado coincide com o parâmetro (usado por EstiloBotaoSelecionavel).</summary>
+/// <summary>Retorna verdadeiro quando o valor textual coincide com o parâmetro (ex.: seleção em RadioButton).</summary>
 public sealed class ConversorIgualdadeTexto : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        string.Equals(value?.ToString(), parameter?.ToString(), StringComparison.Ordinal)
-            ? "Selecionado"
-            : string.Empty;
+        string.Equals(value?.ToString(), parameter?.ToString(), StringComparison.Ordinal);
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
+        Binding.DoNothing;
 }
 
 /// <summary>Seleciona um Style compartilhado conforme um valor booleano (ex.: EstiloBotaoPerigo vs EstiloBotao).</summary>
