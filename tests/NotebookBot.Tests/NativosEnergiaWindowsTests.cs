@@ -35,7 +35,7 @@ public sealed class NativosEnergiaWindowsTests
 
         var metodosPInvoke = tipo
             .GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly)
-            .Where(m => m.GetCustomAttribute<DllImportAttribute>() is not null)
+            .Where(m => m.GetCustomAttribute<LibraryImportAttribute>() is not null)
             .ToArray();
 
         Assert.Equal(MetodosCompartilhados.Length, metodosPInvoke.Length);
@@ -85,7 +85,8 @@ public sealed class NativosEnergiaWindowsTests
         {
             var metodosPInvoke = tipo
                 .GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly)
-                .Where(m => m.GetCustomAttribute<DllImportAttribute>() is not null)
+                .Where(m => m.GetCustomAttribute<LibraryImportAttribute>() is not null
+                    || m.GetCustomAttribute<DllImportAttribute>() is not null)
                 .Select(m => m.Name)
                 .ToArray();
 

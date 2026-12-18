@@ -27,7 +27,7 @@ public interface IResolvedorIdentidadePipe
 /// <summary>
 /// Implementação real Windows que obtém SID e localidade diretamente do token e do descritor de segurança do kernel.
 /// </summary>
-public sealed class ResolvedorIdentidadePipeWindows : IResolvedorIdentidadePipe
+public sealed partial class ResolvedorIdentidadePipeWindows : IResolvedorIdentidadePipe
 {
     private static readonly SecurityIdentifier NetworkSid = new(WellKnownSidType.NetworkSid, null);
 
@@ -105,22 +105,22 @@ public sealed class ResolvedorIdentidadePipeWindows : IResolvedorIdentidadePipe
             && !string.Equals(nomeComputador, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static class NativeMethods
+    private static partial class NativeMethods
     {
-        [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint clientProcessId);
+        internal static partial bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint clientProcessId);
 
-        [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
+        internal static partial bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 
-        [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true, CharSet = CharSet.Unicode)]
+        [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetNamedPipeClientComputerNameW(
+        internal static partial bool GetNamedPipeClientComputerNameW(
             SafePipeHandle pipe,
             [Out] char[] clientComputerName,
             uint clientComputerNameLength);
