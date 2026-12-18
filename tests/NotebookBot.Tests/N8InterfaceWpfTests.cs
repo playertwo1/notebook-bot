@@ -1045,20 +1045,20 @@ public sealed class N8InterfaceWpfTests
         Assert.Contains("<Setter Property=\"BorderBrush\" Value=\"{DynamicResource PincelVermelho}\" />", comum);
 
         Assert.Contains("Columns=\"{Binding ColunasCartoes}\"", paginaGenerica);
-        Assert.Contains("Binding=\"{Binding Perigo}\"", paginaGenerica);
-        Assert.Contains("Binding=\"{Binding Comando.Perigo", paginaGenerica);
-        Assert.Contains("Binding=\"{Binding Primario.Perigo", paginaGenerica);
-        Assert.Contains("Binding=\"{Binding Secundario.Perigo", paginaGenerica);
+        Assert.Contains("Style=\"{Binding Perigo, Converter={StaticResource ConversorEstiloBotaoPerigo}}\"", paginaGenerica);
+        Assert.Contains("Style=\"{Binding Comando.Perigo", paginaGenerica);
+        Assert.Contains("Style=\"{Binding Primario.Perigo", paginaGenerica);
+        Assert.Contains("Style=\"{Binding Secundario.Perigo", paginaGenerica);
         Assert.Contains("Text=\"{Binding Secao}\"", paginaGenerica);
         Assert.Contains("TextTrimming=\"CharacterEllipsis\"", paginaGenerica);
 
-        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"Escuro\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"Claro\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"AMOLED\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Verde padrão\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Azul\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Roxo\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Âmbar\"", configuracoes);
+        Assert.Contains("Tag=\"{Binding TemaAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Escuro}\"", configuracoes);
+        Assert.Contains("Tag=\"{Binding TemaAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Claro}\"", configuracoes);
+        Assert.Contains("Tag=\"{Binding TemaAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=AMOLED}\"", configuracoes);
+        Assert.Contains("Tag=\"{Binding DestaqueAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter='Verde padrão'}\"", configuracoes);
+        Assert.Contains("Tag=\"{Binding DestaqueAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Azul}\"", configuracoes);
+        Assert.Contains("Tag=\"{Binding DestaqueAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Roxo}\"", configuracoes);
+        Assert.Contains("Tag=\"{Binding DestaqueAtual, Converter={StaticResource ConversorIgualdadeTexto}, ConverterParameter=Âmbar}\"", configuracoes);
         Assert.Contains("Style=\"{StaticResource EstiloBotaoPrimario}\" Content=\"Confirmar vínculo\"", configuracoes);
         Assert.Contains("Style=\"{StaticResource EstiloBotaoPerigo}\" Content=\"Rejeitar\"", configuracoes);
         Assert.Contains("Style=\"{StaticResource EstiloBotaoPrimario}\" Content=\"Salvar caminho\"", configuracoes);
