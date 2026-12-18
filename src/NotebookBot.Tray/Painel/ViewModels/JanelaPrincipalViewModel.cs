@@ -18,7 +18,9 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
     private readonly TimeSpan _duracaoAutoLimpezaSucesso;
     private readonly RelayCommand _atualizarCommand;
     private readonly RelayCommand _descartarMensagemCommand;
+    private readonly Dictionary<PaginaBase, PainelServicoIpc> _ultimoPainelPorPagina = [];
     private PaginaBase _paginaSelecionada;
+    private PainelServicoIpc? _ultimoPainel;
     private bool _visivel;
     private bool _estaAtualizando;
     private bool _estaExecutandoAcao;
@@ -91,6 +93,13 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             }
 
             Definir(ref _paginaSelecionada, value);
+            if (_ultimoPainel is not null
+                && (!_ultimoPainelPorPagina.TryGetValue(value, out var aplicado) || !ReferenceEquals(aplicado, _ultimoPainel)))
+            {
+                value.Atualizar(_ultimoPainel);
+                _ultimoPainelPorPagina[value] = _ultimoPainel;
+            }
+
             NotificarEstadoContato();
         }
     }
@@ -123,6 +132,8 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             if (Definir(ref _estaAtualizando, value))
             {
                 _atualizarCommand.AtualizarPodeExecutar();
+                Notificar(nameof(EstaOcupado));
+                Notificar(nameof(TextoEstadoOcupado));
             }
         }
     }
@@ -130,8 +141,23 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
     public bool EstaExecutandoAcao
     {
         get => _estaExecutandoAcao;
-        private set => Definir(ref _estaExecutandoAcao, value);
+        private set
+        {
+            if (Definir(ref _estaExecutandoAcao, value))
+            {
+                Notificar(nameof(EstaOcupado));
+                Notificar(nameof(TextoEstadoOcupado));
+            }
+        }
     }
+
+    public bool EstaOcupado => EstaAtualizando || EstaExecutandoAcao;
+
+    public string TextoEstadoOcupado => EstaExecutandoAcao
+        ? "Executando ação..."
+        : EstaAtualizando
+            ? "Atualizando..."
+            : string.Empty;
 
     public bool JanelaVisivel => _visivel;
 
@@ -252,7 +278,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             {
                 if (_visivel)
                 {
-                    _ = AtualizarAsync();
+                    _ = AtualizarInternoAsync(somentePaginaSelecionada: true);
                 }
             });
             _ = AtualizarAsync();
@@ -263,7 +289,9 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
         }
     }
 
-    public async Task AtualizarAsync()
+    public Task AtualizarAsync() => AtualizarInternoAsync(somentePaginaSelecionada: false);
+
+    private async Task AtualizarInternoAsync(bool somentePaginaSelecionada)
     {
         if (_estaAtualizando || _disposed)
         {
@@ -290,9 +318,19 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            foreach (var pagina in Paginas)
+            _ultimoPainel = painel;
+            if (somentePaginaSelecionada)
             {
-                pagina.Atualizar(painel);
+                _paginaSelecionada.Atualizar(painel);
+                _ultimoPainelPorPagina[_paginaSelecionada] = painel;
+            }
+            else
+            {
+                foreach (var pagina in Paginas)
+                {
+                    pagina.Atualizar(painel);
+                    _ultimoPainelPorPagina[pagina] = painel;
+                }
             }
 
             EstadoResumo = painel.ResumoEstadoPtBr;

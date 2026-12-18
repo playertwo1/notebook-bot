@@ -22,23 +22,29 @@ public sealed class PaginaPerfisViewModel : PaginaBase
 
     public override void Atualizar(PainelServicoIpc painel)
     {
-        Limpar();
-
+        var linhas = new List<LinhaPagina>(painel.Perfis.Count);
         foreach (var perfil in painel.Perfis)
         {
-            Linhas.Add(new LinhaPagina(
+            linhas.Add(new LinhaPagina(
                 perfil.NomePtBr,
                 perfil.DescricaoPtBr,
                 perfil.Ativo ? "Ativo" : "Disponível",
                 perfil.Ativo ? Tons.Destaque : Tons.Neutro,
                 perfil.Ativo ? null : ComandoAcao("Aplicar", AcaoPainel.AplicarPerfil, perfil.Id),
-                null));
+                null,
+                chave: $"perfil:{perfil.Id}"));
         }
 
-        Faixas.Add(new FaixaPagina(
-            "Editor de perfis somente leitura nesta fase. Alterações entram em uma etapa futura.",
-            Tons.Ambar,
-            null));
+        var faixas = new[]
+        {
+            new FaixaPagina(
+                "Editor de perfis somente leitura nesta fase. Alterações entram em uma etapa futura.",
+                Tons.Ambar,
+                null,
+                chave: "aviso-editor"),
+        };
+
+        ReconciliarColecoes(linhas: linhas, faixas: faixas);
     }
 }
 
@@ -52,11 +58,10 @@ public sealed class PaginaAutomacoesViewModel : PaginaBase
 
     public override void Atualizar(PainelServicoIpc painel)
     {
-        Limpar();
-
+        var linhas = new List<LinhaPagina>(painel.Agendamentos.Count);
         foreach (var agendamento in painel.Agendamentos)
         {
-            Linhas.Add(new LinhaPagina(
+            linhas.Add(new LinhaPagina(
                 agendamento.DescricaoPtBr,
                 agendamento.ProximaExecucaoUtc is { } proxima ? $"Próxima: {Formatacao.DataHora(proxima)}" : "Sem próxima execução",
                 agendamento.EstadoPtBr,
@@ -69,13 +74,15 @@ public sealed class PaginaAutomacoesViewModel : PaginaBase
                         $"Cancelar o agendamento \"{agendamento.DescricaoPtBr}\"? A execução agendada será removida. Confirmar?",
                         agendamento.Id)
                     : null,
-                null));
+                null,
+                chave: $"agendamento:{agendamento.Id}"));
         }
 
-        if (painel.Agendamentos.Count == 0)
-        {
-            Faixas.Add(new FaixaPagina("Nenhum agendamento ativo.", Tons.Neutro, null));
-        }
+        var faixas = painel.Agendamentos.Count == 0
+            ? new[] { new FaixaPagina("Nenhum agendamento ativo.", Tons.Neutro, null, chave: "vazio") }
+            : Array.Empty<FaixaPagina>();
+
+        ReconciliarColecoes(linhas: linhas, faixas: faixas);
     }
 }
 
@@ -89,40 +96,45 @@ public sealed class PaginaAlertasViewModel : PaginaBase
 
     public override void Atualizar(PainelServicoIpc painel)
     {
-        Limpar();
-
-        AdicionarContagens(painel);
+        var cartoes = CriarContagens(painel);
+        var faixas = new List<FaixaPagina>(2);
 
         var critico = painel.AvisosRecentes.FirstOrDefault(a => a.Severidade == SeveridadeAviso.Critico);
         if (critico is not null)
         {
-            Faixas.Add(new FaixaPagina($"Alerta crítico: {critico.MensagemPtBr}", Tons.Vermelho, null));
+            faixas.Add(new FaixaPagina($"Alerta crítico: {critico.MensagemPtBr}", Tons.Vermelho, null, chave: "critico"));
         }
 
-        foreach (var aviso in painel.AvisosRecentes.OrderByDescending(a => a.OcorridoEmUtc))
-        {
-            Linhas.Add(LinhaAviso(aviso));
-        }
+        var linhas = painel.AvisosRecentes
+            .OrderByDescending(a => a.OcorridoEmUtc)
+            .Select(LinhaAviso)
+            .ToList();
 
         if (painel.AvisosRecentes.Count == 0)
         {
-            Faixas.Add(new FaixaPagina("Nenhum aviso recente.", Tons.Neutro, null));
+            faixas.Add(new FaixaPagina("Nenhum aviso recente.", Tons.Neutro, null, chave: "vazio"));
         }
+
+        ReconciliarColecoes(cartoes: cartoes, linhas: linhas, faixas: faixas);
     }
 
-    private void AdicionarContagens(PainelServicoIpc painel)
+    private static List<CartaoPagina> CriarContagens(PainelServicoIpc painel)
     {
+        var cartoes = new List<CartaoPagina>(3);
         foreach (var severidade in new[] { SeveridadeAviso.Critico, SeveridadeAviso.Atencao, SeveridadeAviso.Informativo })
         {
             var quantidade = painel.AvisosRecentes.Count(a => a.Severidade == severidade);
-            Cartoes.Add(new CartaoPagina(
+            cartoes.Add(new CartaoPagina(
                 Formatacao.NomeSeveridade(severidade),
                 quantidade.ToString(Formatacao.Cultura),
                 "Avisos recentes",
                 string.Empty,
                 Formatacao.TomSeveridade(severidade),
-                Array.Empty<double?>()));
+                Array.Empty<double?>(),
+                chave: $"sev:{severidade}"));
         }
+
+        return cartoes;
     }
 }
 
@@ -136,29 +148,35 @@ public sealed class PaginaHistoricoViewModel : PaginaBase
 
     public override void Atualizar(PainelServicoIpc painel)
     {
-        Limpar();
-
-        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveConsumoHojeKwh), "Consumo de hoje", "Acumulado de hoje", Tons.Neutro));
-        Cartoes.Add(Cartao(Indicador(painel, ContratoPainel.ChaveCustoHoje), "Custo estimado", "Tarifa × consumo de hoje", Tons.Neutro));
-        Cartoes.Add(new CartaoPagina(
-            "Avisos recentes",
-            painel.AvisosRecentes.Count.ToString(Formatacao.Cultura),
-            "Últimos avisos enviados",
-            string.Empty,
-            Tons.Neutro,
-            Array.Empty<double?>()));
-
-        foreach (var serie in painel.SeriesUltimaHora)
+        var cartoes = new List<CartaoPagina>(3)
         {
-            Graficos.Add(GraficoDe(serie, Tons.Destaque));
-        }
+            Cartao(Indicador(painel, ContratoPainel.ChaveConsumoHojeKwh), "Consumo de hoje", "Acumulado de hoje", Tons.Neutro, chave: "consumo-hoje"),
+            Cartao(Indicador(painel, ContratoPainel.ChaveCustoHoje), "Custo estimado", "Tarifa × consumo de hoje", Tons.Neutro, chave: "custo-hoje"),
+            new CartaoPagina(
+                "Avisos recentes",
+                painel.AvisosRecentes.Count.ToString(Formatacao.Cultura),
+                "Últimos avisos enviados",
+                string.Empty,
+                Tons.Neutro,
+                Array.Empty<double?>(),
+                chave: "avisos-recentes"),
+        };
 
-        foreach (var aviso in painel.AvisosRecentes.OrderByDescending(a => a.OcorridoEmUtc))
+        var graficos = painel.SeriesUltimaHora
+            .Select(serie => GraficoDe(serie, Tons.Destaque))
+            .ToList();
+
+        var linhas = painel.AvisosRecentes
+            .OrderByDescending(a => a.OcorridoEmUtc)
+            .Select(LinhaAviso)
+            .ToList();
+
+        var faixas = new[]
         {
-            Linhas.Add(LinhaAviso(aviso));
-        }
+            new FaixaPagina("Relatórios completos estão no comando /relatorio, no Telegram.", Tons.Azul, null, chave: "aviso-telegram"),
+        };
 
-        Faixas.Add(new FaixaPagina("Relatórios completos estão no comando /relatorio, no Telegram.", Tons.Azul, null));
+        ReconciliarColecoes(cartoes: cartoes, graficos: graficos, linhas: linhas, faixas: faixas);
     }
 }
 
@@ -172,29 +190,34 @@ public sealed class PaginaTelaTampaViewModel : PaginaBase
 
     public override void Atualizar(PainelServicoIpc painel)
     {
-        Limpar();
-
         // CP8 item 8: sem leitura da tela, não se afirma "acesa". O contrato TelaApagada é ignorado nesse caso.
         var tela = Indicador(painel, ChavesIndicadoresPainelEnergia.TelaEstado);
         var telaConhecida = tela is { Valor: not null, Origem: not OrigemValor.Indisponivel };
-        Cartoes.Add(new CartaoPagina(
-            "Tela",
-            telaConhecida ? (tela!.Valor >= 1 ? "Apagada" : "Acesa") : "Desconhecido",
-            telaConhecida ? "Sessão continua desbloqueada" : "Estado da tela desconhecido: leitura indisponível",
-            string.Empty,
-            Tons.Neutro,
-            Array.Empty<double?>()));
-        Cartoes.Add(new CartaoPagina("Tampa", painel.EstadoTampaPtBr, "Política definida no serviço", string.Empty, Tons.Neutro, Array.Empty<double?>()));
-        Cartoes.Add(new CartaoPagina(
-            "Modo autônomo",
-            painel.ModoAutonomoAtivo ? "Ativo" : "Desligado",
-            "Mantém agentes e rede com a tela apagada",
-            string.Empty,
-            painel.ModoAutonomoAtivo ? Tons.Roxo : Tons.Neutro,
-            Array.Empty<double?>()));
+        var cartoes = new List<CartaoPagina>(3)
+        {
+            new CartaoPagina(
+                "Tela",
+                telaConhecida ? (tela!.Valor >= 1 ? "Apagada" : "Acesa") : "Desconhecido",
+                telaConhecida ? "Sessão continua desbloqueada" : "Estado da tela desconhecido: leitura indisponível",
+                string.Empty,
+                Tons.Neutro,
+                Array.Empty<double?>(),
+                chave: "tela"),
+            new CartaoPagina("Tampa", painel.EstadoTampaPtBr, "Política definida no serviço", string.Empty, Tons.Neutro, Array.Empty<double?>(), chave: "tampa"),
+            new CartaoPagina(
+                "Modo autônomo",
+                painel.ModoAutonomoAtivo ? "Ativo" : "Desligado",
+                "Mantém agentes e rede com a tela apagada",
+                string.Empty,
+                painel.ModoAutonomoAtivo ? Tons.Roxo : Tons.Neutro,
+                Array.Empty<double?>(),
+                chave: "modo-autonomo"),
+        };
 
-        Acoes.Add(ComandoAcao("Apagar tela", AcaoPainel.ApagarTela));
-        Faixas.Add(new FaixaPagina("Apagar a tela mantém a sessão desbloqueada.", Tons.Azul, null));
+        var acoes = new[] { ComandoAcao("Apagar tela", AcaoPainel.ApagarTela, chave: "apagar-tela") };
+        var faixas = new[] { new FaixaPagina("Apagar a tela mantém a sessão desbloqueada.", Tons.Azul, null, chave: "aviso-tela") };
+
+        ReconciliarColecoes(cartoes: cartoes, faixas: faixas, acoes: acoes);
     }
 }
 

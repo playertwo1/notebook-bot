@@ -27,7 +27,7 @@ public abstract class ObservableObject : INotifyPropertyChanged
 /// <summary>Comando assíncrono sem exceções: quem executa cuida do próprio erro.</summary>
 public sealed class RelayCommand : ICommand
 {
-    private readonly Func<object?, Task> _executar;
+    private Func<object?, Task> _executar;
     private readonly Func<bool>? _podeExecutar;
 
     public RelayCommand(Func<object?, Task> executar, Func<bool>? podeExecutar = null)
@@ -51,4 +51,7 @@ public sealed class RelayCommand : ICommand
     }
 
     public void AtualizarPodeExecutar() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
+
+    internal void AtualizarExecutar(Func<object?, Task> executar) =>
+        _executar = executar ?? throw new ArgumentNullException(nameof(executar));
 }

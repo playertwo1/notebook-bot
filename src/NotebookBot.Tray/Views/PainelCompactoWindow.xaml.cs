@@ -17,6 +17,13 @@ public partial class PainelCompactoWindow : Window
         InitializeComponent();
         Conteudo.DataContext = viewModel;
         IsVisibleChanged += (_, _) => viewModel.DefinirVisivel(IsVisible);
+        SizeChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                ReposicionarNaAreaDeTrabalho();
+            }
+        };
         Deactivated += (_, _) =>
         {
             if (IsVisible)
@@ -30,9 +37,31 @@ public partial class PainelCompactoWindow : Window
     {
         Show();
         UpdateLayout();
-        var area = SystemParameters.WorkArea;
-        Left = area.Right - ActualWidth - Margem;
-        Top = area.Bottom - ActualHeight - Margem;
+        ReposicionarNaAreaDeTrabalho();
         Activate();
+    }
+
+    public static Point CalcularPosicaoAncorada(Rect areaTrabalho, double largura, double altura, double margem = Margem)
+    {
+        var esquerdaMinima = areaTrabalho.Left + margem;
+        var topoMinimo = areaTrabalho.Top + margem;
+        var esquerdaMaxima = Math.Max(esquerdaMinima, areaTrabalho.Right - largura - margem);
+        var topoMaximo = Math.Max(topoMinimo, areaTrabalho.Bottom - altura - margem);
+
+        var esquerda = Math.Clamp(areaTrabalho.Right - largura - margem, esquerdaMinima, esquerdaMaxima);
+        var topo = Math.Clamp(areaTrabalho.Bottom - altura - margem, topoMinimo, topoMaximo);
+        return new Point(esquerda, topo);
+    }
+
+    private void ReposicionarNaAreaDeTrabalho()
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var posicao = CalcularPosicaoAncorada(SystemParameters.WorkArea, ActualWidth, ActualHeight, Margem);
+        Left = posicao.X;
+        Top = posicao.Y;
     }
 }
