@@ -12,17 +12,20 @@ internal sealed class ManipuladorComandosEnergiaTelegram
     private readonly GerenciadorModosEnergia? _gerenciadorModos;
     private readonly GerenciadorPerfisEnergia? _gerenciadorPerfis;
     private readonly GerenciadorAcoesEnergia? _gerenciadorAcoes;
+    private readonly IRelogio? _relogio;
 
     public ManipuladorComandosEnergiaTelegram(
         IControleTela? controleTela,
         GerenciadorModosEnergia? gerenciadorModos,
         GerenciadorPerfisEnergia? gerenciadorPerfis,
-        GerenciadorAcoesEnergia? gerenciadorAcoes)
+        GerenciadorAcoesEnergia? gerenciadorAcoes,
+        IRelogio? relogio = null)
     {
         _controleTela = controleTela;
         _gerenciadorModos = gerenciadorModos;
         _gerenciadorPerfis = gerenciadorPerfis;
         _gerenciadorAcoes = gerenciadorAcoes;
+        _relogio = relogio;
     }
 
     public async Task<string?> TentarProcessarComandoTextoAsync(
@@ -166,6 +169,25 @@ internal sealed class ManipuladorComandosEnergiaTelegram
 
     public bool ModoAutonomoAtivoPainel() => _gerenciadorModos?.ObterEstadoAtual().ModoAutonomoAtivo ?? false;
 
+    public ContagemEnergiaPendente? ObterContagemAtiva()
+    {
+        var contagem = _gerenciadorAcoes?.ObterContagemPendente();
+        return contagem is { Cancelado: false, Executado: false } ? contagem : null;
+    }
+
+    public bool PossuiContagemAtiva() => ObterContagemAtiva() is not null;
+
+    public (bool Cancelada, string MensagemPtBr) CancelarContagemPainel()
+    {
+        if (_gerenciadorAcoes is null)
+        {
+            return (false, "Gerenciador de ações de energia não configurado.");
+        }
+
+        var resultado = _gerenciadorAcoes.CancelarContagem();
+        return (resultado.Sucesso, resultado.MensagemPtBr);
+    }
+
     public string DescreverEnergiaPainel(bool? hibernacaoDisponivel = null)
     {
         var perfilId = _gerenciadorPerfis?.PerfilAtivoId ?? "não configurado";
@@ -179,6 +201,13 @@ internal sealed class ManipuladorComandosEnergiaTelegram
             $"Modo transporte: {(modos?.ModoTransporteAtivo == true ? "ativo" : "inativo")}"
         };
 
+        if (ObterContagemAtiva() is { } contagem)
+        {
+            var agora = (_relogio?.AgoraUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+            var restantes = Math.Max(0, (int)Math.Ceiling((contagem.ExecutaEmUtc.ToUniversalTime() - agora).TotalSeconds));
+            linhas.Add($"Contagem ativa: {FormatarNomeAcaoContagem(contagem.Acao)} em {restantes}s.");
+        }
+
         if (hibernacaoDisponivel == false)
         {
             linhas.Add("Hibernação indisponível no Windows (powercfg /a): o botão está oculto. O desligamento nunca substitui a hibernação.");
@@ -191,6 +220,15 @@ internal sealed class ManipuladorComandosEnergiaTelegram
 
         return string.Join(Environment.NewLine, linhas);
     }
+
+    private static string FormatarNomeAcaoContagem(TipoAcaoEnergiaCritica acao) => acao switch
+    {
+        TipoAcaoEnergiaCritica.Desligar => "Desligar",
+        TipoAcaoEnergiaCritica.Reiniciar => "Reiniciar",
+        TipoAcaoEnergiaCritica.Suspender => "Suspender",
+        TipoAcaoEnergiaCritica.Hibernar => "Hibernar",
+        _ => acao.ToString()
+    };
 
     public string DescreverTelaPainel()
     {

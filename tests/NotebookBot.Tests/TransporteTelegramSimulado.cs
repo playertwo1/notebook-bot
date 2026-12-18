@@ -84,6 +84,12 @@ internal sealed class TransporteTelegramSimulado : ITransporteTelegram
         _mensagensExistentes.TryRemove((chatId, mensagemId), out _);
     }
 
+    /// <summary>Registra uma mensagem existente (ex.: prompt de confirmação) para permitir edição in-place nos testes.</summary>
+    public void RegistrarMensagemExistente(long chatId, long mensagemId, string texto = "")
+    {
+        _mensagensExistentes[(chatId, mensagemId)] = texto;
+    }
+
     public bool MensagemExiste(long chatId, long mensagemId) => _mensagensExistentes.ContainsKey((chatId, mensagemId));
 
     public Task<long> EnviarMensagemComBotoesRetornandoIdAsync(

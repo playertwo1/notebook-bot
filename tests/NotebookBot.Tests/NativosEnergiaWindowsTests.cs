@@ -35,7 +35,7 @@ public sealed class NativosEnergiaWindowsTests
 
         var metodosPInvoke = tipo
             .GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly)
-            .Where(m => m.GetCustomAttribute<DllImportAttribute>() is not null)
+            .Where(m => m.GetCustomAttribute<LibraryImportAttribute>() is not null)
             .ToArray();
 
         Assert.Equal(MetodosCompartilhados.Length, metodosPInvoke.Length);
@@ -70,12 +70,12 @@ public sealed class NativosEnergiaWindowsTests
             typeof(AdaptadorEnergiaWindows),
             typeof(ColetorBateriaWindows),
             typeof(ExecutorSessaoWindows),
-            typeof(ExecutorProcessosAutorizadosWindows)
+            typeof(ExecutorProcessosAutorizadosInstancia)
         ];
 
         var todosTiposAuditados = tiposAuditados
             .SelectMany(t => new[] { t }.Concat(t.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)))
-            .Concat(typeof(ExecutorProcessosAutorizadosWindows).Assembly
+            .Concat(typeof(ExecutorProcessosAutorizadosInstancia).Assembly
                 .GetTypes()
                 .Where(t => t.Name == "ProcessoSistemaReal"))
             .Distinct()
@@ -85,7 +85,8 @@ public sealed class NativosEnergiaWindowsTests
         {
             var metodosPInvoke = tipo
                 .GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly)
-                .Where(m => m.GetCustomAttribute<DllImportAttribute>() is not null)
+                .Where(m => m.GetCustomAttribute<LibraryImportAttribute>() is not null
+                    || m.GetCustomAttribute<DllImportAttribute>() is not null)
                 .Select(m => m.Name)
                 .ToArray();
 

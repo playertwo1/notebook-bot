@@ -1254,10 +1254,24 @@ public sealed class N6AgendamentosProtegidosTests
     public async Task A6_AgendamentosLegadosDaN5_SaoMigradosELacoAntigoFicaDesligado()
     {
         using var ctx = new Ctx();
-        var (_, abrir) = ctx.Apps.AgendarAplicativoEm("lumen", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(10));
-        var (_, fechar) = ctx.Apps.AgendarAplicativoEm("openusage", TipoAcaoAgendamentoAplicativo.Fechar, TimeSpan.FromMinutes(20));
-        Assert.NotNull(abrir);
-        Assert.NotNull(fechar);
+        var abrir = new AgendamentoAplicativo(
+            Id: Guid.NewGuid(),
+            Aplicativo: AplicativoSessaoAutorizado.Lumen,
+            TipoAcao: TipoAcaoAgendamentoAplicativo.Abrir,
+            ExecutarEmUtc: ctx.Relogio.AgoraUtc.AddMinutes(10),
+            ExigeConfirmacaoRecente: false);
+        var fechar = new AgendamentoAplicativo(
+            Id: Guid.NewGuid(),
+            Aplicativo: AplicativoSessaoAutorizado.OpenUsage,
+            TipoAcao: TipoAcaoAgendamentoAplicativo.Fechar,
+            ExecutarEmUtc: ctx.Relogio.AgoraUtc.AddMinutes(20),
+            ExigeConfirmacaoRecente: true);
+        var estadoApps = ctx.RepoApps.CarregarOuCriarPadrao();
+        ctx.RepoApps.Salvar(estadoApps with
+        {
+            Agendamentos = [abrir, fechar],
+            AtualizadoEmUtc = ctx.Relogio.AgoraUtc
+        });
 
         var worker = ctx.CriarWorker();
         await worker.ExecutarRecuperacaoInicialAsync(CancellationToken.None);
@@ -1267,10 +1281,9 @@ public sealed class N6AgendamentosProtegidosTests
         Assert.Equal(2, ativos.Count);
         var novoAbrir = Assert.Single(ativos, a => a.Acao == AcaoAgendamento.AbrirAplicativo);
         var novoFechar = Assert.Single(ativos, a => a.Acao == AcaoAgendamento.FecharAplicativo);
-        Assert.Equal(abrir!.ExecutarEmUtc, novoAbrir.ExecutarEmUtc);
-        Assert.Equal(fechar!.ExecutarEmUtc, novoFechar.ExecutarEmUtc);
+        Assert.Equal(abrir.ExecutarEmUtc, novoAbrir.ExecutarEmUtc);
+        Assert.Equal(fechar.ExecutarEmUtc, novoFechar.ExecutarEmUtc);
         Assert.Equal(PoliticaAgendamento.SolicitarAutorizacao, novoFechar.Politica);
-        Assert.False(ctx.Apps.AgendadorLegadoAtivo);
         Assert.Empty(ctx.Apps.ListarAgendamentosLegadosPendentes());
 
         // O laço antigo não executa mais nada: só o agendador protegido abre o app (uma única vez).
@@ -1525,8 +1538,9 @@ public sealed class N6AgendamentosProtegidosTests
             Transporte.RegistrarBot("123:token-teste", new IdentidadeBotTelegram(999, "notebook_bot_teste", "Notebook Bot Teste"));
             Perfis = new GerenciadorPerfisEnergia(Tela, Energia);
             Acoes = NovasAcoes();
+            RepoApps = new RepositorioEstadoAplicativos(Diretorio, Relogio);
             Apps = new GerenciadorAplicativosEAgentes(
-                new RepositorioEstadoAplicativos(Diretorio, Relogio),
+                RepoApps,
                 Processos,
                 new AgenteFixo(estadoAgente),
                 new CotasVazias(),
@@ -1553,6 +1567,7 @@ public sealed class N6AgendamentosProtegidosTests
         public TelaFalsa Tela { get; }
         public ProcessosFalsos Processos { get; }
         public RepositorioAgendamentosProtegidos Repo { get; }
+        public RepositorioEstadoAplicativos RepoApps { get; }
         public TransporteTelegramSimulado Transporte { get; }
         public GerenciadorPerfisEnergia Perfis { get; }
         public GerenciadorAcoesEnergia Acoes { get; private set; }
