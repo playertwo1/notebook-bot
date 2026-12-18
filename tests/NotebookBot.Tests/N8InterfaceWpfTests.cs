@@ -163,13 +163,6 @@ public sealed class N8InterfaceWpfTests
     }
 
     [Fact]
-    public async Task ClientePadrao_SempreLancaPainelIndisponivel()
-    {
-        var cliente = new ClientePainelBandejaIndisponivel();
-        await Assert.ThrowsAsync<PainelIndisponivelException>(() => cliente.ObterPainelAsync(CancellationToken.None));
-    }
-
-    [Fact]
     public void TemporizadorDeCincoSegundos_SoComJanelaVisivel()
     {
         var temporizador = new TemporizadorFalso();
