@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace NotebookBot.Core.Telegram.Painel;
 
 /// <summary>Espera o atraso pedido antes da reedição agendada. Injetável para testes sem tempo real.</summary>
@@ -24,6 +26,9 @@ public sealed class PainelTelegram
 {
     public static readonly TimeSpan IntervaloMinimoEdicaoInicio = TimeSpan.FromSeconds(30);
     private const int LimiteTextoTelegram = 4000;
+    private const int LimiteBytesCallbackTelegram = 64;
+    // "confirmar:" (10) + token hex de 8 bytes (16) + ":" (1) = 27 bytes.
+    private const int OverheadBytesCallbackConfirmacao = 27;
 
     private readonly ITransporteTelegram _transporte;
     private readonly IRelogio _relogio;
@@ -124,7 +129,13 @@ public sealed class PainelTelegram
             {
                 await _transporte.EditarMensagemComBotoesAsync(token, chatId, mensagemId.Value, texto, botoes, cancellationToken)
                     .ConfigureAwait(false);
-                await _repositorio.DefinirMenuAsync(chatId, menu, cancellationToken).ConfigureAwait(false);
+                var mensagemPainelFixado = await _repositorio.ObterMensagemIdAsync(chatId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (mensagemPainelFixado == mensagemId.Value)
+                {
+                    await _repositorio.DefinirMenuAsync(chatId, menu, cancellationToken).ConfigureAwait(false);
+                }
+
                 return "Painel atualizado.";
             }
             catch (MensagemTelegramInexistenteException)
@@ -393,15 +404,22 @@ public sealed class PainelTelegram
                 break;
         }
 
-        var linhas = MontarBotoes(menu, hibernacaoDisponivel, acoesApps);
+        var linhas = MontarBotoes(menu, hibernacaoDisponivel, acoesApps, out var algumPerfilOmitido);
+        if (menu == MenuPainelTelegram.Perfis && algumPerfilOmitido)
+        {
+            texto = $"{texto}{Environment.NewLine}Obs.: perfis com identificador muito longo não têm botão no painel; aplique-os por texto com /perfis aplicar <id>.";
+        }
+
         return (Limitar(texto), linhas);
     }
 
     private IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> MontarBotoes(
         MenuPainelTelegram menu,
         bool? hibernacaoDisponivel,
-        IReadOnlyList<AcaoAplicativoPainel>? acoesApps)
+        IReadOnlyList<AcaoAplicativoPainel>? acoesApps,
+        out bool algumPerfilOmitido)
     {
+        algumPerfilOmitido = false;
         var linhas = new List<IReadOnlyList<BotaoInlineTelegram>>();
         switch (menu)
         {
@@ -457,9 +475,19 @@ public sealed class PainelTelegram
                 break;
 
             case MenuPainelTelegram.Perfis:
-                var perfis = _roteador.ListarPerfisPainel()
-                    .Select(p => new BotaoInlineTelegram($"Aplicar {p.Nome}", $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{RoteadorComandosTelegram.PrefixoAplicarPerfil}{p.Id}"))
-                    .ToList();
+                var perfis = new List<BotaoInlineTelegram>();
+                foreach (var p in _roteador.ListarPerfisPainel())
+                {
+                    var acao = $"{RoteadorComandosTelegram.PrefixoAplicarPerfil}{p.Id}";
+                    var dadosCallback = $"{RoteadorComandosTelegram.PrefixoAcaoPainel}{acao}";
+                    if (!PerfilCabeNoBotaoPainel(acao, dadosCallback))
+                    {
+                        algumPerfilOmitido = true;
+                        continue;
+                    }
+
+                    perfis.Add(new BotaoInlineTelegram($"Aplicar {p.Nome}", dadosCallback));
+                }
                 AdicionarEmPares(linhas, perfis);
                 break;
 
@@ -512,6 +540,11 @@ public sealed class PainelTelegram
             Botao("🔄 Atualizar", menu)));
         return linhas;
     }
+
+    private static bool PerfilCabeNoBotaoPainel(string acao, string dadosCallback) =>
+        CatalogoComandosTelegram.EhAcaoPainelConfirmavel(acao)
+        && Encoding.UTF8.GetByteCount(dadosCallback) <= LimiteBytesCallbackTelegram
+        && OverheadBytesCallbackConfirmacao + Encoding.UTF8.GetByteCount(acao) <= LimiteBytesCallbackTelegram;
 
     private static BotaoInlineTelegram Botao(string texto, MenuPainelTelegram menu) =>
         new(texto, CallbacksPainelTelegram.DadosDoMenu(menu));

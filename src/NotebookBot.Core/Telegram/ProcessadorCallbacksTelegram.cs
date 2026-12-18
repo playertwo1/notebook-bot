@@ -164,8 +164,11 @@ internal sealed class ProcessadorCallbacksTelegram
                     atualizacao.UserId, status.SessaoAtivaId, status.VersaoSessao, acaoControle);
 
                 var rotuloAcao = RoteadorComandosTelegram.ObterRotuloAcaoControlePtBr(acaoControle);
+                var avisoContextual = await _roteador.ObterAvisoContextualConfirmacaoAsync(acaoControle, cancellationToken)
+                    .ConfigureAwait(false);
+                var sufixoAviso = string.IsNullOrWhiteSpace(avisoContextual) ? string.Empty : $" {avisoContextual}";
                 var textoConfirmacao =
-                    $"Confirmação necessária para '{rotuloAcao}'. " +
+                    $"Confirmação necessária para '{rotuloAcao}'.{sufixoAviso} " +
                     $"Clique em Confirmar em até {_avaliadorExpiracao.LimiteExpiracao.TotalSeconds:0}s (uso único, sessão v{status.VersaoSessao}).";
 
                 IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoes =
@@ -218,7 +221,7 @@ internal sealed class ProcessadorCallbacksTelegram
                         $"Confirmação de controle expirada ({segundos:0}s > {_avaliadorExpiracao.LimiteExpiracao.TotalSeconds:0}s) e descartada. " +
                         "Solicite a ação novamente. Agendamentos confirmados permanecem preservados.";
 
-                    await _navegacaoPainel.ResponderCallbackEMensagemAsync(atualizacao, token, "Confirmação expirada (> 60s).", avisoExpirado, cancellationToken)
+                    await FinalizarMensagemConfirmacaoAsync(atualizacao, token, "Confirmação expirada (> 60s).", avisoExpirado, cancellationToken)
                         .ConfigureAwait(false);
                     _emitirLogSeguro($"Confirmação de callback '{RoteadorComandosTelegram.ObterNomeAcaoSeguraParaLog(acaoValidada)}' expirada após {segundos:0}s.");
 
@@ -230,7 +233,7 @@ internal sealed class ProcessadorCallbacksTelegram
                     const string avisoInvalido =
                         "Confirmação inválida, já utilizada ou incompatível com a sessão/ação atual. Solicite a ação novamente.";
 
-                    await _navegacaoPainel.ResponderCallbackEMensagemAsync(atualizacao, token, "Confirmação inválida ou já utilizada.", avisoInvalido, cancellationToken)
+                    await FinalizarMensagemConfirmacaoAsync(atualizacao, token, "Confirmação inválida ou já utilizada.", avisoInvalido, cancellationToken)
                         .ConfigureAwait(false);
 
                     return new ResultadoProcessamentoAtualizacao(true, false, avisoInvalido, null, agendamentosAtuais);
@@ -239,7 +242,7 @@ internal sealed class ProcessadorCallbacksTelegram
                 var resultadoControle = await _roteador.ExecutarControleConfirmadoAsync(
                     acaoValidada, status, agendamentosAtuais.Count, cancellationToken).ConfigureAwait(false);
 
-                await _navegacaoPainel.ResponderCallbackEMensagemAsync(atualizacao, token, "Controle confirmado.", resultadoControle, cancellationToken)
+                await FinalizarMensagemConfirmacaoAsync(atualizacao, token, "Controle confirmado.", resultadoControle, cancellationToken)
                     .ConfigureAwait(false);
                 _emitirLogSeguro($"Controle por callback '{RoteadorComandosTelegram.ObterNomeAcaoSeguraParaLog(acaoValidada)}' confirmado e processado.");
 
@@ -273,13 +276,51 @@ internal sealed class ProcessadorCallbacksTelegram
                     ? "Solicitação de controle cancelada."
                     : "Nenhuma confirmação pendente correspondente para cancelar.";
 
-                await _navegacaoPainel.ResponderCallbackEMensagemAsync(
+                await FinalizarMensagemConfirmacaoAsync(
                     atualizacao, token, cancelado ? "Cancelado." : "Nada para cancelar.", msgCancelamento, cancellationToken)
                     .ConfigureAwait(false);
 
                 return new ResultadoProcessamentoAtualizacao(true, false, msgCancelamento, null, agendamentosAtuais);
             },
             cancellationToken);
+    }
+
+    private async Task FinalizarMensagemConfirmacaoAsync(
+        AtualizacaoTelegram atualizacao,
+        string? token,
+        string textoAvisoCallbackPtBr,
+        string mensagemPtBr,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return;
+        }
+
+        await _navegacaoPainel.ResponderCallbackAsync(atualizacao, token, textoAvisoCallbackPtBr, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (atualizacao.MensagemId is > 0)
+        {
+            try
+            {
+                await _transporte.EditarMensagemComBotoesAsync(
+                    token,
+                    atualizacao.ChatId,
+                    atualizacao.MensagemId.Value,
+                    PainelTelegram.Limitar(mensagemPtBr),
+                    [],
+                    cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (MensagemTelegramInexistenteException)
+            {
+                // Mensagem original não existe mais no chat: cai no envio de nova mensagem abaixo.
+            }
+        }
+
+        await _transporte.EnviarMensagemAsync(token, atualizacao.ChatId, mensagemPtBr, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task<ResultadoProcessamentoAtualizacao> ProcessarMidiaPainelAsync(
