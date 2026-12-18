@@ -1052,19 +1052,286 @@ public sealed class N8InterfaceWpfTests
         Assert.Contains("Text=\"{Binding Secao}\"", paginaGenerica);
         Assert.Contains("TextTrimming=\"CharacterEllipsis\"", paginaGenerica);
 
-        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"Escuro\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"Claro\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding TemaAtual}\" Value=\"AMOLED\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Verde padrão\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Azul\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Roxo\"", configuracoes);
-        Assert.Contains("Binding=\"{Binding DestaqueAtual}\" Value=\"Âmbar\"", configuracoes);
+        Assert.Contains("GroupName=\"TemaAplicativo\"", configuracoes);
+        Assert.Contains("GroupName=\"CorDestaque\"", configuracoes);
+        Assert.Contains("ConverterParameter=Escuro", configuracoes);
+        Assert.Contains("ConverterParameter=Claro", configuracoes);
+        Assert.Contains("ConverterParameter=AMOLED", configuracoes);
+        Assert.Contains("ConverterParameter='Verde padrão'", configuracoes);
+        Assert.Contains("ConverterParameter=Azul", configuracoes);
+        Assert.Contains("ConverterParameter=Roxo", configuracoes);
+        Assert.Contains("ConverterParameter=Âmbar", configuracoes);
         Assert.Contains("Style=\"{StaticResource EstiloBotaoPrimario}\" Content=\"Confirmar vínculo\"", configuracoes);
         Assert.Contains("Style=\"{StaticResource EstiloBotaoPerigo}\" Content=\"Rejeitar\"", configuracoes);
         Assert.Contains("Style=\"{StaticResource EstiloBotaoPrimario}\" Content=\"Salvar caminho\"", configuracoes);
         Assert.Contains("Style=\"{StaticResource EstiloBotaoPerigo}\" Content=\"Remover caminho\"", configuracoes);
 
         Assert.Contains("TextTrimming=\"CharacterEllipsis\"", painelCompacto);
+    }
+
+    [Fact]
+    public void PosicionamentoPainelCompacto_ReancoraAcimaDaBarraDeTarefasEClampaAlturaQuandoConteudoCresce()
+    {
+        // Área de trabalho típica 1920x1040 (barra de tarefas de 40 px na base).
+        var inicial = PosicionamentoPainelCompacto.Calcular(0, 0, 1920, 1040, 360, 320);
+        Assert.Equal(1920 - 360 - 12, inicial.Left);
+        Assert.Equal(1040 - 320 - 12, inicial.Top);
+        Assert.Equal(1040 - 24, inicial.MaxHeight);
+        Assert.True(inicial.Top + 320 <= 1040);
+
+        // Após AtualizarAsync preencher 4 barras + notificação, a janela cresce e desloca Top para cima.
+        var expandido = PosicionamentoPainelCompacto.Calcular(0, 0, 1920, 1040, 360, 640);
+        Assert.Equal(inicial.Left, expandido.Left);
+        Assert.True(expandido.Top < inicial.Top);
+        Assert.Equal(1040 - 640 - 12, expandido.Top);
+        Assert.True(expandido.Top + 640 <= 1040);
+
+        // Em tela menor onde o conteúdo ultrapassa a área de trabalho, altura é limitada e Top respeita a margem superior.
+        var compacto = PosicionamentoPainelCompacto.Calcular(0, 40, 1366, 600, 360, 720);
+        Assert.Equal(560 - 24, compacto.MaxHeight);
+        Assert.Equal(40 + 12, compacto.Top);
+        Assert.True(compacto.Top + compacto.MaxHeight <= 600);
+    }
+
+    [Fact]
+    public void PainelCompacto_XamlECodigoImplementamReancoragemScrollEEscape()
+    {
+        var codigoJanela = File.ReadAllText(Path.Combine(DiretorioTray(), "Views", "PainelCompactoWindow.xaml.cs"));
+        var viewCompacta = XDocument.Load(CaminhoView("PainelCompactoView.xaml"));
+
+        Assert.Contains("SizeChanged +=", codigoJanela);
+        Assert.Contains("PreviewKeyDown +=", codigoJanela);
+        Assert.Contains("Key.Escape", codigoJanela);
+        Assert.Contains("Hide()", codigoJanela);
+        Assert.Contains("MaxHeight", codigoJanela);
+
+        var scrollViewer = Assert.Single(viewCompacta.Descendants(), e => e.Name.LocalName == "ScrollViewer");
+        Assert.Equal("Auto", scrollViewer.Attribute("VerticalScrollBarVisibility")?.Value);
+    }
+
+    [Fact]
+    public async Task JanelaPrincipal_SemContatoComSnapshot_NaoEsmaeceContentControlEDesabilitaEReabilitaAcoes()
+    {
+        var janelaXaml = File.ReadAllText(CaminhoView("JanelaPrincipalView.xaml"));
+        Assert.DoesNotContain("Value=\"0.4\"", janelaXaml);
+
+        var falhar = false;
+        var cliente = new ClienteFalso(_ => falhar
+            ? Task.FromException<PainelServicoIpc>(new IOException("serviço indisponível"))
+            : Task.FromResult(CriarPainel(
+                agendamentos: [new AgendamentoPainel("ag-1", "Desligar às 23:00", InicioUtc.AddHours(2), "Agendado", Cancelavel: true)],
+                aplicativos: [new AplicativoPainel("claude", "Claude", "Em execução", true, false, true)])));
+        var (janela, contexto) = CriarJanela(cliente, new TemporizadorFalso());
+
+        await janela.AtualizarAsync();
+        Assert.Equal(EstadoIconeBandeja.Conectado, contexto.EstadoIcone);
+
+        // Atualização preguiçosa: só a página selecionada recebe o snapshot; abrir a página aplica o último painel.
+        janela.SelecionarPagina("energia");
+        var energia = janela.Paginas.Single(p => p.Id == "energia");
+        janela.SelecionarPagina("automacoes");
+        var automacoes = janela.Paginas.Single(p => p.Id == "automacoes");
+        janela.SelecionarPagina("tela-tampa");
+        var telaTampa = janela.Paginas.Single(p => p.Id == "tela-tampa");
+
+        Assert.NotEmpty(energia.Acoes);
+        Assert.All(energia.Acoes, a => Assert.True(a.Comando.CanExecute(null)));
+        Assert.True(Assert.Single(automacoes.Linhas).Primario!.Comando.CanExecute(null));
+        Assert.All(telaTampa.Acoes, a => Assert.True(a.Comando.CanExecute(null)));
+
+        var notificacoesCanExecute = 0;
+        energia.Acoes[0].Comando.CanExecuteChanged += (_, _) => notificacoesCanExecute++;
+
+        // Perda de contato após snapshot anterior: ações das páginas dependentes ficam desabilitadas.
+        falhar = true;
+        await janela.AtualizarAsync();
+
+        Assert.True(janela.SemContato);
+        Assert.Equal(EstadoIconeBandeja.SemContato, contexto.EstadoIcone);
+        Assert.True(notificacoesCanExecute > 0);
+        Assert.All(energia.Acoes, a => Assert.False(a.Comando.CanExecute(null)));
+        Assert.False(Assert.Single(automacoes.Linhas).Primario!.Comando.CanExecute(null));
+        Assert.All(telaTampa.Acoes, a => Assert.False(a.Comando.CanExecute(null)));
+
+        // Comandos globais da janela e Configurações permanecem habilitados offline.
+        Assert.True(janela.AtualizarCommand.CanExecute(null));
+        Assert.True(janela.TentarNovamenteCommand.CanExecute(null));
+        Assert.True(janela.OcultarCommand.CanExecute(null));
+        var configuracoes = Assert.IsType<PaginaConfiguracoesViewModel>(janela.Paginas.Single(p => p.Id == "configuracoes"));
+        Assert.True(configuracoes.FuncionaSemContato);
+        Assert.True(configuracoes.DefinirTemaCommand.CanExecute("Claro"));
+        Assert.True(configuracoes.DefinirDestaqueCommand.CanExecute("Azul"));
+
+        // Reconexão do serviço: ações reabilitam automaticamente sem reabrir a janela.
+        falhar = false;
+        await contexto.ObterPainelAsync();
+
+        Assert.Equal(EstadoIconeBandeja.Conectado, contexto.EstadoIcone);
+        Assert.All(energia.Acoes, a => Assert.True(a.Comando.CanExecute(null)));
+        Assert.True(Assert.Single(automacoes.Linhas).Primario!.Comando.CanExecute(null));
+        Assert.All(telaTampa.Acoes, a => Assert.True(a.Comando.CanExecute(null)));
+
+        janela.Dispose();
+    }
+
+    [Fact]
+    public async Task PaginaBase_ComandosAcaoDesabilitamSemContatoEReabilitamAoReconectar()
+    {
+        var falhar = false;
+        var painel = CriarPainel(
+            agendamentos: [new AgendamentoPainel("ag-1", "Desligar às 23:00", InicioUtc.AddHours(2), "Agendado", Cancelavel: true)]);
+        var cliente = new ClienteFalso(_ => falhar
+            ? Task.FromException<PainelServicoIpc>(new IOException("serviço indisponível"))
+            : Task.FromResult(painel));
+        var contexto = new ContextoPainel(cliente, new RelogioFalso(InicioUtc), new ConfirmadorFalso(false));
+
+        using var energia = new PaginaEnergiaViewModel(contexto);
+        using var automacoes = new PaginaAutomacoesViewModel(contexto);
+        using var telaTampa = new PaginaTelaTampaViewModel(contexto);
+
+        // Conecta e preenche as páginas.
+        var obtido = await contexto.ObterPainelAsync();
+        Assert.NotNull(obtido);
+        energia.Atualizar(obtido!);
+        automacoes.Atualizar(obtido!);
+        telaTampa.Atualizar(obtido!);
+
+        Assert.Equal(EstadoIconeBandeja.Conectado, contexto.EstadoIcone);
+        Assert.NotEmpty(energia.Acoes);
+        Assert.All(energia.Acoes, a => Assert.True(a.Comando.CanExecute(null)));
+        Assert.True(Assert.Single(automacoes.Linhas).Primario!.Comando.CanExecute(null));
+        Assert.All(telaTampa.Acoes, a => Assert.True(a.Comando.CanExecute(null)));
+
+        var eventosCanExecute = 0;
+        energia.Acoes[0].Comando.CanExecuteChanged += (_, _) => eventosCanExecute++;
+
+        // Perda de contato: todos os comandos das páginas dependentes do serviço ficam desabilitados.
+        falhar = true;
+        Assert.Null(await contexto.ObterPainelAsync());
+        Assert.Equal(EstadoIconeBandeja.SemContato, contexto.EstadoIcone);
+        Assert.True(eventosCanExecute > 0);
+        Assert.All(energia.Acoes, a => Assert.False(a.Comando.CanExecute(null)));
+        Assert.False(Assert.Single(automacoes.Linhas).Primario!.Comando.CanExecute(null));
+        Assert.All(telaTampa.Acoes, a => Assert.False(a.Comando.CanExecute(null)));
+
+        // Reconexão: comandos reabilitam automaticamente via EstadoIconeAlterado.
+        var eventosAntesReconexao = eventosCanExecute;
+        falhar = false;
+        Assert.NotNull(await contexto.ObterPainelAsync());
+        Assert.Equal(EstadoIconeBandeja.Conectado, contexto.EstadoIcone);
+        Assert.True(eventosCanExecute > eventosAntesReconexao);
+        Assert.All(energia.Acoes, a => Assert.True(a.Comando.CanExecute(null)));
+        Assert.True(Assert.Single(automacoes.Linhas).Primario!.Comando.CanExecute(null));
+        Assert.All(telaTampa.Acoes, a => Assert.True(a.Comando.CanExecute(null)));
+
+        // Dispose desinscreve do EstadoIconeAlterado sem disparar mais eventos.
+        var eventosAntesDispose = eventosCanExecute;
+        energia.Dispose();
+        falhar = true;
+        Assert.Null(await contexto.ObterPainelAsync());
+        Assert.Equal(eventosAntesDispose, eventosCanExecute);
+    }
+
+    [Fact]
+    public void ComumXaml_EstiloItemMenuPreservaSelecaoNoHoverEMantemContrasteAANosTresTemas()
+    {
+        XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var comum = XDocument.Load(CaminhoRecurso("Comum.xaml"));
+        var estiloItemMenu = comum.Root!.Elements()
+            .Single(e => e.Name.LocalName == "Style" && string.Equals(e.Attribute(xNs + "Key")?.Value, "EstiloItemMenu", StringComparison.Ordinal));
+
+        // Hover só aplica fundo/texto de item não selecionado via MultiTrigger (IsMouseOver=True, IsSelected=False).
+        var multiTriggers = estiloItemMenu.Descendants().Where(e => e.Name.LocalName == "MultiTrigger").ToList();
+        var hoverDesselecionado = Assert.Single(multiTriggers);
+        var condicoes = hoverDesselecionado.Descendants()
+            .Where(e => e.Name.LocalName == "Condition")
+            .Select(c => (c.Attribute("Property")?.Value, c.Attribute("Value")?.Value))
+            .ToArray();
+        Assert.Contains(("IsMouseOver", "True"), condicoes);
+        Assert.Contains(("IsSelected", "False"), condicoes);
+
+        var settersHover = hoverDesselecionado.Elements().Where(e => e.Name.LocalName == "Setter").ToList();
+        Assert.Contains(settersHover, s => s.Attribute("Property")?.Value == "Background" && s.Attribute("Value")?.Value == "{DynamicResource PincelBorda}");
+        Assert.Contains(settersHover, s => s.Attribute("Property")?.Value == "Foreground" && s.Attribute("Value")?.Value == "{DynamicResource PincelTexto}");
+
+        // Não deve existir Trigger isolado de IsMouseOver que sobrescreva o estado selecionado.
+        Assert.DoesNotContain(
+            estiloItemMenu.Descendants().Where(e => e.Name.LocalName == "Trigger"),
+            t => string.Equals(t.Attribute("Property")?.Value, "IsMouseOver", StringComparison.Ordinal));
+
+        // Confirma contraste >= 4.5:1 de PincelTexto sobre PincelBorda nos 3 temas (lendo hex direto do XAML).
+        foreach (var tema in Enum.GetValues<TemaAplicativo>())
+        {
+            var docTema = XDocument.Load(CaminhoRecurso($"{tema}.xaml"));
+            var pinceis = docTema.Root!.Elements()
+                .Where(e => e.Name.LocalName == "SolidColorBrush")
+                .ToDictionary(e => e.Attribute(xNs + "Key")!.Value, e => e.Attribute("Color")!.Value, StringComparer.Ordinal);
+
+            var contrasteHover = ContrasteHex(pinceis["PincelTexto"], pinceis["PincelBorda"]);
+            Assert.True(contrasteHover >= 4.5, $"Hover desselecionado em {tema}: {contrasteHover:0.00}:1 (< 4.5:1)");
+
+            foreach (var acento in GerenciadorTemas.AcentosDisponiveis)
+            {
+                var (_, destaqueTexto, fundoDestaque) = GerenciadorTemas.CoresDestaque(tema, acento);
+                var contrasteSelecionado = ContrasteHex(destaqueTexto, fundoDestaque);
+                Assert.True(contrasteSelecionado >= 4.5, $"Selecionado/hover {tema}/{acento}: {contrasteSelecionado:0.00}:1 (< 4.5:1)");
+            }
+        }
+    }
+
+    [Fact]
+    public void ConfiguracoesView_UsaRadioButtonsAgrupadosComEstadoSelecionadoParaTemaEDestaque()
+    {
+        var documento = XDocument.Load(CaminhoView("ConfiguracoesView.xaml"));
+        var radios = documento.Descendants().Where(e => e.Name.LocalName == "RadioButton").ToList();
+
+        Assert.Equal(7, radios.Count);
+
+        var radiosTema = radios.Where(r => r.Attribute("GroupName")?.Value == "TemaAplicativo").ToList();
+        var radiosDestaque = radios.Where(r => r.Attribute("GroupName")?.Value == "CorDestaque").ToList();
+
+        Assert.Equal(3, radiosTema.Count);
+        Assert.Equal(4, radiosDestaque.Count);
+
+        foreach (var radio in radios)
+        {
+            Assert.Equal("{StaticResource EstiloOpcaoSeletor}", radio.Attribute("Style")?.Value);
+            Assert.False(string.IsNullOrWhiteSpace(radio.Attribute("AutomationProperties.Name")?.Value));
+            Assert.Contains("ConversorIgualdadeTexto", radio.Attribute("IsChecked")?.Value ?? string.Empty, StringComparison.Ordinal);
+        }
+
+        // Verifica também que EstiloOpcaoSeletor possui foco de teclado com PincelDestaque.
+        XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var comum = XDocument.Load(CaminhoRecurso("Comum.xaml"));
+        var estiloSeletor = comum.Root!.Elements()
+            .Single(e => e.Name.LocalName == "Style" && string.Equals(e.Attribute(xNs + "Key")?.Value, "EstiloOpcaoSeletor", StringComparison.Ordinal));
+        Assert.Contains(
+            estiloSeletor.Descendants().Where(e => e.Name.LocalName == "Trigger"),
+            t => t.Attribute("Property")?.Value == "IsKeyboardFocused" && t.Attribute("Value")?.Value == "True");
+    }
+
+    private static double ContrasteHex(string hexA, string hexB)
+    {
+        static double LuminanciaHex(string hex)
+        {
+            var limpo = hex.TrimStart('#');
+            static double Canal(byte valor)
+            {
+                var c = valor / 255.0;
+                return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+            }
+
+            var r = Convert.ToByte(limpo[..2], 16);
+            var g = Convert.ToByte(limpo[2..4], 16);
+            var b = Convert.ToByte(limpo[4..6], 16);
+            return 0.2126 * Canal(r) + 0.7152 * Canal(g) + 0.0722 * Canal(b);
+        }
+
+        var la = LuminanciaHex(hexA);
+        var lb = LuminanciaHex(hexB);
+        var claro = Math.Max(la, lb);
+        var escuro = Math.Min(la, lb);
+        return (claro + 0.05) / (escuro + 0.05);
     }
 
     private static (JanelaPrincipalViewModel Janela, ContextoPainel Contexto) CriarJanela(
