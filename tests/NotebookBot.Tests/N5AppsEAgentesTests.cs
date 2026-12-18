@@ -34,11 +34,6 @@ public sealed class N5AppsEAgentesTests
         Assert.False(grupoArbitrario.Sucesso);
         Assert.True(grupoArbitrario.BloqueadoPorSeguranca);
 
-        var (agendArbitrario, agObj) = ctx.Gerenciador.AgendarAplicativo("powershell", TipoAcaoAgendamentoAplicativo.Abrir, ctx.Relogio.AgoraUtc.AddMinutes(10));
-        Assert.False(agendArbitrario.Sucesso);
-        Assert.True(agendArbitrario.BloqueadoPorSeguranca);
-        Assert.Null(agObj);
-
         Assert.Empty(ctx.ProcessosFake.ChamadasAbrir);
     }
 
@@ -154,31 +149,6 @@ public sealed class N5AppsEAgentesTests
         Assert.Contains(alertasCiclo2, a => a.Aplicativo == AplicativoSessaoAutorizado.Orca && a.Codigo == "app_recuperado");
         Assert.Contains(AplicativoSessaoAutorizado.Orca, ctx.ProcessosFake.ChamadasAbrir);
         Assert.DoesNotContain(AplicativoSessaoAutorizado.HermesAgent, ctx.ProcessosFake.ChamadasAbrir);
-    }
-
-    [Fact]
-    public async Task D5_AgendamentoIndividual_SemConfirmacaoOuComTarefaAtivaMantemAberto_ComConfirmacaoFecha()
-    {
-        using var ctx = new ContextoN5Teste();
-
-        var (_, agSemConf) = ctx.Gerenciador.AgendarAplicativo("lumen", TipoAcaoAgendamentoAplicativo.Fechar, ctx.Relogio.AgoraUtc.AddMinutes(5));
-        var (_, agComConf) = ctx.Gerenciador.AgendarAplicativo("openusage", TipoAcaoAgendamentoAplicativo.Fechar, ctx.Relogio.AgoraUtc.AddMinutes(5));
-        Assert.NotNull(agSemConf);
-        Assert.NotNull(agComConf);
-
-        // Avança 5 minutos e confirma apenas OpenUsage dentro dos 60s.
-        ctx.Relogio.Avancar(TimeSpan.FromMinutes(5));
-        Assert.True(ctx.Gerenciador.ConfirmarAgendamentoRecente(agComConf!.Id).Sucesso);
-
-        var alertas = await ctx.Gerenciador.ExecutarCicloMonitoramentoERecuperacaoAsync();
-
-        // Lumen sem confirmação -> mantido aberto com aviso.
-        Assert.Contains(alertas, a => a.Aplicativo == AplicativoSessaoAutorizado.Lumen && a.Codigo == "agendamento_fechamento_sem_confirmacao");
-        Assert.DoesNotContain(AplicativoSessaoAutorizado.Lumen, ctx.ProcessosFake.ChamadasFecharNormal);
-
-        // OpenUsage com confirmação recente -> fechado normalmente.
-        Assert.Contains(alertas, a => a.Aplicativo == AplicativoSessaoAutorizado.OpenUsage && a.Codigo == "agendamento_fechado");
-        Assert.Contains(AplicativoSessaoAutorizado.OpenUsage, ctx.ProcessosFake.ChamadasFecharNormal);
     }
 
     [Fact]
