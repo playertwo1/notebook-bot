@@ -24,6 +24,16 @@ public enum EstadoColetor
 }
 
 /// <summary>
+/// Nível de detalhe da coleta de telemetria: resumido para ciclos periódicos e /status,
+/// completo para /statuscompleto sob demanda.
+/// </summary>
+public enum ModoColetaTelemetria
+{
+    Resumido = 0,
+    Completo = 1
+}
+
+/// <summary>
 /// Wrapper genérico de campo de telemetria carregando metadado explícito Medido/Estimado/Indisponível (D8, N3.2).
 /// </summary>
 public sealed record ValorTelemetria<T>(

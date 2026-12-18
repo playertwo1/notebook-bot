@@ -1,48 +1,41 @@
-using System.Management;
 using NotebookBot.Core.Telemetria;
 
 namespace NotebookBot.Service.Telemetria;
 
 /// <summary>
 /// Coletor Windows somente leitura para indicadores Samsung (root\Samsung BiosManager) com degradação segura (N3.3).
+/// Sonda <c>BiosManager</c> apenas uma vez por instância singleton.
 /// </summary>
 public sealed class ColetorSamsungWindows : IColetorSamsung
 {
+    private readonly ILeitorSamsungWmi _leitorWmi;
+    private readonly object _travaCache = new();
+    private SamsungSistema? _resultadoCache;
+
+    public ColetorSamsungWindows(ILeitorSamsungWmi? leitorWmi = null)
+    {
+        _leitorWmi = leitorWmi ?? new LeitorSamsungWmiWindows();
+    }
+
     public Task<SamsungSistema> ColetarAsync(CancellationToken cancellationToken)
     {
         return Task.Run(() => ColetarInterno(cancellationToken), cancellationToken);
     }
 
-    private static SamsungSistema ColetarInterno(CancellationToken cancellationToken)
+    private SamsungSistema ColetarInterno(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        try
+        lock (_travaCache)
         {
-            using var searcher = new ManagementObjectSearcher(@"root\Samsung", "SELECT Active FROM BiosManager");
-            using var colecao = searcher.Get();
-            var possuiInstancia = false;
-            foreach (ManagementBaseObject _ in colecao)
+            if (_resultadoCache is not null)
             {
-                possuiInstancia = true;
-                break;
+                return _resultadoCache;
             }
 
-            var motivo = possuiInstancia
-                ? "Propriedades de proteção de bateria Samsung Settings requerem interface específica"
-                : "BiosManager em root\\Samsung sem instâncias acessíveis sem privilégio/serviço Samsung";
-
-            return SamsungSistema.Indisponivel(EstadoColetor.Degradado, motivo);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return SamsungSistema.Indisponivel(
-                EstadoColetor.Degradado,
-                "Namespace root\\Samsung indisponível ou acesso negado");
+            var resultado = _leitorWmi.SondarBiosManager(cancellationToken);
+            _resultadoCache = resultado;
+            return resultado;
         }
     }
 }
