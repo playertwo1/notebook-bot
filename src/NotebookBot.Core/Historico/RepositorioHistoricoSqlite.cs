@@ -14,7 +14,7 @@ namespace NotebookBot.Core.Historico;
 public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposable
 {
     public const string NomeArquivoPadrao = "historico.db";
-    public const int VersaoEsquemaAtual = 2;
+    public const int VersaoEsquemaAtual = 3;
 
     /// <summary>Tolerância para amostra com instante à frente do relógio (ex.: pequeno desvio de NTP).</summary>
     public static readonly TimeSpan TolerenciaFuturoAmostra = TimeSpan.FromMinutes(5);
@@ -76,6 +76,10 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposa
         // v2: id do fuso usado na consolidação de cada dia (N7.1 item 3).
         """
         ALTER TABLE dias_consolidados ADD COLUMN fuso_id TEXT NULL;
+        """,
+        // v3: índice composto para leitura limitada de eventos recentes por categoria (ex.: avisos no painel).
+        """
+        CREATE INDEX ix_eventos_categoria_instante ON eventos (categoria, instante_utc_ms DESC);
         """
     ];
 
@@ -396,6 +400,52 @@ public sealed class RepositorioHistoricoSqlite : IRepositorioHistorico, IDisposa
             "SELECT instante_utc_ms, categoria, descricao, chave FROM eventos WHERE instante_utc_ms >= $inicio AND instante_utc_ms < $fim ORDER BY instante_utc_ms, rowid;");
         consulta.Parameters.AddWithValue("$inicio", inicioUtc.ToUnixTimeMilliseconds());
         consulta.Parameters.AddWithValue("$fim", fimUtc.ToUnixTimeMilliseconds());
+
+        await using var leitor = await consulta.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await leitor.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            eventos.Add(new EventoHistorico(
+                DateTimeOffset.FromUnixTimeMilliseconds(leitor.GetInt64(0)),
+                leitor.GetString(1),
+                leitor.GetString(2),
+                leitor.IsDBNull(3) ? null : leitor.GetString(3)));
+        }
+
+        return eventos;
+    }
+
+    public async Task<IReadOnlyList<EventoHistorico>> ObterEventosRecentesPorCategoriaAsync(
+        string categoria,
+        DateTimeOffset inicioUtc,
+        DateTimeOffset fimUtc,
+        int limite,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(categoria))
+        {
+            throw new ArgumentException("A categoria não pode ser vazia.", nameof(categoria));
+        }
+
+        ValidarIntervalo(inicioUtc, fimUtc);
+        if (limite < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limite), "O limite não pode ser negativo.");
+        }
+
+        if (limite == 0)
+        {
+            return Array.Empty<EventoHistorico>();
+        }
+
+        var eventos = new List<EventoHistorico>(Math.Min(limite, 64));
+
+        await using var conexao = await AbrirAsync(cancellationToken).ConfigureAwait(false);
+        await using var consulta = Comando(conexao, null,
+            "SELECT instante_utc_ms, categoria, descricao, chave FROM eventos WHERE categoria = $categoria AND instante_utc_ms >= $inicio AND instante_utc_ms < $fim ORDER BY instante_utc_ms DESC, rowid LIMIT $limite;");
+        consulta.Parameters.AddWithValue("$categoria", categoria);
+        consulta.Parameters.AddWithValue("$inicio", inicioUtc.ToUnixTimeMilliseconds());
+        consulta.Parameters.AddWithValue("$fim", fimUtc.ToUnixTimeMilliseconds());
+        consulta.Parameters.AddWithValue("$limite", limite);
 
         await using var leitor = await consulta.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await leitor.ReadAsync(cancellationToken).ConfigureAwait(false))
