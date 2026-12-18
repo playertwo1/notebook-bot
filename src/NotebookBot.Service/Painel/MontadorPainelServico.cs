@@ -18,6 +18,7 @@ public sealed class MontadorPainelServico
     private static readonly TimeSpan JanelaAvisosRecentes = TimeSpan.FromHours(24);
     private static readonly TimeSpan JanelaAlertaIcone = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan JanelaSerie = TimeSpan.FromHours(1);
+    private const int LimiteConsultaAvisos = ContratoPainel.MaximoAvisosRecentes * 2;
 
     private readonly IRelogio _relogio;
     private readonly Func<SnapshotSistema?> _obterSnapshot;
@@ -34,6 +35,11 @@ public sealed class MontadorPainelServico
     private readonly Action<string>? _registrarLog;
     private readonly object _travaCacheRelatorio = new();
     private (DateTimeOffset ObtidoEmUtc, DateOnly Dia, ResumoEnergiaHoje Resumo)? _cacheRelatorioHoje;
+    private readonly object _travaCacheSeries = new();
+    private (DateTimeOffset ObtidoEmUtc, IReadOnlyDictionary<MetricaHistorico, SerieHistorico> Series)? _cacheSeriesUltimaHora;
+    private readonly object _travaCacheAplicativos = new();
+    private long _versaoCacheAplicativos;
+    private (DateTimeOffset ObtidoEmUtc, SnapshotAplicativosEAgentesPainel Leitura)? _cacheAplicativosEAgentes;
 
     public MontadorPainelServico(
         IRelogio relogio,
@@ -48,7 +54,8 @@ public sealed class MontadorPainelServico
         IControleEnergia controleEnergia,
         GerenciadorAcoesEnergia acoesEnergia,
         Func<string>? nomeDispositivo = null,
-        Action<string>? registrarLog = null)
+        Action<string>? registrarLog = null,
+        ISinalPainel? sinalPainel = null)
     {
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _obterSnapshot = obterSnapshot ?? throw new ArgumentNullException(nameof(obterSnapshot));
@@ -63,6 +70,10 @@ public sealed class MontadorPainelServico
         _acoesEnergia = acoesEnergia ?? throw new ArgumentNullException(nameof(acoesEnergia));
         _nomeDispositivo = nomeDispositivo ?? (() => Environment.MachineName);
         _registrarLog = registrarLog;
+        if (sinalPainel is not null)
+        {
+            sinalPainel.Sinalizado += _ => InvalidarCacheAplicativos();
+        }
     }
 
     /// <summary>Orçamento total da fotografia (CP8 item 6). Quem não responde nesse prazo sai como Indisponível.</summary>
@@ -70,6 +81,21 @@ public sealed class MontadorPainelServico
 
     /// <summary>O relatório do dia (consumo e custo) é reaproveitado por este prazo (CP8 item 6).</summary>
     public static readonly TimeSpan TempoCacheRelatorioHoje = TimeSpan.FromSeconds(60);
+
+    /// <summary>As séries da última hora são reaproveitadas por este prazo, alinhado à amostragem de 60 s.</summary>
+    public static readonly TimeSpan TempoCacheSeriesUltimaHora = TimeSpan.FromSeconds(60);
+
+    /// <summary>Snapshot de processos e agentes é reaproveitado por este prazo curto; ações ou sinais invalidam imediatamente.</summary>
+    public static readonly TimeSpan TempoCacheAplicativosEAgentes = TimeSpan.FromSeconds(20);
+
+    public void InvalidarCacheAplicativos()
+    {
+        lock (_travaCacheAplicativos)
+        {
+            _versaoCacheAplicativos++;
+            _cacheAplicativosEAgentes = null;
+        }
+    }
 
     public async Task<PainelServicoIpc> MontarAsync(CancellationToken cancellationToken = default)
     {
@@ -88,25 +114,32 @@ public sealed class MontadorPainelServico
         // Todas as fontes correm em paralelo sob o mesmo orçamento: nenhuma atrasa a resposta do IPC além dele.
         var tarefaTela = TentarAsync("tela", t => _controleTela.ConsultarEstadoTelaAsync(t), ct);
         var tarefaEnergia = TentarAsync("energia", t => _controleEnergia.ConsultarEstadoEnergiaAsync(t), ct);
-        var tarefaHibernacao = TentarBoolAsync("hibernação", t => _controleEnergia.ConsultarDisponibilidadeHibernacaoAsync(t), ct);
         var tarefaEventos = TentarAsync(
             "eventos do histórico",
-            t => _historico.ObterEventosAsync(agora.Subtract(JanelaAvisosRecentes), agora, t),
+            t => _historico.ObterEventosRecentesPorCategoriaAsync("aviso", agora.Subtract(JanelaAvisosRecentes), agora, LimiteConsultaAvisos, t),
             ct);
         var estadoAplicativos = Tentar("aplicativos", () => _aplicativos.ObterEstadoAtual());
         var tarefaRelatorio = ObterResumoEnergiaHojeAsync(agora, ct);
-        var tarefaAplicativosEAgentes = TentarAsync(
-            "aplicativos e agentes",
-            t => _aplicativos.ConsultarProgramasEAgentesAsync(t),
-            ct);
-        var tarefaSeries = TentarAsync(
-            "séries da última hora",
-            t => _historico.ObterSeriesAsync(MetricasSerie, agora.Subtract(JanelaSerie), agora, t),
-            ct);
+        var tarefaAplicativosEAgentes = ObterAplicativosEAgentesAsync(agora, ct);
+        var tarefaSeries = ObterSeriesUltimaHoraAsync(agora, ct);
 
         var estadoTela = await AguardarOrcamentoAsync(tarefaTela, ct, cancellationToken);
         var estadoEnergia = await AguardarOrcamentoAsync(tarefaEnergia, ct, cancellationToken);
-        var hibernacaoDisponivel = await AguardarOrcamentoAsync(tarefaHibernacao, ct, cancellationToken);
+        bool? hibernacaoDisponivel;
+        if (estadoEnergia is not null)
+        {
+            hibernacaoDisponivel = estadoEnergia.HibernacaoDisponivel;
+        }
+        else if (!ct.IsCancellationRequested)
+        {
+            var tarefaHibernacao = TentarBoolAsync("hibernação", t => _controleEnergia.ConsultarDisponibilidadeHibernacaoAsync(t), ct);
+            hibernacaoDisponivel = await AguardarOrcamentoAsync(tarefaHibernacao, ct, cancellationToken);
+        }
+        else
+        {
+            hibernacaoDisponivel = null;
+        }
+
         var eventos = await AguardarOrcamentoAsync(tarefaEventos, ct, cancellationToken);
         var resumoEnergiaHoje = await AguardarOrcamentoAsync(tarefaRelatorio, ct, cancellationToken);
         var leituraAplicativosEAgentes = await AguardarOrcamentoAsync(tarefaAplicativosEAgentes, ct, cancellationToken);
@@ -194,6 +227,72 @@ public sealed class MontadorPainelServico
         }
 
         return resumo;
+    }
+
+    private async Task<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>?> ObterSeriesUltimaHoraAsync(
+        DateTimeOffset agora,
+        CancellationToken cancellationToken)
+    {
+        lock (_travaCacheSeries)
+        {
+            if (_cacheSeriesUltimaHora is { } cache
+                && agora >= cache.ObtidoEmUtc
+                && agora - cache.ObtidoEmUtc < TempoCacheSeriesUltimaHora)
+            {
+                return cache.Series;
+            }
+        }
+
+        var series = await TentarAsync(
+            "séries da última hora",
+            t => _historico.ObterSeriesAsync(MetricasSerie, agora.Subtract(JanelaSerie), agora, t),
+            cancellationToken);
+
+        if (series is not null)
+        {
+            lock (_travaCacheSeries)
+            {
+                _cacheSeriesUltimaHora = (agora, series);
+            }
+        }
+
+        return series;
+    }
+
+    private async Task<SnapshotAplicativosEAgentesPainel?> ObterAplicativosEAgentesAsync(
+        DateTimeOffset agora,
+        CancellationToken cancellationToken)
+    {
+        long versaoInicial;
+        lock (_travaCacheAplicativos)
+        {
+            if (_cacheAplicativosEAgentes is { } cache
+                && agora >= cache.ObtidoEmUtc
+                && agora - cache.ObtidoEmUtc < TempoCacheAplicativosEAgentes)
+            {
+                return cache.Leitura;
+            }
+
+            versaoInicial = _versaoCacheAplicativos;
+        }
+
+        var leitura = await TentarAsync(
+            "aplicativos e agentes",
+            t => _aplicativos.ConsultarProgramasEAgentesAsync(t),
+            cancellationToken);
+
+        if (leitura is not null)
+        {
+            lock (_travaCacheAplicativos)
+            {
+                if (_versaoCacheAplicativos == versaoInicial)
+                {
+                    _cacheAplicativosEAgentes = (agora, leitura);
+                }
+            }
+        }
+
+        return leitura;
     }
 
     private static readonly MetricaHistorico[] MetricasSerie =
