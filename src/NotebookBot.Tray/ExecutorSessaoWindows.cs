@@ -11,7 +11,7 @@ namespace NotebookBot.Tray;
 /// Implementação Windows de produção para controle da sessão interativa (monitor, brilho WMI, tempo de vídeo,
 /// bloqueio explícito e PowerRequest de suspensão), sem execução livre de comandos e sem forçar fechamento (N4.3, D1, D6).
 /// </summary>
-public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
+public sealed partial class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
 {
     private static readonly IntPtr HwndBroadcast = new(0xFFFF);
     private const uint WmSysCommand = 0x0112;
@@ -32,11 +32,18 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
     private static readonly Guid GuidVideoPowerdownTimeout = new("3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e");
 
     private readonly object _trava = new();
+    private readonly ExecutorProcessosAutorizadosInstancia _executorProcessos;
     private readonly LeitorCotasOpenUsageSessaoWindows _leitorOpenUsage = new(new RelogioSistema());
     private IntPtr _handleRequisicaoEnergia = IntPtr.Zero;
     private bool _suspensaoInibida;
     private bool? _ultimoEstadoTelaApagada;
     private bool _ultimaSessaoBloqueada;
+
+    public ExecutorSessaoWindows(ExecutorProcessosAutorizadosInstancia executorProcessos)
+    {
+        ArgumentNullException.ThrowIfNull(executorProcessos);
+        _executorProcessos = executorProcessos;
+    }
 
     public ResultadoExecutorSessaoWindows ApagarTelaSemBloquear()
     {
@@ -426,49 +433,49 @@ public sealed class ExecutorSessaoWindows : IExecutorSessaoWindows, IDisposable
         public IntPtr DwExtraInfo;
     }
 
-    [DllImport("user32.dll", SetLastError = true)]
+    [LibraryImport("user32.dll", EntryPoint = "SendNotifyMessageW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SendNotifyMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static partial bool SendNotifyMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint nInputs, [In] Input[] pInputs, int cbSize);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial uint SendInput(uint nInputs, [In] Input[] pInputs, int cbSize);
 
-    [DllImport("user32.dll", SetLastError = true)]
+    [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool LockWorkStation();
+    private static partial bool LockWorkStation();
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint SetThreadExecutionState(uint esFlags);
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial uint SetThreadExecutionState(uint esFlags);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr PowerCreateRequest(ref ReasonContext context);
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial IntPtr PowerCreateRequest(ref ReasonContext context);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool PowerSetRequest(IntPtr powerRequest, int requestType);
+    private static partial bool PowerSetRequest(IntPtr powerRequest, int requestType);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool PowerClearRequest(IntPtr powerRequest, int requestType);
+    private static partial bool PowerClearRequest(IntPtr powerRequest, int requestType);
 
     public ResultadoExecutorSessaoWindows AbrirAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
-        => ExecutorProcessosAutorizadosWindows.AbrirAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
+        => _executorProcessos.AbrirAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
 
     public ResultadoExecutorSessaoWindows FecharAplicativoAutorizadoNormal(AplicativoSessaoAutorizado aplicativo)
-        => ExecutorProcessosAutorizadosWindows.FecharAplicativoAutorizadoNormal(aplicativo);
+        => _executorProcessos.FecharAplicativoAutorizadoNormal(aplicativo);
 
     public ResultadoExecutorSessaoWindows FecharAplicativoAutorizadoNormal(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
-        => ExecutorProcessosAutorizadosWindows.FecharAplicativoAutorizadoNormal(aplicativo, caminhoExecutavelLocal);
+        => _executorProcessos.FecharAplicativoAutorizadoNormal(aplicativo, caminhoExecutavelLocal);
 
     public ResultadoExecutorSessaoWindows ReiniciarAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
-        => ExecutorProcessosAutorizadosWindows.ReiniciarAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
+        => _executorProcessos.ReiniciarAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
 
     public ResultadoExecutorSessaoWindows ListarProcessosAutorizados()
-        => ExecutorProcessosAutorizadosWindows.ListarProcessosAutorizados();
+        => _executorProcessos.ListarProcessosAutorizados();
 
     public ResultadoExecutorSessaoWindows ListarProcessosAutorizados(
         IReadOnlyDictionary<AplicativoSessaoAutorizado, string?> caminhosExecutaveisLocais)
-        => ExecutorProcessosAutorizadosWindows.ListarProcessosAutorizados(caminhosExecutaveisLocais);
+        => _executorProcessos.ListarProcessosAutorizados(caminhosExecutaveisLocais);
 
     public ResultadoExecutorSessaoWindows ConsultarCotasOpenUsage()
         => _leitorOpenUsage.ConsultarCotasOpenUsage();

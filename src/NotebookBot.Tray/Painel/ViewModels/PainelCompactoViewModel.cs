@@ -15,21 +15,15 @@ public sealed record OpcaoPerfil(string Id, string Nome);
 /// Painel compacto da bandeja (prancha 05). Atualiza ao abrir, pelo botão e quando o serviço sinaliza mudança
 /// enquanto estiver visível. Não tem timer.
 /// </summary>
-public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
+public sealed class PainelCompactoViewModel : PainelComNotificacaoViewModelBase
 {
-    public static readonly TimeSpan DuracaoAutoLimpezaSucesso = TimeSpan.FromSeconds(5);
-
-    private readonly ContextoPainel _contexto;
-    private readonly TimeSpan _duracaoAutoLimpezaSucesso;
     private readonly RelayCommand _atualizarCommand;
     private readonly RelayCommand _apagarTelaCommand;
-    private readonly RelayCommand _descartarMensagemCommand;
     private bool _visivel;
     private bool _estaAtualizando;
     private bool _estaExecutandoAcao;
     private bool _carregandoPerfis;
     private bool _possuiLeituraAnterior;
-    private bool _disposed;
     private EstadoConexaoPainel _estadoConexao = EstadoConexaoPainel.CarregandoInicial;
     private string _nomeDispositivo = "Notebook Bot";
     private string _estadoLinha = "Conectando ao serviço...";
@@ -37,31 +31,25 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     private string _atualizadoTexto = "Aguardando o primeiro sinal";
     private string _textoAgentes = "0 agentes ativos";
     private string? _perfilSelecionadoId;
-    private NotificacaoStatusPainel? _notificacaoAcao;
-    private CancellationTokenSource? _ctsAutoLimpeza;
 
     public PainelCompactoViewModel(ContextoPainel contexto, TimeSpan? duracaoAutoLimpezaSucesso = null)
+        : base(contexto, duracaoAutoLimpezaSucesso)
     {
-        _contexto = contexto ?? throw new ArgumentNullException(nameof(contexto));
-        _duracaoAutoLimpezaSucesso = duracaoAutoLimpezaSucesso ?? DuracaoAutoLimpezaSucesso;
-        _estaExecutandoAcao = _contexto.EstaExecutandoAcao;
+        _estaExecutandoAcao = Contexto.EstaExecutandoAcao;
         Barras = new ObservableCollection<BarraPainel>();
         Perfis = new ObservableCollection<OpcaoPerfil>();
 
-        _atualizarCommand = new RelayCommand(_ => AtualizarAsync(), () => !EstaAtualizando && !_disposed);
-        _apagarTelaCommand = new RelayCommand(_ => _contexto.ExecutarAsync(AcaoPainel.ApagarTela), () => PodeExecutarAcaoOnline);
-        _descartarMensagemCommand = new RelayCommand(_ => { DescartarMensagem(); return Task.CompletedTask; });
+        _atualizarCommand = new RelayCommand(_ => AtualizarAsync(), () => !EstaAtualizando && !EstaDescartado);
+        _apagarTelaCommand = new RelayCommand(_ => Contexto.ExecutarAsync(AcaoPainel.ApagarTela), () => PodeExecutarAcaoOnline);
 
         AtualizarCommand = _atualizarCommand;
         ApagarTelaCommand = _apagarTelaCommand;
-        DescartarMensagemCommand = _descartarMensagemCommand;
         AbrirPainelCommand = new RelayCommand(_ => { AbrirPainelSolicitado?.Invoke(null); return Task.CompletedTask; });
         AbrirAgentesCommand = new RelayCommand(_ => { AbrirPainelSolicitado?.Invoke("aplicativos"); return Task.CompletedTask; });
 
-        _contexto.Cliente.PainelInvalidado += AoPainelInvalidado;
-        _contexto.MensagemAlterada += AoMensagemAlterada;
-        _contexto.ExecutandoAcaoAlterado += AoExecutandoAcaoAlterado;
-        _contexto.AcaoConcluida += AoAcaoConcluida;
+        Contexto.Cliente.PainelInvalidado += AoPainelInvalidado;
+        Contexto.ExecutandoAcaoAlterado += AoExecutandoAcaoAlterado;
+        Contexto.AcaoConcluida += AoAcaoConcluida;
     }
 
     /// <summary>Pedido de abertura da janela completa; o argumento é o id da página (ou nulo para a inicial).</summary>
@@ -78,8 +66,6 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     public ICommand AbrirPainelCommand { get; }
 
     public ICommand AbrirAgentesCommand { get; }
-
-    public ICommand DescartarMensagemCommand { get; }
 
     public EstadoConexaoPainel EstadoConexao
     {
@@ -123,7 +109,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool PodeExecutarAcaoOnline => !SemContato && !CarregandoInicial && !EstaAtualizando && !EstaExecutandoAcao && !_disposed;
+    public bool PodeExecutarAcaoOnline => !SemContato && !CarregandoInicial && !EstaAtualizando && !EstaExecutandoAcao && !EstaDescartado;
 
     public bool PodeAlterarPerfil => PodeExecutarAcaoOnline && Perfis.Count > 0;
 
@@ -163,26 +149,6 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         private set => Definir(ref _textoAgentes, value);
     }
 
-    public NotificacaoStatusPainel? NotificacaoAcao
-    {
-        get => _notificacaoAcao;
-        private set
-        {
-            if (Definir(ref _notificacaoAcao, value))
-            {
-                Notificar(nameof(MensagemAcao));
-                Notificar(nameof(TomMensagemAcao));
-                Notificar(nameof(MostrarMensagemAcao));
-            }
-        }
-    }
-
-    public string MensagemAcao => _notificacaoAcao?.MensagemPtBr ?? string.Empty;
-
-    public string TomMensagemAcao => _notificacaoAcao?.TomEstilo ?? Tons.Neutro;
-
-    public bool MostrarMensagemAcao => _notificacaoAcao is not null && !string.IsNullOrWhiteSpace(_notificacaoAcao.MensagemPtBr);
-
     public string? PerfilSelecionadoId
     {
         get => _perfilSelecionadoId;
@@ -202,21 +168,6 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void DescartarMensagem()
-    {
-        CancelarAutoLimpeza();
-        var atual = _notificacaoAcao;
-        NotificacaoAcao = null;
-        if (atual?.Descartar is not null)
-        {
-            atual.Descartar();
-        }
-        else
-        {
-            _contexto.LimparMensagem();
-        }
-    }
-
     public void DefinirVisivel(bool visivel)
     {
         _visivel = visivel;
@@ -229,7 +180,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     /// <summary>Atualiza a bandeja compacta. "manual" vale só para o botão de atualizar; as atualizações automáticas dizem "Atualizado às HH:mm".</summary>
     public async Task AtualizarAsync(bool manual = true)
     {
-        if (_estaAtualizando || _disposed)
+        if (_estaAtualizando || EstaDescartado)
         {
             return;
         }
@@ -246,7 +197,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
 
         try
         {
-            var painel = await _contexto.ObterPainelAsync();
+            var painel = await Contexto.ObterPainelAsync();
             if (painel is null)
             {
                 TomEstado = Tons.Vermelho;
@@ -279,28 +230,25 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
 
     private string TextoAtualizado(bool manual)
     {
-        var hora = Formatacao.Hora(_contexto.Relogio.AgoraUtc);
+        var hora = Formatacao.Hora(Contexto.Relogio.AgoraUtc);
         return manual ? $"Atualizado manualmente · {hora}" : $"Atualizado às {hora}";
     }
 
-    public void Dispose()
+    protected override void Dispose(bool disposing)
     {
-        if (_disposed)
+        if (!disposing)
         {
             return;
         }
 
-        _disposed = true;
-        CancelarAutoLimpeza();
-        _contexto.Cliente.PainelInvalidado -= AoPainelInvalidado;
-        _contexto.MensagemAlterada -= AoMensagemAlterada;
-        _contexto.ExecutandoAcaoAlterado -= AoExecutandoAcaoAlterado;
-        _contexto.AcaoConcluida -= AoAcaoConcluida;
+        Contexto.Cliente.PainelInvalidado -= AoPainelInvalidado;
+        Contexto.ExecutandoAcaoAlterado -= AoExecutandoAcaoAlterado;
+        Contexto.AcaoConcluida -= AoAcaoConcluida;
         NotificarEstadoControles();
     }
 
     private Task AplicarPerfilSelecionadoAsync(string perfilId) =>
-        _contexto.ExecutarAsync(AcaoPainel.AplicarPerfil, perfilId);
+        Contexto.ExecutarAsync(AcaoPainel.AplicarPerfil, perfilId);
 
     private void PreencherBarras(PainelServicoIpc painel)
     {
@@ -353,7 +301,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
     private static IndicadorPainel? Indicador(PainelServicoIpc painel, string chave) =>
         painel.Indicadores.FirstOrDefault(i => i.Chave == chave);
 
-    private void AoPainelInvalidado() => _contexto.DespacharUi(() =>
+    private void AoPainelInvalidado() => Contexto.DespacharUi(() =>
     {
         if (_visivel)
         {
@@ -361,7 +309,7 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         }
     });
 
-    private void AoAcaoConcluida() => _contexto.DespacharUi(() =>
+    private void AoAcaoConcluida() => Contexto.DespacharUi(() =>
     {
         if (_visivel)
         {
@@ -369,65 +317,13 @@ public sealed class PainelCompactoViewModel : ObservableObject, IDisposable
         }
     });
 
-    private void AoExecutandoAcaoAlterado(bool executando) => _contexto.DespacharUi(() =>
+    private void AoExecutandoAcaoAlterado(bool executando) => Contexto.DespacharUi(() =>
     {
-        if (!_disposed)
+        if (!EstaDescartado)
         {
             EstaExecutandoAcao = executando;
         }
     });
-
-    private void AoMensagemAlterada(NotificacaoStatusPainel? notificacao) => _contexto.DespacharUi(() =>
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        CancelarAutoLimpeza();
-        NotificacaoAcao = notificacao;
-
-        if (notificacao is { Tom: TomNotificacaoPainel.Sucesso } && !_disposed && _duracaoAutoLimpezaSucesso > TimeSpan.Zero)
-        {
-            var cts = new CancellationTokenSource();
-            _ctsAutoLimpeza = cts;
-            _ = AutoLimparSucessoAsync(notificacao, cts.Token);
-        }
-    });
-
-    private async Task AutoLimparSucessoAsync(NotificacaoStatusPainel notificacao, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await Task.Delay(_duracaoAutoLimpezaSucesso, cancellationToken).ConfigureAwait(false);
-            if (cancellationToken.IsCancellationRequested || _disposed)
-            {
-                return;
-            }
-
-            _contexto.DespacharUi(() =>
-            {
-                if (ReferenceEquals(_notificacaoAcao, notificacao))
-                {
-                    DescartarMensagem();
-                }
-            });
-        }
-        catch (OperationCanceledException)
-        {
-            // Substituída ou descartada manualmente.
-        }
-    }
-
-    private void CancelarAutoLimpeza()
-    {
-        var anterior = Interlocked.Exchange(ref _ctsAutoLimpeza, null);
-        if (anterior is not null)
-        {
-            anterior.Cancel();
-            anterior.Dispose();
-        }
-    }
 
     private void NotificarEstadoControles()
     {

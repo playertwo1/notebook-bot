@@ -25,7 +25,7 @@ public sealed record ContagemEnergiaPendente(
 /// da contagem e, se ficar indisponível durante ela, não executa nada: nunca vira desligamento.
 /// Nunca suporta despertar remoto.
 /// </summary>
-public sealed class GerenciadorAcoesEnergia : IDisposable
+public sealed class GerenciadorAcoesEnergia : IExecutorAcoesEnergiaAgendadas, IDisposable
 {
     public static readonly TimeSpan PrazoContagemPadrao = TimeSpan.FromSeconds(30);
 

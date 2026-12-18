@@ -40,7 +40,9 @@ public sealed partial class ColetorTelemetriaWorker : BackgroundService
         {
             try
             {
-                var snapshot = await _agregador.ColetarAgoraAsync(stoppingToken).ConfigureAwait(false);
+                var snapshot = await _agregador
+                    .ColetarAgoraAsync(ModoColetaTelemetria.Resumido, stoppingToken)
+                    .ConfigureAwait(false);
                 var falhas = snapshot.DiagnosticosColetores.Count(d => d.Estado is EstadoColetor.Falha or EstadoColetor.Timeout);
                 LogColetaConcluida(_logger, snapshot.ColetadoEmUtc, falhas);
 
