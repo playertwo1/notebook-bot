@@ -37,7 +37,11 @@ public sealed class N7HistoricoSqliteTests
             new[] { "amostras", "dias_consolidados", "eventos", "resumos_diarios", "resumos_mensais" },
             LerTabelas(ctx.Diretorio));
         Assert.Contains("fuso_id", LerColunas(ctx.Diretorio, "dias_consolidados"));
-        Assert.True(new FileInfo(ctx.Repo.CaminhoBanco).GetAccessControl().AreAccessRulesProtected);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(new FileInfo(ctx.Repo.CaminhoBanco).GetAccessControl().AreAccessRulesProtected);
+        }
+
         var reaberto = new RepositorioHistoricoSqlite(ctx.Diretorio, () => FusoLocal, relogio: ctx.Relogio);
 
         var serie = await reaberto.ObterSerieAsync(Cpu, AgoraUtc.AddHours(-1), AgoraUtc.AddHours(1));

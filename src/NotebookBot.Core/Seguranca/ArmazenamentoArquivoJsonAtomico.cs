@@ -267,9 +267,11 @@ public static class ArmazenamentoArquivoJsonAtomico
 
     internal delegate void EscreverFluxoDelegate(FileStream fluxo, ReadOnlySpan<byte> conteudo);
 
+    internal delegate void AcaoAclDelegate(string caminho, SecurityIdentifier? sidCriador);
+
     internal sealed record OperacoesPersistenciaAtomica(
-        Action<string, SecurityIdentifier?> GarantirDiretorioRestrito,
-        Action<string, SecurityIdentifier?> AplicarAclArquivoRestrito,
+        AcaoAclDelegate GarantirDiretorioRestrito,
+        AcaoAclDelegate AplicarAclArquivoRestrito,
         Action<string, string> MoverArquivo,
         EscreverFluxoDelegate EscreverFluxo,
         Func<FileStream, ReadOnlyMemory<byte>, CancellationToken, ValueTask> EscreverFluxoAsync)

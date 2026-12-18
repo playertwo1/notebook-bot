@@ -17,7 +17,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="NotebookBot.Service" />
     <InternalsVisibleTo Include="NotebookBot.Tray" />
-    <InternalsVisibleTo Include="NotebookBot.Tests" />
+    <InternalsVisibleTo Include="NotebookBot.Core.Tests" />
+    <InternalsVisibleTo Include="NotebookBot.Tray.Tests" />
   </ItemGroup>
 
 </Project>

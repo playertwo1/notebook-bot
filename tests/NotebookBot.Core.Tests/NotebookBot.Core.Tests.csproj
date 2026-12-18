@@ -15,9 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\NotebookBot.Core\NotebookBot.Core.csproj" />
-    <ProjectReference Include="..\..\src\NotebookBot.Service\NotebookBot.Service.csproj" />
-    <ProjectReference Include="..\..\src\NotebookBot.Tray\NotebookBot.Tray.csproj" />
   </ItemGroup>
 
 </Project>

@@ -12,8 +12,9 @@ public sealed class ResolvedorFontesPdf : IFontResolver
     private const string FaceRegular = "arial-regular";
     private const string FaceNegrito = "arial-bold";
 
-    private static readonly string[] CandidatasRegular = ["arial.ttf", "segoeui.ttf"];
-    private static readonly string[] CandidatasNegrito = ["arialbd.ttf", "segoeuib.ttf", "segoeui.ttf"];
+    private static readonly string[] CandidatasRegular = ["arial.ttf", "segoeui.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "FreeSans.ttf"];
+    private static readonly string[] CandidatasNegrito = ["arialbd.ttf", "segoeuib.ttf", "segoeui.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "FreeSansBold.ttf"];
+    private static readonly string[] PastasFontesUnix = ["/usr/share/fonts", "/usr/local/share/fonts", "/System/Library/Fonts", "/Library/Fonts"];
     private static readonly object TravaGlobal = new();
 
     /// <summary>Registra o resolvedor global uma única vez, mesmo com exportações simultâneas.</summary>
@@ -53,6 +54,47 @@ public sealed class ResolvedorFontesPdf : IFontResolver
             .FirstOrDefault();
     }
 
+    internal static string? EscolherArquivoSistema(bool negrito)
+    {
+        var pastaSistema = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        var caminho = EscolherArquivo(pastaSistema, negrito);
+        if (caminho is not null || OperatingSystem.IsWindows())
+        {
+            return caminho;
+        }
+
+        var candidatas = negrito ? CandidatasNegrito : CandidatasRegular;
+        foreach (var pastaUnix in PastasFontesUnix)
+        {
+            if (!Directory.Exists(pastaUnix))
+            {
+                continue;
+            }
+
+            var arquivos = Directory.EnumerateFiles(pastaUnix, "*.ttf", SearchOption.AllDirectories)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (arquivos.Length == 0)
+            {
+                continue;
+            }
+
+            foreach (var nome in candidatas)
+            {
+                var correspondencia = arquivos.FirstOrDefault(
+                    f => string.Equals(Path.GetFileName(f), nome, StringComparison.OrdinalIgnoreCase));
+                if (correspondencia is not null)
+                {
+                    return correspondencia;
+                }
+            }
+
+            return arquivos[0];
+        }
+
+        return null;
+    }
+
     public FontResolverInfo? ResolveTypeface(string familyName, bool isBold, bool isItalic)
     {
         return new FontResolverInfo(isBold ? FaceNegrito : FaceRegular);
@@ -60,8 +102,7 @@ public sealed class ResolvedorFontesPdf : IFontResolver
 
     public byte[]? GetFont(string faceName)
     {
-        var pasta = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-        var caminho = EscolherArquivo(pasta, faceName == FaceNegrito);
+        var caminho = EscolherArquivoSistema(faceName == FaceNegrito);
         if (caminho is null)
         {
             throw new FontesPdfIndisponiveisException();
