@@ -14,7 +14,7 @@ namespace NotebookBot.Tests;
 
 /// <summary>
 /// Testes regressivos da auditoria CP5 (N5):
-/// 1) ExecutorProcessosAutorizadosWindows exige .exe local canônico autorizado localmente, sem shell/args/UNC/associação,
+/// 1) ExecutorProcessosAutorizadosInstancia exige .exe local canônico autorizado localmente, sem shell/args/UNC/associação,
 ///    verifica caminho completo, SID proprietário, sessão e instância antes de listar/fechar, recusando incerteza;
 ///    configuração acessível localmente na bandeja e isolada de IPC/Telegram.
 /// 2) Reiniciar valida destino antes de fechar e aguarda saída normal com prazo, sem iniciar segunda instância.

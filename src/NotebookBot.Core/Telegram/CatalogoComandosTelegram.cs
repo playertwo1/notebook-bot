@@ -142,6 +142,26 @@ internal static class CatalogoComandosTelegram
         return !string.IsNullOrWhiteSpace(token);
     }
 
+    public static bool TentarExtrairCancelarContagemCallback(string? dadosCallback, out bool origemPainel)
+    {
+        origemPainel = false;
+        if (string.IsNullOrWhiteSpace(dadosCallback)) return false;
+
+        var normalizado = dadosCallback.Trim().ToLowerInvariant();
+        if (normalizado == RoteadorComandosTelegram.CallbackCancelarContagem)
+        {
+            return true;
+        }
+
+        if (normalizado == RoteadorComandosTelegram.CallbackCancelarContagemPainel)
+        {
+            origemPainel = true;
+            return true;
+        }
+
+        return false;
+    }
+
     public static bool TentarObterAcaoCriticaPorComando(string? comandoNormalizado, out string acaoControle)
     {
         acaoControle = (comandoNormalizado ?? string.Empty).Trim().ToLowerInvariant() switch
@@ -243,6 +263,7 @@ internal static class CatalogoComandosTelegram
     public static string ObterCategoriaSeguraCallback(string? dadosCallback)
     {
         if (EhCallbackNavegacaoPainel(dadosCallback)) return "callback:navegacao";
+        if (TentarExtrairCancelarContagemCallback(dadosCallback, out _)) return "callback:cancelar_contagem";
         if (TentarExtrairMidiaPainelCallback(dadosCallback, out _, out _)) return "callback:painel:midia";
         if (dadosCallback is not null && dadosCallback.Trim().StartsWith(RoteadorComandosTelegram.PrefixoPainel, StringComparison.OrdinalIgnoreCase)
             && !TentarExtrairAcaoPainelCallback(dadosCallback, out _)) return "callback:painel";

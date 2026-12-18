@@ -448,11 +448,12 @@ public sealed class DespachoParticionadoAssincronoTrayTests
     [Fact]
     public async Task AmbienteProcessosWindowsReal_AguardarIntervaloAsync_HonraCancelamentoSemBloquear()
     {
+        var ambienteReal = new AmbienteProcessosWindowsReal(new SinalEncerramentoSessaoWindows());
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(80));
         var cronometro = Stopwatch.StartNew();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => AmbienteProcessosWindowsReal.Instancia.AguardarIntervaloAsync(TimeSpan.FromSeconds(5), cts.Token));
+            () => ambienteReal.AguardarIntervaloAsync(TimeSpan.FromSeconds(5), cts.Token));
 
         cronometro.Stop();
         Assert.True(cronometro.ElapsedMilliseconds < 500, $"AguardarIntervaloAsync demorou {cronometro.ElapsedMilliseconds} ms ao cancelar.");

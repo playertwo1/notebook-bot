@@ -132,6 +132,97 @@ internal sealed class ProcessadorNavegacaoPainelCallback
             .ConfigureAwait(false);
     }
 
+    public async Task ResponderCallbackEEditarMensagemAsync(
+        AtualizacaoTelegram atualizacao,
+        string? token,
+        string textoAvisoCallbackPtBr,
+        string mensagemPtBr,
+        IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>>? botoesInline = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(atualizacao.CallbackId))
+        {
+            await _transporte.ResponderCallbackAsync(
+                token,
+                atualizacao.CallbackId,
+                textoAvisoCallbackPtBr,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        var textoLimitado = PainelTelegram.Limitar(mensagemPtBr);
+        var botoes = botoesInline ?? [];
+
+        if (atualizacao.MensagemId is > 0)
+        {
+            try
+            {
+                await _transporte.EditarMensagemComBotoesAsync(
+                    token,
+                    atualizacao.ChatId,
+                    atualizacao.MensagemId.Value,
+                    textoLimitado,
+                    botoes,
+                    cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (MensagemTelegramInexistenteException)
+            {
+                _emitirLogSeguro("Mensagem de confirmação não existe mais no chat; enviando resultado em nova mensagem.");
+            }
+        }
+
+        if (botoes.Count > 0)
+        {
+            await _transporte.EnviarMensagemComBotoesAsync(
+                token,
+                atualizacao.ChatId,
+                textoLimitado,
+                botoes,
+                cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await _transporte.EnviarMensagemAsync(
+                token,
+                atualizacao.ChatId,
+                textoLimitado,
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<bool> AtualizarMenuPainelAsync(
+        AtualizacaoTelegram atualizacao,
+        string? token,
+        MenuPainelTelegram menu,
+        StatusVinculoTelegram status,
+        IReadOnlyList<AgendamentoConfirmado> agendamentosAtuais,
+        string textoAvisoCallbackPtBr,
+        CancellationToken cancellationToken = default)
+    {
+        if (_painel is null || string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        await _painel.NavegarAsync(
+            token,
+            atualizacao.ChatId,
+            atualizacao.MensagemId,
+            menu,
+            status,
+            agendamentosAtuais.Count,
+            cancellationToken).ConfigureAwait(false);
+
+        await ResponderCallbackAsync(atualizacao, token, textoAvisoCallbackPtBr, cancellationToken)
+            .ConfigureAwait(false);
+        return true;
+    }
+
     private static string MontarAvisoBotaoExpirado(AtualizacaoTelegram atualizacao, TimeSpan atraso)
     {
         var pedido = RoteadorComandosTelegram.ObterCategoriaSeguraCallback(atualizacao.DadosCallback) switch

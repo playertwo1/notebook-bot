@@ -179,7 +179,7 @@ public sealed class LeitorCotasOpenUsageSessaoWindows
     }
 }
 
-internal sealed class AmbienteOpenUsageWindowsReal : IAmbienteOpenUsageLocal
+internal sealed partial class AmbienteOpenUsageWindowsReal : IAmbienteOpenUsageLocal
 {
     private const int MaxResponseBytes = 256 * 1024;
     private const string TargetCredencial = "openusage:quota-router";
@@ -467,11 +467,12 @@ internal sealed class AmbienteOpenUsageWindowsReal : IAmbienteOpenUsageLocal
         public string UserName;
     }
 
-    [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [LibraryImport("advapi32.dll", EntryPoint = "CredReadW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern bool CredRead(string target, uint type, uint flags, out IntPtr credential);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CredRead(string target, uint type, uint flags, out IntPtr credential);
 
-    [DllImport("advapi32.dll")]
+    [LibraryImport("advapi32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern void CredFree(IntPtr buffer);
+    private static partial void CredFree(IntPtr buffer);
 }

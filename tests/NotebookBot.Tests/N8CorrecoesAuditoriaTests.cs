@@ -753,6 +753,9 @@ public sealed class N8CorrecoesAuditoriaTests
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("Histórico indisponível neste teste.");
 
+        public Task<IReadOnlyList<EventoHistorico>> ObterEventosRecentesPorCategoriaAsync(string categoria, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, int limite, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Histórico indisponível neste teste.");
+
         public Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default)
             => throw new NotSupportedException("Histórico indisponível neste teste.");
 

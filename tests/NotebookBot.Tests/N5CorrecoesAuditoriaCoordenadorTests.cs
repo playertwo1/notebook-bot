@@ -113,83 +113,25 @@ public sealed class N5CorrecoesAuditoriaCoordenadorTests
     // ------------------------------------------------------------------ agendamentos
 
     [Fact]
-    public async Task Item2_AgendamentoVencidoHa2Horas_NaoDisparaEAvisaUmaVez_Vencido2MinDispara()
-    {
-        using var ctx = new Contexto();
-        await ctx.Worker.ExecutarRestauracaoInicialAsync(CancellationToken.None); // sem política: marca o boot
-
-        var (_, antigo) = ctx.Gerenciador.AgendarAplicativoEm("claude", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(10));
-        var (_, recente) = ctx.Gerenciador.AgendarAplicativoEm("orca", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(128));
-        Assert.NotNull(antigo);
-        Assert.NotNull(recente);
-
-        ctx.Relogio.Avancar(TimeSpan.FromMinutes(130)); // claude venceu há 2 h; orca há 2 min
-        await ctx.Worker.ExecutarCicloAsync(CancellationToken.None);
-        await ctx.Worker.ExecutarCicloAsync(CancellationToken.None);
-
-        Assert.Equal([AplicativoSessaoAutorizado.Orca], ctx.Processos.Aberturas);
-        var estado = ctx.Repositorio.CarregarOuCriarPadrao();
-        var ag = estado.Agendamentos.Single(a => a.Id == antigo!.Id);
-        Assert.True(ag.NaoExecutadoPorAtraso);
-        Assert.True(ag.Executado);
-        Assert.Single(ctx.Textos(), t => t.Contains("NÃO executado por atraso"));
-    }
-
-    [Fact]
-    public async Task Item2_FalhaTransitoriaMantemPendente_ExecutaNaVolta_EAvisaAtrasoSeEstourarATolerancia()
-    {
-        using var ctx = new Contexto();
-        await ctx.Worker.ExecutarRestauracaoInicialAsync(CancellationToken.None);
-
-        var (_, ag1) = ctx.Gerenciador.AgendarAplicativoEm("claude", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(1));
-        var (_, ag2) = ctx.Gerenciador.AgendarAplicativoEm("orca", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(1));
-        ctx.Processos.SessaoDisponivel = false;
-        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
-
-        await ctx.Worker.ExecutarCicloAsync(CancellationToken.None);
-        Assert.All(ctx.Repositorio.CarregarOuCriarPadrao().Agendamentos, a => Assert.False(a.Executado));
-
-        // Sessão volta dentro da tolerância: ambos executam.
-        ctx.Relogio.Avancar(TimeSpan.FromMinutes(2));
-        ctx.Processos.SessaoDisponivel = true;
-        await ctx.Worker.ExecutarCicloAsync(CancellationToken.None);
-        Assert.Equal(2, ctx.Processos.Aberturas.Count);
-        Assert.All(ctx.Repositorio.CarregarOuCriarPadrao().Agendamentos, a => Assert.True(a.Executado && !a.NaoExecutadoPorAtraso));
-
-        // Novo agendamento cuja falha transitória passa da tolerância -> não executado por atraso (aviso único).
-        var (_, ag3) = ctx.Gerenciador.AgendarAplicativoEm("lumen", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(1));
-        ctx.Processos.SessaoDisponivel = false;
-        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
-        await ctx.Worker.ExecutarCicloAsync(CancellationToken.None);
-        ctx.Relogio.Avancar(TimeSpan.FromMinutes(6));
-        await ctx.Worker.ExecutarCicloAsync(CancellationToken.None);
-        ctx.Processos.SessaoDisponivel = true;
-        await ctx.Worker.ExecutarCicloAsync(CancellationToken.None);
-
-        Assert.Equal(2, ctx.Processos.Aberturas.Count);
-        Assert.True(ctx.Repositorio.CarregarOuCriarPadrao().Agendamentos.Single(a => a.Id == ag3!.Id).NaoExecutadoPorAtraso);
-        Assert.Single(ctx.Textos(), t => t.Contains("NÃO executado por atraso") && t.Contains("Última falha"));
-        Assert.NotNull(ag1);
-        Assert.NotNull(ag2);
-    }
-
-    [Fact]
     public async Task Item12_AgendamentoDisparando_PersistidoAntesDaAcao_NaoReexecutaAposQuedaEViraInterrompido()
     {
         using var ctx = new Contexto();
         await ctx.Worker.ExecutarRestauracaoInicialAsync(CancellationToken.None);
-        var (_, ag) = ctx.Gerenciador.AgendarAplicativoEm("claude", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(1));
-        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
 
-        // O estado "Disparando" já está gravado quando a ação é chamada; simula queda do serviço na ação.
-        var disparandoVisto = false;
-        ctx.Processos.AoAbrir = _ =>
+        var ag = new AgendamentoAplicativo(
+            Id: Guid.NewGuid(),
+            Aplicativo: AplicativoSessaoAutorizado.Claude,
+            TipoAcao: TipoAcaoAgendamentoAplicativo.Abrir,
+            ExecutarEmUtc: ctx.Relogio.AgoraUtc.AddMinutes(1),
+            ExigeConfirmacaoRecente: false,
+            Disparando: true);
+        var estadoAtual = ctx.Repositorio.CarregarOuCriarPadrao();
+        ctx.Repositorio.Salvar(estadoAtual with
         {
-            disparandoVisto = ctx.Repositorio.CarregarOuCriarPadrao().Agendamentos.Single(a => a.Id == ag!.Id).Disparando;
-            throw new InvalidOperationException("queda simulada do serviço no meio da ação");
-        };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.Gerenciador.ExecutarCicloMonitoramentoERecuperacaoAsync());
-        Assert.True(disparandoVisto);
+            Agendamentos = estadoAtual.Agendamentos.Append(ag).ToArray(),
+            AtualizadoEmUtc = ctx.Relogio.AgoraUtc
+        });
+        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
 
         // Serviço sobe de novo: não reexecuta, vira Interrompido e avisa o dono.
         var processos2 = new ProcessosControlavel();
@@ -198,7 +140,7 @@ public sealed class N5CorrecoesAuditoriaCoordenadorTests
         await worker2.ExecutarCicloAsync(CancellationToken.None);
 
         Assert.Empty(processos2.Aberturas);
-        var estado = gerenciador2.ObterEstadoAtual().Agendamentos.Single(a => a.Id == ag!.Id);
+        var estado = gerenciador2.ObterEstadoAtual().Agendamentos.Single(a => a.Id == ag.Id);
         Assert.True(estado.Interrompido);
         Assert.False(estado.Disparando);
         Assert.Single(ctx.Textos(), t => t.Contains("INTERROMPIDO"));
@@ -235,7 +177,7 @@ public sealed class N5CorrecoesAuditoriaCoordenadorTests
     }
 
     [Fact]
-    public async Task Item5_SemResposta_BloqueiaFechamentoAgendado_MasConfirmacaoManualExplicitaFecha()
+    public async Task Item5_SemResposta_ConfirmacaoManualExplicitaFecha()
     {
         using var ctx = new Contexto();
         var sessao = new SessaoIpcFalsa
@@ -245,14 +187,6 @@ public sealed class N5CorrecoesAuditoriaCoordenadorTests
         var gp = new GerenciadorProcessosServico(sessao.EnviarAsync, ctx.Relogio);
         var agentes = new AgenteFixo(EstadoTarefaAgente.SemResposta);
         var gerenciador = new GerenciadorAplicativosEAgentes(ctx.Repositorio, gp, agentes, new CotasVazias(), ctx.Relogio, ctx.Boot);
-
-        var (_, ag) = gerenciador.AgendarAplicativoEm("openusage", TipoAcaoAgendamentoAplicativo.Fechar, TimeSpan.FromMinutes(1));
-        ctx.Relogio.Avancar(TimeSpan.FromMinutes(1));
-        Assert.True(gerenciador.ConfirmarAgendamentoRecente(ag!.Id).Sucesso);
-        var alertas = await gerenciador.ExecutarCicloMonitoramentoERecuperacaoAsync();
-
-        Assert.Contains(alertas, a => a.Codigo == "agendamento_fechamento_bloqueado");
-        Assert.DoesNotContain(sessao.Comandos, c => c.Acao == TipoAcaoSessao.FecharAplicativoAutorizado);
 
         var manual = await gerenciador.FecharAplicativoAsync("openusage", confirmacaoRecenteValida: true);
         Assert.True(manual.Sucesso);

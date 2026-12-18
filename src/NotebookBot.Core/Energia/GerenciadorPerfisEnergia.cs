@@ -1,3 +1,4 @@
+using System.Text;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Painel;
 
@@ -21,6 +22,8 @@ public sealed record PerfilEnergia(
 /// </summary>
 public sealed class GerenciadorPerfisEnergia
 {
+    public const int TamanhoMaximoIdPerfilPersonalizado = 17;
+
     private readonly IControleTela _controleTela;
     private readonly IControleEnergia _controleEnergia;
     private readonly object _trava = new();
@@ -92,6 +95,12 @@ public sealed class GerenciadorPerfisEnergia
             return ResultadoOperacaoEnergia.Falha("Identificador sem espaços e nome do perfil são obrigatórios.");
         }
 
+        if (IdPersonalizadoExcedeLimite(idNormalizado))
+        {
+            return ResultadoOperacaoEnergia.Falha(
+                $"O identificador do perfil deve ter no máximo {TamanhoMaximoIdPerfilPersonalizado} caracteres (e até {TamanhoMaximoIdPerfilPersonalizado} bytes em UTF-8).");
+        }
+
         if (!Enum.IsDefined(perfil.PlanoEnergia) || !Enum.IsDefined(perfil.NivelNotificacao))
         {
             return ResultadoOperacaoEnergia.Falha("Plano de energia ou nível de notificação inválido.");
@@ -122,6 +131,12 @@ public sealed class GerenciadorPerfisEnergia
         if (string.IsNullOrWhiteSpace(idNormalizado) || idNormalizado.Any(char.IsWhiteSpace) || string.IsNullOrWhiteSpace(perfil.Nome))
         {
             return ResultadoOperacaoEnergia.Falha("Identificador sem espaços e nome do perfil são obrigatórios.");
+        }
+
+        if (IdPersonalizadoExcedeLimite(idNormalizado))
+        {
+            return ResultadoOperacaoEnergia.Falha(
+                $"O identificador do perfil deve ter no máximo {TamanhoMaximoIdPerfilPersonalizado} caracteres (e até {TamanhoMaximoIdPerfilPersonalizado} bytes em UTF-8).");
         }
 
         if (!Enum.IsDefined(perfil.PlanoEnergia) || !Enum.IsDefined(perfil.NivelNotificacao))
@@ -346,6 +361,20 @@ public sealed class GerenciadorPerfisEnergia
             $"Perfil '{perfil.Nome}' aplicado (plano {perfil.PlanoEnergia}, brilho {perfil.BrilhoPercentual}%).{notaInteligente}{avisoHibernacao}",
             algumSimulado);
     }
+
+    internal void RegistrarPerfilLegadoParaTeste(PerfilEnergia perfil)
+    {
+        ArgumentNullException.ThrowIfNull(perfil);
+        var idNormalizado = NormalizarId(perfil.Id);
+        lock (_trava)
+        {
+            _perfis[idNormalizado] = perfil with { Id = idNormalizado, EhPadraoSistema = false };
+        }
+    }
+
+    private static bool IdPersonalizadoExcedeLimite(string idNormalizado) =>
+        idNormalizado.Length > TamanhoMaximoIdPerfilPersonalizado
+        || Encoding.UTF8.GetByteCount(idNormalizado) > TamanhoMaximoIdPerfilPersonalizado;
 
     private static string NormalizarId(string? id)
     {
