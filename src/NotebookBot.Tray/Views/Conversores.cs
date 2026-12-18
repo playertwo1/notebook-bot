@@ -45,3 +45,13 @@ public sealed class ConversorBooleanoInverso : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is not true;
 }
+
+/// <summary>Retorna verdadeiro quando o valor textual coincide com o parâmetro (ex.: seleção em RadioButton).</summary>
+public sealed class ConversorIgualdadeTexto : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        string.Equals(value?.ToString(), parameter?.ToString(), StringComparison.Ordinal);
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}

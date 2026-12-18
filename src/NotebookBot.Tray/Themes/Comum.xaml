@@ -5,6 +5,7 @@
     <v:ConversorNaoNuloVisibilidade x:Key="ConversorNaoNulo" />
     <v:ConversorVisibilidadeInversa x:Key="ConversorVisibilidadeInversa" />
     <v:ConversorBooleanoInverso x:Key="ConversorBooleanoInverso" />
+    <v:ConversorIgualdadeTexto x:Key="ConversorIgualdadeTexto" />
     <v:ConversorTemItens x:Key="ConversorTemItens" />
 
     <!-- Tons semanticos: o ViewModel informa o tom em Tag ("Destaque", "Azul", "Roxo", "Ambar", "Vermelho"). -->
@@ -138,6 +139,59 @@
         <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
     </Style>
 
+    <Style x:Key="EstiloOpcaoSeletor" TargetType="RadioButton">
+        <Setter Property="Background" Value="{DynamicResource PincelCartao}" />
+        <Setter Property="Foreground" Value="{DynamicResource PincelTexto}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PincelBorda}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="14,7" />
+        <Setter Property="Margin" Value="0,0,8,8" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Fundo"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="8"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          RecognizesAccessKey="True"
+                                          TextElement.Foreground="{TemplateBinding Foreground}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                            <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True" />
+                                <Condition Property="IsChecked" Value="False" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Fundo" Property="Background" Value="{DynamicResource PincelBorda}" />
+                        </MultiTrigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Fundo" Property="Opacity" Value="0.72" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Fundo" Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+                            <Setter TargetName="Fundo" Property="BorderThickness" Value="2" />
+                            <Setter TargetName="Fundo" Property="Margin" Value="-1" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="EstiloItemMenu" TargetType="ListBoxItem">
         <Setter Property="Foreground" Value="{DynamicResource PincelTextoSecundario}" />
         <Setter Property="Margin" Value="0,2" />
@@ -149,12 +203,17 @@
                         <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" />
                     </Border>
                     <ControlTemplate.Triggers>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True" />
+                                <Condition Property="IsSelected" Value="False" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Fundo" Property="Background" Value="{DynamicResource PincelBorda}" />
+                            <Setter Property="Foreground" Value="{DynamicResource PincelTexto}" />
+                        </MultiTrigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Fundo" Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
                             <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
-                        </Trigger>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Fundo" Property="Background" Value="{DynamicResource PincelBorda}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Fundo" Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
