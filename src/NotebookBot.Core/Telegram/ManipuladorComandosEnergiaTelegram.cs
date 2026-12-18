@@ -181,7 +181,7 @@ internal sealed class ManipuladorComandosEnergiaTelegram
 
         if (hibernacaoDisponivel == false)
         {
-            linhas.Add("Hibernação indisponível no Windows (powercfg /a): o botão está oculto. O desligamento nunca substitui a hibernação.");
+            linhas.Add(TextosUsuario.HibernacaoIndisponivelBotaoOculto);
             linhas.Add("Desligar, reiniciar e suspender pedem confirmação de uso único (60 s) antes de qualquer efeito.");
         }
         else

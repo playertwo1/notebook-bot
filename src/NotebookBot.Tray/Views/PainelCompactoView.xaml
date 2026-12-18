@@ -15,7 +15,7 @@
     <Border Background="{DynamicResource PincelCartao}"
             BorderBrush="{DynamicResource PincelBorda}"
             BorderThickness="1"
-            CornerRadius="14"
+            CornerRadius="{StaticResource RaioCartao}"
             Padding="18">
         <StackPanel>
             <Grid>
@@ -40,7 +40,7 @@
                     Style="{StaticResource EstiloBordaTom}"
                     Background="{DynamicResource PincelSuperficie}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{StaticResource RaioControle}"
                     Padding="10,8"
                     Margin="0,12,0,0"
                     Visibility="{Binding MostrarMensagemAcao, Converter={StaticResource ConversorVisibilidade}}">
@@ -70,7 +70,7 @@
             <Border Background="{DynamicResource PincelSuperficie}"
                     BorderBrush="{DynamicResource PincelBorda}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{StaticResource RaioControle}"
                     Padding="12"
                     Margin="0,16,0,12"
                     Visibility="{Binding MostrarCarregando, Converter={StaticResource ConversorVisibilidade}}">
@@ -89,7 +89,7 @@
                     Style="{StaticResource EstiloBordaTom}"
                     Background="{DynamicResource PincelSuperficie}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{StaticResource RaioControle}"
                     Padding="12"
                     Margin="0,16,0,12"
                     Visibility="{Binding MostrarPlaceholderSemContato, Converter={StaticResource ConversorVisibilidade}}">

@@ -177,7 +177,8 @@ public sealed class PainelTelegramSubmenusLiveTests
             await ctxIndisponivel.CallbackAsync("painel:energia", mensagemId: idPainel);
 
             var edicao = ctxIndisponivel.Transporte.ObterEdicoes().Last();
-            Assert.Contains("Hibernação indisponível no Windows (powercfg /a)", edicao.TextoPtBr, StringComparison.Ordinal);
+            Assert.Contains(TextosUsuario.HibernacaoIndisponivelBotaoOculto, edicao.TextoPtBr, StringComparison.Ordinal);
+            Assert.DoesNotContain("powercfg", edicao.TextoPtBr, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(edicao.Botoes.SelectMany(l => l), b => b.TextoPtBr == "Hibernar");
             Assert.Contains(edicao.Botoes.SelectMany(l => l), b => b.TextoPtBr == "Suspender");
         }

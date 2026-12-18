@@ -608,7 +608,7 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
         var nome = CatalogoAplicativosAutorizados.ObterNomeExibicao(app);
         var acaoTexto = tipoAcao == TipoAcaoAgendamentoAplicativo.Abrir ? "abertura" : "fechamento";
         return (ResultadoOperacaoAplicativo.Ok(
-            $"Agendamento de {acaoTexto} para '{nome}' criado ({alvoUtc:HH:mm:ss} UTC, id {agendamento.Id.ToString("N")[..8]}).",
+            $"Agendamento de {acaoTexto} para '{nome}' criado ({TextosUsuario.FormatarHoraLocal(alvoUtc)}, horário local, id {agendamento.Id.ToString("N")[..8]}).",
             [app]), agendamento);
     }
 

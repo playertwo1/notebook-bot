@@ -149,7 +149,7 @@ public sealed class PaginaEnergiaViewModel : PaginaBase
         else
         {
             Faixas.Add(new FaixaPagina(
-                "Hibernação indisponível no Windows (powercfg /a): o botão está oculto. O desligamento nunca substitui a hibernação.",
+                TextosUsuario.HibernacaoIndisponivelBotaoOculto,
                 Tons.Neutro,
                 null));
         }

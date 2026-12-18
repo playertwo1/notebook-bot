@@ -124,7 +124,7 @@ public static class AnalisadorSnapshotOpenUsageV1
 
                         var resumoMetric = usedPercent.HasValue
                             ? $"{usedPercent.Value:0.#}% usado ({Math.Max(0, 100 - usedPercent.Value):0.#}% livre, status={status}" +
-                              (resetsAt.HasValue ? $", renova {resetsAt.Value:dd/MM HH:mm} UTC)" : ")")
+                              (resetsAt.HasValue ? $", renova {TextosUsuario.FormatarDataHoraLocal(resetsAt.Value)})" : ")")
                             : $"leitura indisponível (status={status})";
 
                         cotas.Add(new CotaProvedorOpenUsage(

@@ -42,7 +42,10 @@
                     <StackPanel>
                         <TextBlock Text="ESTADO DO NOTEBOOK" FontSize="11" Style="{StaticResource EstiloRotuloSecundario}" />
                         <TextBlock Text="{Binding EstadoResumo}" FontWeight="SemiBold" Margin="0,6,0,0" TextWrapping="Wrap" />
-                        <TextBlock Text="Apenas proprietário" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,8,0,0" />
+                        <TextBlock Text="Controle exclusivo do proprietário vinculado"
+                                   ToolTip="Somente a conta do Telegram vinculada como proprietária pode enviar comandos para este computador."
+                                   Style="{StaticResource EstiloRotuloSecundario}"
+                                   Margin="0,8,0,0" />
                         <Button Style="{StaticResource EstiloBotao}"
                                 Content="Ocultar para a bandeja"
                                 AutomationProperties.Name="Ocultar para a bandeja"
@@ -87,7 +90,7 @@
                     Style="{StaticResource EstiloBordaTom}"
                     Background="{DynamicResource PincelSuperficie}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{StaticResource RaioControle}"
                     Padding="14,10"
                     Margin="24,20,24,0"
                     Visibility="{Binding MostrarBannerSemContato, Converter={StaticResource ConversorVisibilidade}}">
@@ -114,7 +117,7 @@
                     Style="{StaticResource EstiloBordaTom}"
                     Background="{DynamicResource PincelSuperficie}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{StaticResource RaioControle}"
                     Padding="14,8"
                     Margin="24,12,24,0"
                     Visibility="{Binding EhDemonstracao, Converter={StaticResource ConversorVisibilidade}}">
@@ -126,7 +129,7 @@
                     Style="{StaticResource EstiloBordaTom}"
                     Background="{DynamicResource PincelSuperficie}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{StaticResource RaioControle}"
                     Padding="14,8"
                     Margin="24,12,24,0"
                     Visibility="{Binding MostrarMensagemAcao, Converter={StaticResource ConversorVisibilidade}}">

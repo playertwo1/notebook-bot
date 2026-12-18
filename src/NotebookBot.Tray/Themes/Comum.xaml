@@ -6,6 +6,11 @@
     <v:ConversorVisibilidadeInversa x:Key="ConversorVisibilidadeInversa" />
     <v:ConversorBooleanoInverso x:Key="ConversorBooleanoInverso" />
     <v:ConversorTemItens x:Key="ConversorTemItens" />
+    <v:ConversorIgualdadeTexto x:Key="ConversorIgualdadeTexto" />
+
+    <!-- Tokens de raio compartilhados entre todos os cartões, faixas e controles. -->
+    <CornerRadius x:Key="RaioCartao">12</CornerRadius>
+    <CornerRadius x:Key="RaioControle">8</CornerRadius>
 
     <!-- Tons semanticos: o ViewModel informa o tom em Tag ("Destaque", "Azul", "Roxo", "Ambar", "Vermelho"). -->
     <Style x:Key="EstiloTextoTom" TargetType="TextBlock">
@@ -67,7 +72,7 @@
         <Setter Property="Background" Value="{DynamicResource PincelCartao}" />
         <Setter Property="BorderBrush" Value="{DynamicResource PincelBorda}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="CornerRadius" Value="{StaticResource RaioCartao}" />
         <Setter Property="Padding" Value="16" />
     </Style>
 
@@ -105,7 +110,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="8"
+                            CornerRadius="{StaticResource RaioControle}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True" />
                     </Border>
@@ -138,6 +143,20 @@
         <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
     </Style>
 
+    <Style x:Key="EstiloBotaoSelecionavel" TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Selecionado">
+                <Setter Property="Background" Value="{DynamicResource PincelFundoDestaque}" />
+                <Setter Property="Foreground" Value="{DynamicResource PincelDestaqueTexto}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PincelDestaque}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <v:ConversorEstiloCondicional x:Key="ConversorEstiloBotaoPerigo"
+                                  EstiloVerdadeiro="{StaticResource EstiloBotaoPerigo}"
+                                  EstiloFalso="{StaticResource EstiloBotao}" />
+
     <Style x:Key="EstiloItemMenu" TargetType="ListBoxItem">
         <Setter Property="Foreground" Value="{DynamicResource PincelTextoSecundario}" />
         <Setter Property="Margin" Value="0,2" />
@@ -145,7 +164,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Fundo" CornerRadius="8" Padding="12,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
+                    <Border x:Name="Fundo" CornerRadius="{StaticResource RaioControle}" Padding="12,8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
                         <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -181,7 +200,7 @@
                     <Border Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="8"
+                            CornerRadius="{StaticResource RaioControle}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter />
                     </Border>
@@ -263,7 +282,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="8">
+                            CornerRadius="{StaticResource RaioControle}">
                         <ScrollViewer x:Name="PART_ContentHost" Padding="{TemplateBinding Padding}" Focusable="False" />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -290,7 +309,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="8">
+                            CornerRadius="{StaticResource RaioControle}">
                         <ScrollViewer x:Name="PART_ContentHost" Padding="{TemplateBinding Padding}" Focusable="False" />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -397,7 +416,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBoxItem">
-                    <Border x:Name="Fundo" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Fundo" Background="Transparent" CornerRadius="{StaticResource RaioControle}" Padding="{TemplateBinding Padding}">
                         <ContentPresenter />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -440,7 +459,7 @@
                                             Background="{TemplateBinding Background}"
                                             BorderBrush="{TemplateBinding BorderBrush}"
                                             BorderThickness="{TemplateBinding BorderThickness}"
-                                            CornerRadius="8">
+                                            CornerRadius="{StaticResource RaioControle}">
                                         <Path Width="10"
                                               Height="6"
                                               Margin="0,0,12,0"
@@ -479,7 +498,7 @@
                             <Border Background="{DynamicResource PincelCartao}"
                                     BorderBrush="{DynamicResource PincelBorda}"
                                     BorderThickness="1"
-                                    CornerRadius="8"
+                                    CornerRadius="{StaticResource RaioControle}"
                                     Padding="4"
                                     Margin="0,4,0,0"
                                     MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"

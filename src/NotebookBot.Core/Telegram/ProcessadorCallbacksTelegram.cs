@@ -164,9 +164,10 @@ internal sealed class ProcessadorCallbacksTelegram
                     atualizacao.UserId, status.SessaoAtivaId, status.VersaoSessao, acaoControle);
 
                 var rotuloAcao = RoteadorComandosTelegram.ObterRotuloAcaoControlePtBr(acaoControle);
-                var textoConfirmacao =
-                    $"Confirmação necessária para '{rotuloAcao}'. " +
-                    $"Clique em Confirmar em até {_avaliadorExpiracao.LimiteExpiracao.TotalSeconds:0}s (uso único, sessão v{status.VersaoSessao}).";
+                var textoConfirmacao = TextosUsuario.ConfirmacaoNecessariaAcao(
+                    rotuloAcao,
+                    null,
+                    _avaliadorExpiracao.LimiteExpiracao);
 
                 IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoes =
                 [

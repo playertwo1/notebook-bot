@@ -154,8 +154,7 @@ internal sealed class ProcessadorMensagensTextoTelegram
         var nomeComando = ExtrairNomeParaD20(atualizacao);
         if (!atualizacao.EnviadoEmUtc.HasValue)
         {
-            const string avisoSemData =
-                "Não foi possível confirmar o horário de envio do comando; ação descartada pela regra D20. Agendamentos confirmados permanecem preservados.";
+            const string avisoSemData = TextosUsuario.ComandoSemHorarioDescartado;
 
             await EnviarRespostaMensagemAsync(atualizacao.ChatId, token, avisoSemData, cancellationToken).ConfigureAwait(false);
             _emitirLogSeguro($"Comando Telegram '{SanitizadorLogSeguro.SanitizarTexto(nomeComando, 64)}' descartado pela regra D20 por ausência de timestamp.");
@@ -256,10 +255,10 @@ internal sealed class ProcessadorMensagensTextoTelegram
         var rotuloAcao = RoteadorComandosTelegram.ObterRotuloAcaoControlePtBr(acaoCritica);
         var avisoContextual = avisoAgendamento
             ?? await _roteador.ObterAvisoContextualConfirmacaoAsync(acaoCritica, cancellationToken).ConfigureAwait(false);
-        var sufixoAviso = string.IsNullOrWhiteSpace(avisoContextual) ? string.Empty : $" {avisoContextual}";
-        var textoConfirmacao =
-            $"Confirmação necessária para '{rotuloAcao}'.{sufixoAviso} " +
-            $"Clique em Confirmar em até {_avaliadorExpiracao.LimiteExpiracao.TotalSeconds:0}s (uso único, sessão v{status.VersaoSessao}).";
+        var textoConfirmacao = TextosUsuario.ConfirmacaoNecessariaAcao(
+            rotuloAcao,
+            avisoContextual,
+            _avaliadorExpiracao.LimiteExpiracao);
 
         IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoes =
         [
