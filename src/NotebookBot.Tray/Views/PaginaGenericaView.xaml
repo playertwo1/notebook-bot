@@ -24,7 +24,7 @@
                                 Style="{StaticResource EstiloBordaTom}"
                                 Background="{DynamicResource PincelSuperficie}"
                                 BorderThickness="1"
-                                CornerRadius="10"
+                                CornerRadius="{StaticResource RaioControle}"
                                 Padding="14,10"
                                 Margin="0,0,0,12">
                             <Grid>
@@ -34,21 +34,11 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{Binding Texto}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 <Button Grid.Column="1"
+                                        Style="{Binding Comando.Perigo, FallbackValue=False, Converter={StaticResource ConversorEstiloBotaoPerigo}}"
                                         Content="{Binding Comando.Texto}"
                                         AutomationProperties.Name="{Binding Comando.Texto}"
                                         Command="{Binding Comando.Comando}"
-                                        Visibility="{Binding Comando, Converter={StaticResource ConversorNaoNulo}}">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Comando.Perigo, FallbackValue=False}" Value="True">
-                                                    <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
+                                        Visibility="{Binding Comando, Converter={StaticResource ConversorNaoNulo}}" />
                             </Grid>
                         </Border>
                     </DataTemplate>
@@ -63,20 +53,10 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Button Content="{Binding Texto}"
+                        <Button Style="{Binding Perigo, Converter={StaticResource ConversorEstiloBotaoPerigo}}"
+                                Content="{Binding Texto}"
                                 AutomationProperties.Name="{Binding Texto}"
-                                Command="{Binding Comando}">
-                            <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Perigo}" Value="True">
-                                            <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
-                        </Button>
+                                Command="{Binding Comando}" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -123,7 +103,7 @@
                                             Background="{DynamicResource PincelSuperficie}"
                                             BorderBrush="{DynamicResource PincelBorda}"
                                             BorderThickness="1"
-                                            CornerRadius="6"
+                                            CornerRadius="{StaticResource RaioControle}"
                                             Padding="6,2"
                                             Visibility="{Binding Dica, Converter={StaticResource ConversorNaoNulo}}">
                                         <!-- Rótulo de origem: Medido, Estimado ou Indisponível (vem de IndicadorPainel.Origem). -->
@@ -213,7 +193,7 @@
                             <Border Background="{DynamicResource PincelCartao}"
                                     BorderBrush="{DynamicResource PincelBorda}"
                                     BorderThickness="1"
-                                    CornerRadius="10"
+                                    CornerRadius="{StaticResource RaioCartao}"
                                     Padding="14,10"
                                     Margin="0,0,0,8">
                                 <Grid>
@@ -233,36 +213,16 @@
                                                Margin="12,0"
                                                VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Content="{Binding Primario.Texto}"
+                                        <Button Style="{Binding Primario.Perigo, FallbackValue=False, Converter={StaticResource ConversorEstiloBotaoPerigo}}"
+                                                Content="{Binding Primario.Texto}"
                                                 AutomationProperties.Name="{Binding Primario.Texto}"
                                                 Command="{Binding Primario.Comando}"
-                                                Visibility="{Binding Primario, Converter={StaticResource ConversorNaoNulo}}">
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Primario.Perigo, FallbackValue=False}" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
-                                        <Button Content="{Binding Secundario.Texto}"
+                                                Visibility="{Binding Primario, Converter={StaticResource ConversorNaoNulo}}" />
+                                        <Button Style="{Binding Secundario.Perigo, FallbackValue=False, Converter={StaticResource ConversorEstiloBotaoPerigo}}"
+                                                Content="{Binding Secundario.Texto}"
                                                 AutomationProperties.Name="{Binding Secundario.Texto}"
                                                 Command="{Binding Secundario.Comando}"
-                                                Visibility="{Binding Secundario, Converter={StaticResource ConversorNaoNulo}}">
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource EstiloBotao}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Secundario.Perigo, FallbackValue=False}" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource PincelVermelho}" />
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource PincelVermelho}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
+                                                Visibility="{Binding Secundario, Converter={StaticResource ConversorNaoNulo}}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>

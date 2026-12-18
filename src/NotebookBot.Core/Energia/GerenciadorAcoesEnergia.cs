@@ -30,7 +30,7 @@ public sealed class GerenciadorAcoesEnergia : IExecutorAcoesEnergiaAgendadas, ID
     public static readonly TimeSpan PrazoContagemPadrao = TimeSpan.FromSeconds(30);
 
     private const string MensagemHibernacaoIndisponivel =
-        "Hibernação indisponível no Windows (powercfg /a). Nenhuma ação foi executada e o desligamento NÃO foi usado como substituto.";
+        TextosUsuario.HibernacaoIndisponivelAcaoRecusada;
 
     private readonly IControleEnergia _controleEnergia;
     private readonly IRelogio _relogio;

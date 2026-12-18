@@ -433,7 +433,7 @@ public sealed class N4EnergiaTampaPerfisTests
             CriarCallback(21, 999001, callbackConfirmar, "cb-2", relogio.AgoraUtc),
             CancellationToken.None);
 
-        Assert.Contains("indisponível", resHibernar.RespostaEnviadaPtBr, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(TextosUsuario.HibernacaoIndisponivelAcaoRecusada, resHibernar.RespostaEnviadaPtBr);
         Assert.Equal(0, energia.ChamadasHibernar);
         Assert.Equal(0, energia.ChamadasDesligar);
 

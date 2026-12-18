@@ -14,7 +14,7 @@ public sealed class JanelaPrincipalViewModel : PainelComNotificacaoViewModelBase
 
     private readonly ITemporizadorPainel _temporizador;
     private readonly RelayCommand _atualizarCommand;
-    private readonly Dictionary<PaginaBase, PainelServicoIpc> _ultimoPainelPorPagina = new();
+    private readonly Dictionary<PaginaBase, PainelServicoIpc> _ultimoPainelPorPagina = [];
     private PainelServicoIpc? _ultimoPainel;
     private PaginaBase _paginaSelecionada;
     private bool _visivel;
@@ -115,6 +115,8 @@ public sealed class JanelaPrincipalViewModel : PainelComNotificacaoViewModelBase
             if (Definir(ref _estaAtualizando, value))
             {
                 _atualizarCommand.AtualizarPodeExecutar();
+                Notificar(nameof(EstaOcupado));
+                Notificar(nameof(TextoEstadoOcupado));
             }
         }
     }
@@ -122,8 +124,23 @@ public sealed class JanelaPrincipalViewModel : PainelComNotificacaoViewModelBase
     public bool EstaExecutandoAcao
     {
         get => _estaExecutandoAcao;
-        private set => Definir(ref _estaExecutandoAcao, value);
+        private set
+        {
+            if (Definir(ref _estaExecutandoAcao, value))
+            {
+                Notificar(nameof(EstaOcupado));
+                Notificar(nameof(TextoEstadoOcupado));
+            }
+        }
     }
+
+    public bool EstaOcupado => EstaAtualizando || EstaExecutandoAcao;
+
+    public string TextoEstadoOcupado => EstaExecutandoAcao
+        ? "Executando ação..."
+        : EstaAtualizando
+            ? "Atualizando..."
+            : string.Empty;
 
     public bool JanelaVisivel => _visivel;
 

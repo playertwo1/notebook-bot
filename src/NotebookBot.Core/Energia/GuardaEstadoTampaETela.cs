@@ -31,7 +31,7 @@ internal sealed class GuardaEstadoTampaETela
             if (!hibernacaoDisponivel)
             {
                 return ResultadoOperacaoEnergia.Falha(
-                    "Hibernação indisponível no Windows (powercfg /a). A ação da tampa não foi alterada e não foi substituída por desligamento.",
+                    TextosUsuario.HibernacaoIndisponivelAcaoTampa,
                     avisoIndisponibilidade: true);
             }
         }

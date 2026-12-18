@@ -1045,10 +1045,10 @@ public sealed class N8InterfaceWpfTests
         Assert.Contains("<Setter Property=\"BorderBrush\" Value=\"{DynamicResource PincelVermelho}\" />", comum);
 
         Assert.Contains("Columns=\"{Binding ColunasCartoes}\"", paginaGenerica);
-        Assert.Contains("Binding=\"{Binding Perigo}\"", paginaGenerica);
-        Assert.Contains("Binding=\"{Binding Comando.Perigo", paginaGenerica);
-        Assert.Contains("Binding=\"{Binding Primario.Perigo", paginaGenerica);
-        Assert.Contains("Binding=\"{Binding Secundario.Perigo", paginaGenerica);
+        Assert.Contains("Style=\"{Binding Perigo, Converter={StaticResource ConversorEstiloBotaoPerigo}}\"", paginaGenerica);
+        Assert.Contains("Style=\"{Binding Comando.Perigo", paginaGenerica);
+        Assert.Contains("Style=\"{Binding Primario.Perigo", paginaGenerica);
+        Assert.Contains("Style=\"{Binding Secundario.Perigo", paginaGenerica);
         Assert.Contains("Text=\"{Binding Secao}\"", paginaGenerica);
         Assert.Contains("TextTrimming=\"CharacterEllipsis\"", paginaGenerica);
 

@@ -249,10 +249,11 @@ internal sealed class ProcessadorCallbacksTelegram
                 var rotuloAcao = RoteadorComandosTelegram.ObterRotuloAcaoControlePtBr(acaoControle);
                 var avisoContextual = await _roteador.ObterAvisoContextualConfirmacaoAsync(acaoControle, cancellationToken)
                     .ConfigureAwait(false);
-                var sufixoAviso = string.IsNullOrWhiteSpace(avisoContextual) ? string.Empty : $" {avisoContextual}";
                 var textoConfirmacao = PainelTelegram.Limitar(
-                    $"Confirmação necessária para '{rotuloAcao}'.{sufixoAviso} " +
-                    $"Clique em Confirmar em até {_avaliadorExpiracao.LimiteExpiracao.TotalSeconds:0}s (uso único, sessão v{status.VersaoSessao}).");
+                    TextosUsuario.ConfirmacaoNecessariaAcao(
+                        rotuloAcao,
+                        avisoContextual,
+                        _avaliadorExpiracao.LimiteExpiracao));
 
                 IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> botoes =
                 [

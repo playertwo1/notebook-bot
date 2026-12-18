@@ -205,7 +205,7 @@ public sealed class N6AgendamentosProtegidosTests
         var avisos = await ctx.CicloAsync();
 
         Assert.Equal(EstadoAgendamentoProtegido.Falhou, ctx.Estado(ag));
-        Assert.Contains("NÃO foi usado como substituto", Assert.Single(avisos));
+        Assert.Contains(TextosUsuario.HibernacaoIndisponivelAcaoRecusada, Assert.Single(avisos));
         Assert.Empty(ctx.Energia.Transicoes);
         Assert.Null(ctx.Acoes.ObterContagemPendente());
     }

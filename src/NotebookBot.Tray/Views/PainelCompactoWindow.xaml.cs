@@ -37,6 +37,23 @@ public partial class PainelCompactoWindow : Window
         Activate();
     }
 
+    public static Point CalcularPosicaoAncorada(
+        Rect areaTrabalho,
+        double largura,
+        double altura,
+        double margem = PosicionamentoPainelCompacto.MargemPadrao)
+    {
+        var (left, top, _) = PosicionamentoPainelCompacto.Calcular(
+            areaTrabalho.Left,
+            areaTrabalho.Top,
+            areaTrabalho.Right,
+            areaTrabalho.Bottom,
+            largura,
+            altura,
+            margem);
+        return new Point(left, top);
+    }
+
     private void AoTamanhoAlterado(object sender, SizeChangedEventArgs e)
     {
         if (IsVisible)

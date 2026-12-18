@@ -182,13 +182,13 @@ public sealed class RoteadorComandosTelegram
         return acaoNormalizada switch
         {
             "apagar_tela_simulada" =>
-                $"Controle confirmado e registrado em modo simulado: apagar tela (sessão v{statusVinculo.VersaoSessao}; {quantidadeAgendamentosPreservados} agendamento(s) preservado(s)).",
+                TextosUsuario.ControleSimuladoConfirmado("apagar tela", quantidadeAgendamentosPreservados),
             "reacender_tela_simulada" =>
-                $"Controle confirmado e registrado em modo simulado: reacender tela (sessão v{statusVinculo.VersaoSessao}; {quantidadeAgendamentosPreservados} agendamento(s) preservado(s)).",
+                TextosUsuario.ControleSimuladoConfirmado("reacender tela", quantidadeAgendamentosPreservados),
             "consultar_sessao" =>
-                $"Consulta de sessão confirmada (sessão v{statusVinculo.VersaoSessao}, proprietário ID {statusVinculo.ProprietarioUserId}).",
+                TextosUsuario.ConsultaSessaoConfirmada(statusVinculo.ProprietarioUserId),
             "teste_controle" =>
-                $"Controle de teste confirmado e executado em modo simulado (sessão v{statusVinculo.VersaoSessao}).",
+                TextosUsuario.ControleTesteConfirmado,
             _ => "Ação de controle não reconhecida na versão atual."
         };
     }

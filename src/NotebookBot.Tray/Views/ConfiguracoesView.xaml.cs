@@ -40,7 +40,7 @@ public partial class ConfiguracoesView : UserControl
 
         if (dialogo.ShowDialog(Window.GetWindow(this)) == true)
         {
-            vinculo.ConfigurarCaminhoExecutavelLocal(vinculo.AplicativoConfigSelecionado, dialogo.FileName);
+            Pagina?.ConfigurarCaminhoExecutavelLocal(vinculo.AplicativoConfigSelecionado, dialogo.FileName);
         }
     }
 
@@ -52,7 +52,7 @@ public partial class ConfiguracoesView : UserControl
             return;
         }
 
-        vinculo.ConfigurarCaminhoExecutavelLocal(vinculo.AplicativoConfigSelecionado, vinculo.CaminhoExecutavelConfigurado);
+        Pagina?.ConfigurarCaminhoExecutavelLocal(vinculo.AplicativoConfigSelecionado, vinculo.CaminhoExecutavelConfigurado);
     }
 
     private void AoLimparCaminhoExecutavelClick(object sender, RoutedEventArgs e)
@@ -63,6 +63,6 @@ public partial class ConfiguracoesView : UserControl
             return;
         }
 
-        vinculo.RemoverCaminhoExecutavelLocal(vinculo.AplicativoConfigSelecionado);
+        Pagina?.RemoverCaminhoExecutavelLocal(vinculo.AplicativoConfigSelecionado);
     }
 }

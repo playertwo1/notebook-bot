@@ -122,21 +122,21 @@ public sealed class GerenciadorConexaoIpcBandeja : IClienteVinculoTelegramBandej
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                AtualizarEstado(EstadoConexaoIpcBandeja.Desconectado, "Conexão IPC encerrada.");
+                AtualizarEstado(EstadoConexaoIpcBandeja.Desconectado, TextosUsuario.ConexaoLocalEncerrada);
                 break;
             }
             catch (UnauthorizedAccessException ex)
             {
                 AtualizarEstado(
                     EstadoConexaoIpcBandeja.RejeitadoSeguranca,
-                    $"Conexão IPC rejeitada por segurança: {SanitizadorLogSeguro.SanitizarTexto(ex.Message)}");
+                    TextosUsuario.ConexaoLocalRejeitada(SanitizadorLogSeguro.SanitizarTexto(ex.Message)));
                 break;
             }
             catch (VersaoProtocoloIncompativelIpcException ex)
             {
                 AtualizarEstado(
                     EstadoConexaoIpcBandeja.VersaoIncompativel,
-                    $"Versão de protocolo IPC incompatível: {SanitizadorLogSeguro.SanitizarTexto(ex.Message)}");
+                    TextosUsuario.VersaoServicoIncompativel(SanitizadorLogSeguro.SanitizarTexto(ex.Message)));
                 break;
             }
             catch (Exception ex) when (EhErroRecuperavelConexao(ex))

@@ -55,3 +55,17 @@ public sealed class ConversorIgualdadeTexto : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
 }
+
+/// <summary>Seleciona um Style compartilhado conforme um valor booleano (ex.: EstiloBotaoPerigo vs EstiloBotao).</summary>
+public sealed class ConversorEstiloCondicional : IValueConverter
+{
+    public Style? EstiloVerdadeiro { get; set; }
+
+    public Style? EstiloFalso { get; set; }
+
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is true ? EstiloVerdadeiro : EstiloFalso;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
