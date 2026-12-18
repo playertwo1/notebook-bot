@@ -1,44 +1,80 @@
-using System.Diagnostics;
-using System.Management;
-using System.Runtime.InteropServices;
+using NotebookBot.Core;
 using NotebookBot.Core.Telemetria;
 
 namespace NotebookBot.Service.Telemetria;
 
 /// <summary>
 /// Coletor Windows de CPU, GPU, RAM, espaço/saúde SSD, tempo ligado e top consumidores de RAM (N3.3).
+/// Faz cache de metadados estáticos (nome da GPU), atualiza saúde SSD por TTL, reutiliza contadores PDH
+/// persistentes (CPU e GPU Engine) e executa varredura de processos somente em coleta completa.
 /// </summary>
-public sealed partial class ColetorDesempenhoWindows : IColetorDesempenho, IDisposable
+public sealed class ColetorDesempenhoWindows : IColetorDesempenho, IDisposable
 {
+    private const int MaximoContadoresGpu = 32;
+
     private readonly OpcoesColetaTelemetria _opcoes;
+    private readonly IRelogio _relogio;
+    private readonly ILeitorDesempenhoSistema _leitorSistema;
+    private readonly IFabricaContadoresPdh _fabricaPdh;
+
     private readonly object _travaCpu = new();
-    private PerformanceCounter? _contadorCpu;
+    private readonly object _travaGpuPdh = new();
+    private readonly object _travaCacheWmi = new();
+
+    private IContadorDesempenho? _contadorCpu;
     private bool _tentouInicializarCpu;
 
-    public ColetorDesempenhoWindows(OpcoesColetaTelemetria? opcoes = null)
+    private readonly List<IContadorDesempenho> _contadoresGpu = [];
+    private bool _gpuPdhInicializado;
+    private bool _precisaReenumerarGpuPdh;
+    private DateTimeOffset? _ultimaEnumeracaoGpuPdhUtc;
+
+    private bool _nomeGpuCarregado;
+    private ValorTelemetria<string> _nomeGpuCache = ValorTelemetria<string>.Indisponivel("GPU não identificada");
+
+    private ValorTelemetria<string>? _saudeSsdCache;
+    private DateTimeOffset? _ultimaAtualizacaoSaudeSsdUtc;
+
+    private bool _descartado;
+
+    public ColetorDesempenhoWindows(
+        OpcoesColetaTelemetria? opcoes = null,
+        IRelogio? relogio = null,
+        ILeitorDesempenhoSistema? leitorSistema = null,
+        IFabricaContadoresPdh? fabricaPdh = null)
     {
         _opcoes = opcoes ?? OpcoesColetaTelemetria.Padrao;
+        _relogio = relogio ?? new RelogioSistema();
+        _leitorSistema = leitorSistema ?? new LeitorDesempenhoSistemaWindows();
+        _fabricaPdh = fabricaPdh ?? new FabricaContadoresPdhWindows();
     }
 
     public Task<DesempenhoSistema> ColetarAsync(CancellationToken cancellationToken)
+        => ColetarAsync(ModoColetaTelemetria.Resumido, cancellationToken);
+
+    public Task<DesempenhoSistema> ColetarAsync(ModoColetaTelemetria modo, CancellationToken cancellationToken)
     {
-        return Task.Run(() => ColetarInterno(cancellationToken), cancellationToken);
+        return Task.Run(() => ColetarInterno(modo, cancellationToken), cancellationToken);
     }
 
-    private DesempenhoSistema ColetarInterno(CancellationToken cancellationToken)
+    private DesempenhoSistema ColetarInterno(ModoColetaTelemetria modo, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var cpu = ColetarUsoCpu();
-        var (ramUsada, ramTotal, ramPct) = ColetarMemoria();
-        var (discoLivre, discoTotal, discoPct) = ColetarEspacoDisco();
-        var saudeSsd = ColetarSaudeSsd(cancellationToken);
-        var (nomeGpu, usoGpu) = ColetarGpu(cancellationToken);
+        var cpu = ColetarUsoCpu(cancellationToken);
+        var (ramUsada, ramTotal, ramPct) = _leitorSistema.LerMemoria();
+        var (discoLivre, discoTotal, discoPct) = _leitorSistema.LerEspacoDisco();
+        var saudeSsd = ObterSaudeSsdComCache(cancellationToken);
+        var nomeGpu = ObterNomeGpuComCache(cancellationToken);
+        var usoGpu = ColetarUsoGpu(cancellationToken);
         var tempoLigado = ValorTelemetria<TimeSpan>.Medido(
             TimeSpan.FromMilliseconds(Environment.TickCount64),
             string.Empty,
             "TickCount64");
-        var (topRam, totalProcessos) = ColetarTopConsumidoresRam(_opcoes.QuantidadeTopConsumidoresRam, cancellationToken);
+
+        var (topRam, totalProcessos) = modo == ModoColetaTelemetria.Completo
+            ? _leitorSistema.LerTopConsumidoresRam(_opcoes.QuantidadeTopConsumidoresRam, cancellationToken)
+            : ((IReadOnlyList<ConsumidorRam>)[], ValorTelemetria<int>.Indisponivel("Coleta de processos sob demanda (/statuscompleto)"));
 
         var algumIndisponivel = !cpu.Disponivel || !ramPct.Disponivel || !discoPct.Disponivel;
         var estado = algumIndisponivel ? EstadoColetor.Degradado : EstadoColetor.Ok;
@@ -60,17 +96,24 @@ public sealed partial class ColetorDesempenhoWindows : IColetorDesempenho, IDisp
             estado);
     }
 
-    private ValorTelemetria<double> ColetarUsoCpu()
+    private ValorTelemetria<double> ColetarUsoCpu(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         lock (_travaCpu)
         {
+            if (_descartado)
+            {
+                return ValorTelemetria<double>.Indisponivel("Coletor descartado", "%");
+            }
+
             try
             {
                 if (!_tentouInicializarCpu)
                 {
                     _tentouInicializarCpu = true;
-                    _contadorCpu = CriarContadorCpu();
-                    _ = _contadorCpu?.NextValue();
+                    _contadorCpu = _fabricaPdh.CriarContadorCpu();
+                    _ = _contadorCpu?.ProximoValor();
                 }
 
                 if (_contadorCpu is null)
@@ -78,8 +121,12 @@ public sealed partial class ColetorDesempenhoWindows : IColetorDesempenho, IDisp
                     return ValorTelemetria<double>.Indisponivel("Contador PDH de CPU indisponível", "%");
                 }
 
-                var valor = Math.Clamp(Math.Round(_contadorCpu.NextValue(), 1), 0.0, 100.0);
+                var valor = Math.Clamp(Math.Round(_contadorCpu.ProximoValor(), 1), 0.0, 100.0);
                 return ValorTelemetria<double>.Medido(valor, "%", "PDH Processor");
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {
@@ -88,162 +135,111 @@ public sealed partial class ColetorDesempenhoWindows : IColetorDesempenho, IDisp
         }
     }
 
-    private static PerformanceCounter? CriarContadorCpu()
+    private ValorTelemetria<string> ObterSaudeSsdComCache(CancellationToken cancellationToken)
     {
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+
+        lock (_travaCacheWmi)
         {
-            return new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", readOnly: true);
+            var agoraUtc = _relogio.AgoraUtc;
+            if (_saudeSsdCache is not null
+                && _ultimaAtualizacaoSaudeSsdUtc.HasValue
+                && (agoraUtc - _ultimaAtualizacaoSaudeSsdUtc.Value) < _opcoes.IntervaloAtualizacaoSaudeSsd)
+            {
+                return _saudeSsdCache;
+            }
+
+            var leitura = _leitorSistema.LerSaudeSsd(cancellationToken);
+            _saudeSsdCache = leitura;
+            _ultimaAtualizacaoSaudeSsdUtc = agoraUtc;
+            return leitura;
         }
-        catch
+    }
+
+    private ValorTelemetria<string> ObterNomeGpuComCache(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        lock (_travaCacheWmi)
         {
+            if (_nomeGpuCarregado)
+            {
+                return _nomeGpuCache;
+            }
+
+            var leitura = _leitorSistema.LerNomeGpu(cancellationToken);
+            _nomeGpuCache = leitura;
+            _nomeGpuCarregado = true;
+            return leitura;
+        }
+    }
+
+    private ValorTelemetria<double> ColetarUsoGpu(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        lock (_travaGpuPdh)
+        {
+            if (_descartado)
+            {
+                return ValorTelemetria<double>.Indisponivel("Coletor descartado", "%");
+            }
+
+            var reenumerouNesteCiclo = false;
             try
             {
-                return new PerformanceCounter("Processor", "% Processor Time", "_Total", readOnly: true);
+                var agoraUtc = _relogio.AgoraUtc;
+                var ttlExpirado = !_ultimaEnumeracaoGpuPdhUtc.HasValue
+                    || (agoraUtc - _ultimaEnumeracaoGpuPdhUtc.Value) >= _opcoes.IntervaloReenumeracaoContadoresPdh;
+
+                if (!_gpuPdhInicializado || _precisaReenumerarGpuPdh || ttlExpirado)
+                {
+                    ReenumerarContadoresGpuSemTrava(agoraUtc, cancellationToken);
+                    reenumerouNesteCiclo = true;
+                }
+
+                if (TentarLerContadoresGpuSemTrava(cancellationToken, out var resultado))
+                {
+                    return resultado;
+                }
+
+                // Se algum contador falhou (ex.: processo GPU encerrou), reenumera imediatamente uma vez.
+                if (!reenumerouNesteCiclo)
+                {
+                    ReenumerarContadoresGpuSemTrava(_relogio.AgoraUtc, cancellationToken);
+                    if (TentarLerContadoresGpuSemTrava(cancellationToken, out resultado))
+                    {
+                        return resultado;
+                    }
+                }
+
+                DescartarContadoresGpuSemTrava();
+                _precisaReenumerarGpuPdh = true;
+                return ValorTelemetria<double>.Indisponivel("Contador GPU Engine indisponível", "%");
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {
-                return null;
+                DescartarContadoresGpuSemTrava();
+                _precisaReenumerarGpuPdh = true;
+                return ValorTelemetria<double>.Indisponivel("Contador GPU Engine indisponível", "%");
             }
         }
     }
 
-    private static (ValorTelemetria<double> UsadaGb, ValorTelemetria<double> TotalGb, ValorTelemetria<double> UsoPct) ColetarMemoria()
+    private void ReenumerarContadoresGpuSemTrava(DateTimeOffset agoraUtc, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        DescartarContadoresGpuSemTrava();
+
+        var instancias = _fabricaPdh.ObterInstanciasCategoria("GPU Engine");
+        var novos = new List<IContadorDesempenho>();
         try
         {
-            var status = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
-            if (!GlobalMemoryStatusEx(ref status) || status.ullTotalPhys == 0)
-            {
-                return (
-                    ValorTelemetria<double>.Indisponivel("GlobalMemoryStatusEx falhou", "GB"),
-                    ValorTelemetria<double>.Indisponivel("GlobalMemoryStatusEx falhou", "GB"),
-                    ValorTelemetria<double>.Indisponivel("GlobalMemoryStatusEx falhou", "%"));
-            }
-
-            const double bytesPorGb = 1024d * 1024d * 1024d;
-            var totalGb = Math.Round(status.ullTotalPhys / bytesPorGb, 2);
-            var disponivelGb = status.ullAvailPhys / bytesPorGb;
-            var usadaGb = Math.Round(Math.Max(0, totalGb - disponivelGb), 2);
-            var pct = Math.Round((usadaGb / totalGb) * 100.0, 1);
-
-            return (
-                ValorTelemetria<double>.Medido(usadaGb, "GB", "GlobalMemoryStatusEx"),
-                ValorTelemetria<double>.Medido(totalGb, "GB", "GlobalMemoryStatusEx"),
-                ValorTelemetria<double>.Medido(pct, "%", "GlobalMemoryStatusEx"));
-        }
-        catch
-        {
-            return (
-                ValorTelemetria<double>.Indisponivel("Falha ao consultar memória", "GB"),
-                ValorTelemetria<double>.Indisponivel("Falha ao consultar memória", "GB"),
-                ValorTelemetria<double>.Indisponivel("Falha ao consultar memória", "%"));
-        }
-    }
-
-    private static (ValorTelemetria<double> LivreGb, ValorTelemetria<double> TotalGb, ValorTelemetria<double> UsoPct) ColetarEspacoDisco()
-    {
-        try
-        {
-            var raizSistema = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
-            var drive = new DriveInfo(raizSistema);
-            if (!drive.IsReady || drive.TotalSize <= 0)
-            {
-                return (
-                    ValorTelemetria<double>.Indisponivel("Unidade não pronta", "GB"),
-                    ValorTelemetria<double>.Indisponivel("Unidade não pronta", "GB"),
-                    ValorTelemetria<double>.Indisponivel("Unidade não pronta", "%"));
-            }
-
-            const double bytesPorGb = 1024d * 1024d * 1024d;
-            var totalGb = Math.Round(drive.TotalSize / bytesPorGb, 1);
-            var livreGb = Math.Round(drive.AvailableFreeSpace / bytesPorGb, 1);
-            var pctUso = Math.Round(((drive.TotalSize - drive.AvailableFreeSpace) / (double)drive.TotalSize) * 100.0, 1);
-
-            return (
-                ValorTelemetria<double>.Medido(livreGb, "GB", "DriveInfo"),
-                ValorTelemetria<double>.Medido(totalGb, "GB", "DriveInfo"),
-                ValorTelemetria<double>.Medido(pctUso, "%", "DriveInfo"));
-        }
-        catch
-        {
-            return (
-                ValorTelemetria<double>.Indisponivel("Falha ao consultar disco", "GB"),
-                ValorTelemetria<double>.Indisponivel("Falha ao consultar disco", "GB"),
-                ValorTelemetria<double>.Indisponivel("Falha ao consultar disco", "%"));
-        }
-    }
-
-    private static ValorTelemetria<string> ColetarSaudeSsd(CancellationToken cancellationToken)
-    {
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var searcher = new ManagementObjectSearcher(
-                @"root\Microsoft\Windows\Storage",
-                "SELECT HealthStatus FROM MSFT_PhysicalDisk");
-            using var colecao = searcher.Get();
-            foreach (ManagementBaseObject item in colecao)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var status = Convert.ToInt32(item["HealthStatus"]);
-                var texto = status switch
-                {
-                    0 => "Saudável",
-                    1 => "Alerta",
-                    2 => "Crítico",
-                    _ => "Desconhecido"
-                };
-                return ValorTelemetria<string>.Medido(texto, string.Empty, "MSFT_PhysicalDisk");
-            }
-
-            return ValorTelemetria<string>.Indisponivel("Disco físico não reportado");
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return ValorTelemetria<string>.Indisponivel("Saúde SSD indisponível");
-        }
-    }
-
-    private static (ValorTelemetria<string> NomeGpu, ValorTelemetria<double> UsoGpu) ColetarGpu(CancellationToken cancellationToken)
-    {
-        ValorTelemetria<string> nomeGpu = ValorTelemetria<string>.Indisponivel("GPU não identificada");
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var searcher = new ManagementObjectSearcher("root\\cimv2", "SELECT Name, AdapterRAM FROM Win32_VideoController");
-            using var colecao = searcher.Get();
-            foreach (ManagementBaseObject item in colecao)
-            {
-                var nome = item["Name"]?.ToString();
-                if (!string.IsNullOrWhiteSpace(nome)
-                    && !nome.Contains("Virtual", StringComparison.OrdinalIgnoreCase))
-                {
-                    nomeGpu = ValorTelemetria<string>.Medido(nome.Trim(), string.Empty, "Win32_VideoController");
-                    break;
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            nomeGpu = ValorTelemetria<string>.Indisponivel("Falha ao consultar GPU");
-        }
-
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var categoria = new PerformanceCounterCategory("GPU Engine");
-            var instancias = categoria.GetInstanceNames();
-            double soma = 0;
-            var amostras = 0;
-            foreach (var instancia in instancias.Take(32))
+            foreach (var instancia in instancias)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!instancia.Contains("engtype_3D", StringComparison.OrdinalIgnoreCase)
@@ -252,103 +248,106 @@ public sealed partial class ColetorDesempenhoWindows : IColetorDesempenho, IDisp
                     continue;
                 }
 
-                using var counter = new PerformanceCounter("GPU Engine", "Utilization Percentage", instancia, readOnly: true);
-                soma += counter.NextValue();
-                amostras++;
-            }
+                try
+                {
+                    novos.Add(_fabricaPdh.CriarContador("GPU Engine", "Utilization Percentage", instancia));
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Ignora instância encerrada durante a enumeração.
+                }
 
-            if (amostras > 0)
-            {
-                var uso = Math.Clamp(Math.Round(soma, 1), 0.0, 100.0);
-                return (nomeGpu, ValorTelemetria<double>.Medido(uso, "%", "PDH GPU Engine"));
+                if (novos.Count >= MaximoContadoresGpu)
+                {
+                    break;
+                }
             }
-
-            return (nomeGpu, ValorTelemetria<double>.Indisponivel("Sem instâncias 3D/Compute ativas", "%"));
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
         }
         catch
         {
-            return (nomeGpu, ValorTelemetria<double>.Indisponivel("Contador GPU Engine indisponível", "%"));
+            foreach (var contador in novos)
+            {
+                contador.Dispose();
+            }
+
+            throw;
         }
+
+        _contadoresGpu.AddRange(novos);
+        _gpuPdhInicializado = true;
+        _precisaReenumerarGpuPdh = false;
+        _ultimaEnumeracaoGpuPdhUtc = agoraUtc;
     }
 
-    private static (IReadOnlyList<ConsumidorRam> Top, ValorTelemetria<int> TotalProcessos) ColetarTopConsumidoresRam(
-        int quantidade,
-        CancellationToken cancellationToken)
+    private bool TentarLerContadoresGpuSemTrava(
+        CancellationToken cancellationToken,
+        out ValorTelemetria<double> resultado)
     {
-        try
+        if (_contadoresGpu.Count == 0)
         {
-            var processos = Process.GetProcesses();
-            var lista = new List<ConsumidorRam>(processos.Length);
-            var total = processos.Length;
+            resultado = ValorTelemetria<double>.Indisponivel("Sem instâncias 3D/Compute ativas", "%");
+            return true;
+        }
+
+        double soma = 0;
+        var amostras = 0;
+        foreach (var contador in _contadoresGpu)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                foreach (var p in processos)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    try
-                    {
-                        var mb = Math.Round(p.WorkingSet64 / (1024d * 1024d), 1);
-                        lista.Add(new ConsumidorRam(p.ProcessName, mb, OrigemLeituraSensor.Medido));
-                    }
-                    catch
-                    {
-                        // Processo protegido ou encerrado durante leitura.
-                    }
-                }
+                soma += contador.ProximoValor();
+                amostras++;
             }
-            finally
+            catch (OperationCanceledException)
             {
-                foreach (var p in processos)
-                {
-                    p.Dispose();
-                }
+                throw;
             }
+            catch
+            {
+                resultado = ValorTelemetria<double>.Indisponivel("Contador GPU Engine indisponível", "%");
+                return false;
+            }
+        }
 
-            var top = lista
-                .OrderByDescending(x => x.MemoriaMb)
-                .Take(Math.Max(1, quantidade))
-                .ToArray();
+        if (amostras > 0)
+        {
+            var uso = Math.Clamp(Math.Round(soma, 1), 0.0, 100.0);
+            resultado = ValorTelemetria<double>.Medido(uso, "%", "PDH GPU Engine");
+            return true;
+        }
 
-            return (top, ValorTelemetria<int>.Medido(total, "processos", "Process"));
-        }
-        catch (OperationCanceledException)
+        resultado = ValorTelemetria<double>.Indisponivel("Sem instâncias 3D/Compute ativas", "%");
+        return true;
+    }
+
+    private void DescartarContadoresGpuSemTrava()
+    {
+        foreach (var contador in _contadoresGpu)
         {
-            throw;
+            contador.Dispose();
         }
-        catch
-        {
-            return ([], ValorTelemetria<int>.Indisponivel("Inventário de processos indisponível"));
-        }
+
+        _contadoresGpu.Clear();
     }
 
     public void Dispose()
     {
         lock (_travaCpu)
         {
+            _descartado = true;
             _contadorCpu?.Dispose();
             _contadorCpu = null;
         }
-    }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MEMORYSTATUSEX
-    {
-        public uint dwLength;
-        public uint dwMemoryLoad;
-        public ulong ullTotalPhys;
-        public ulong ullAvailPhys;
-        public ulong ullTotalPageFile;
-        public ulong ullAvailPageFile;
-        public ulong ullTotalVirtual;
-        public ulong ullAvailVirtual;
-        public ulong ullAvailExtendedVirtual;
+        lock (_travaGpuPdh)
+        {
+            _descartado = true;
+            DescartarContadoresGpuSemTrava();
+        }
     }
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 }

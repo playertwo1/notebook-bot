@@ -92,17 +92,20 @@ public sealed class AgregadorTelemetria : IAgregadorTelemetria
             return existente;
         }
 
-        return await ColetarAgoraAsync(cancellationToken).ConfigureAwait(false);
+        return await ColetarAgoraAsync(ModoColetaTelemetria.Resumido, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<SnapshotSistema> ColetarAgoraAsync(CancellationToken cancellationToken = default)
+    public Task<SnapshotSistema> ColetarAgoraAsync(CancellationToken cancellationToken = default)
+        => ColetarAgoraAsync(ModoColetaTelemetria.Resumido, cancellationToken);
+
+    public async Task<SnapshotSistema> ColetarAgoraAsync(ModoColetaTelemetria modo, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var tarefaDesempenho = ExecutarComIsolamentoAsync(
             "Desempenho",
             _executorDesempenho,
-            _coletorDesempenho.ColetarAsync,
+            ct => _coletorDesempenho.ColetarAsync(modo, ct),
             (estado, motivo) => DesempenhoSistema.Indisponivel(estado, motivo),
             static item => item.EstadoColetor,
             cancellationToken);

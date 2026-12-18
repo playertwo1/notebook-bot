@@ -23,8 +23,10 @@ internal sealed class ManipuladorComandosTelemetriaTelegram
     {
         if (comandoNormalizado is "/status" or "/statuscompleto" && _agregadorTelemetria is not null)
         {
-            var snapshot = await _agregadorTelemetria.ColetarAgoraAsync(cancellationToken).ConfigureAwait(false);
-            return comandoNormalizado == "/statuscompleto"
+            var completo = comandoNormalizado == "/statuscompleto";
+            var modo = completo ? ModoColetaTelemetria.Completo : ModoColetaTelemetria.Resumido;
+            var snapshot = await _agregadorTelemetria.ColetarAgoraAsync(modo, cancellationToken).ConfigureAwait(false);
+            return completo
                 ? FormatadorPainelTelemetria.FormatarStatusCompleto(statusVinculo, quantidadeAgendamentosPreservados, snapshot)
                 : FormatadorPainelTelemetria.FormatarStatusResumido(statusVinculo, quantidadeAgendamentosPreservados, snapshot);
         }
@@ -62,8 +64,10 @@ internal sealed class ManipuladorComandosTelemetriaTelegram
         var normalizado = (dadosCallback ?? string.Empty).Trim().ToLowerInvariant();
         if (normalizado is "atualizar_status" or "status" or "statuscompleto" && _agregadorTelemetria is not null)
         {
-            var snapshot = await _agregadorTelemetria.ColetarAgoraAsync(cancellationToken).ConfigureAwait(false);
-            return normalizado == "statuscompleto"
+            var completo = normalizado == "statuscompleto";
+            var modo = completo ? ModoColetaTelemetria.Completo : ModoColetaTelemetria.Resumido;
+            var snapshot = await _agregadorTelemetria.ColetarAgoraAsync(modo, cancellationToken).ConfigureAwait(false);
+            return completo
                 ? FormatadorPainelTelemetria.FormatarStatusCompleto(statusVinculo, quantidadeAgendamentosPreservados, snapshot)
                 : FormatadorPainelTelemetria.FormatarStatusResumido(statusVinculo, quantidadeAgendamentosPreservados, snapshot);
         }
