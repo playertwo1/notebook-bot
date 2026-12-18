@@ -32,11 +32,16 @@ public sealed class ReconciliacaoEFeedbackWpfTests
         var visaoGeral = janela.Paginas.Single(p => p.Id == "visao-geral");
         var energia = janela.Paginas.Single(p => p.Id == "energia");
         Assert.Same(visaoGeral, janela.PaginaSelecionada);
+        Assert.Empty(energia.Cartoes);
 
         var cartaoCpuInicial = visaoGeral.Cartoes.Single(c => c.Titulo == "CPU");
-        var cartaoPotenciaInicial = energia.Cartoes.Single(c => c.Titulo == "Potência agora");
         Assert.Equal("20%", cartaoCpuInicial.Valor);
+
+        // Seleciona "energia" uma vez para popular a aba a partir do snapshot em cache e volta para "visao-geral".
+        janela.SelecionarPagina("energia");
+        var cartaoPotenciaInicial = energia.Cartoes.Single(c => c.Titulo == "Potência agora");
         Assert.Equal("12,0 W", cartaoPotenciaInicial.Valor);
+        janela.SelecionarPagina("visao-geral");
 
         cpuValor = 68.0;
         potenciaValor = 24.5;
@@ -74,7 +79,9 @@ public sealed class ReconciliacaoEFeedbackWpfTests
 
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("energia");
         var energia = janela.Paginas.Single(p => p.Id == "energia");
+        janela.SelecionarPagina("aplicativos");
         var aplicativos = janela.Paginas.Single(p => p.Id == "aplicativos");
 
         var cartaoPotencia = energia.Cartoes.Single(c => c.Titulo == "Potência agora");
@@ -100,6 +107,8 @@ public sealed class ReconciliacaoEFeedbackWpfTests
         contagem = new ContagemEnergiaPainel("Desligar", InicioUtc.AddSeconds(25));
 
         await janela.AtualizarAsync();
+        janela.SelecionarPagina("energia");
+        janela.SelecionarPagina("aplicativos");
 
         Assert.Equal(0, eventosEnergia);
         Assert.Equal(0, eventosAplicativos);

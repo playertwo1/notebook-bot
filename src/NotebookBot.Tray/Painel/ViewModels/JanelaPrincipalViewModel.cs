@@ -19,8 +19,8 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
     private readonly RelayCommand _atualizarCommand;
     private readonly RelayCommand _descartarMensagemCommand;
     private readonly Dictionary<PaginaBase, PainelServicoIpc> _ultimoPainelPorPagina = [];
-    private PaginaBase _paginaSelecionada;
     private PainelServicoIpc? _ultimoPainel;
+    private PaginaBase _paginaSelecionada;
     private bool _visivel;
     private bool _estaAtualizando;
     private bool _estaExecutandoAcao;
@@ -92,14 +92,8 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            AplicarUltimoPainelSePendente(value);
             Definir(ref _paginaSelecionada, value);
-            if (_ultimoPainel is not null
-                && (!_ultimoPainelPorPagina.TryGetValue(value, out var aplicado) || !ReferenceEquals(aplicado, _ultimoPainel)))
-            {
-                value.Atualizar(_ultimoPainel);
-                _ultimoPainelPorPagina[value] = _ultimoPainel;
-            }
-
             NotificarEstadoContato();
         }
     }
@@ -278,7 +272,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             {
                 if (_visivel)
                 {
-                    _ = AtualizarInternoAsync(somentePaginaSelecionada: true);
+                    _ = AtualizarAsync();
                 }
             });
             _ = AtualizarAsync();
@@ -289,9 +283,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
         }
     }
 
-    public Task AtualizarAsync() => AtualizarInternoAsync(somentePaginaSelecionada: false);
-
-    private async Task AtualizarInternoAsync(bool somentePaginaSelecionada)
+    public async Task AtualizarAsync()
     {
         if (_estaAtualizando || _disposed)
         {
@@ -319,19 +311,9 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             }
 
             _ultimoPainel = painel;
-            if (somentePaginaSelecionada)
-            {
-                _paginaSelecionada.Atualizar(painel);
-                _ultimoPainelPorPagina[_paginaSelecionada] = painel;
-            }
-            else
-            {
-                foreach (var pagina in Paginas)
-                {
-                    pagina.Atualizar(painel);
-                    _ultimoPainelPorPagina[pagina] = painel;
-                }
-            }
+            var paginaAtual = _paginaSelecionada;
+            paginaAtual.Atualizar(painel);
+            _ultimoPainelPorPagina[paginaAtual] = painel;
 
             EstadoResumo = painel.ResumoEstadoPtBr;
             ResumoDispositivo = $"{painel.NomeDispositivo} · {painel.PerfilAtivoPtBr}";
@@ -430,6 +412,24 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             anterior.Cancel();
             anterior.Dispose();
         }
+    }
+
+    private void AplicarUltimoPainelSePendente(PaginaBase pagina)
+    {
+        var painel = _ultimoPainel;
+        if (painel is null)
+        {
+            return;
+        }
+
+        if (_ultimoPainelPorPagina.TryGetValue(pagina, out var aplicado)
+            && ReferenceEquals(aplicado, painel))
+        {
+            return;
+        }
+
+        pagina.Atualizar(painel);
+        _ultimoPainelPorPagina[pagina] = painel;
     }
 
     private void NotificarEstadoContato()

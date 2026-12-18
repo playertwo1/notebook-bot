@@ -73,8 +73,9 @@ public sealed class SnapshotCompartilhadoAplicativosAgentesTests
         var orcaAgente = painel.Agentes.Single(a => a.Id == nameof(AplicativoSessaoAutorizado.Orca));
         Assert.Equal("Parado", orcaAgente.EstadoPtBr);
 
-        // Segunda atualização não deve usar cache em memória: reflete imediatamente o estado ao vivo.
+        // Dentro do TTL de cache curto, reaproveita o snapshot de processos; após invalidar, reflete imediatamente o estado ao vivo.
         processos.SnapshotAtual = new SnapshotProcessosSessao([], [], []);
+        montador.InvalidarCacheAplicativos();
         var painel2 = await montador.MontarAsync(CancellationToken.None);
 
         Assert.Equal(2, processos.ChamadasConsultar);
@@ -419,6 +420,8 @@ public sealed class SnapshotCompartilhadoAplicativosAgentesTests
             => Task.FromResult<IReadOnlyDictionary<MetricaHistorico, SerieHistorico>>(
                 metricas.Distinct().ToDictionary(m => m, m => new SerieHistorico(m, m.ToString(), "%", [])));
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<EventoHistorico>>([]);
+        public Task<IReadOnlyList<EventoHistorico>> ObterEventosRecentesPorCategoriaAsync(string categoria, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, int limite, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<EventoHistorico>>([]);
         public Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<ResumoDiario>>([]);
