@@ -57,6 +57,14 @@ internal sealed class AmbienteProcessosWindowsReal : IAmbienteProcessosWindows
         }
     }
 
+    public Task AguardarIntervaloAsync(TimeSpan intervalo, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return intervalo > TimeSpan.Zero
+            ? Task.Delay(intervalo, cancellationToken)
+            : Task.CompletedTask;
+    }
+
     public IReadOnlyList<IProcessoSistemaInspecionado> ListarProcessosSistema()
     {
         var processos = Process.GetProcesses();

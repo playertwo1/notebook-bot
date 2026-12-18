@@ -21,4 +21,8 @@
     <ProjectReference Include="..\NotebookBot.Core\NotebookBot.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="NotebookBot.Tests" />
+  </ItemGroup>
+
 </Project>

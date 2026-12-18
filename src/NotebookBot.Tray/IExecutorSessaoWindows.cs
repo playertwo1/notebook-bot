@@ -62,6 +62,15 @@ public interface IExecutorSessaoWindows
     ResultadoExecutorSessaoWindows ReiniciarAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
         => new(false, "Reinício de aplicativo autorizado não implementado neste executor.", Indisponivel: true);
 
+    Task<ResultadoExecutorSessaoWindows> ReiniciarAplicativoAutorizadoAsync(
+        AplicativoSessaoAutorizado aplicativo,
+        string? caminhoExecutavelLocal,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(ReiniciarAplicativoAutorizado(aplicativo, caminhoExecutavelLocal));
+    }
+
     ResultadoExecutorSessaoWindows ListarProcessosAutorizados()
         => new(false, "Listagem de processos autorizados na sessão não implementada neste executor.", Indisponivel: true);
 
@@ -71,6 +80,12 @@ public interface IExecutorSessaoWindows
 
     ResultadoExecutorSessaoWindows ConsultarCotasOpenUsage()
         => new(false, "Consulta de cotas OpenUsage não implementada neste executor.", Indisponivel: true);
+
+    Task<ResultadoExecutorSessaoWindows> ConsultarCotasOpenUsageAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(ConsultarCotasOpenUsage());
+    }
 
     /// <summary>
     /// Ociosidade (GetLastInputInfo) e contagem de downloads parciais na pasta Downloads.
