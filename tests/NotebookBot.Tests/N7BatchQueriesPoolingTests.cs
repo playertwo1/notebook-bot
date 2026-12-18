@@ -234,13 +234,14 @@ public sealed class N7BatchQueriesPoolingTests
             new GerenciadorAcoesEnergia(energia, ctx.Relogio),
             nomeDispositivo: () => "NotebookTeste");
 
-        // Cache miss: 1 ObterSeriesAsync (4 sparklines) + 1 ObterEventosAsync + 1 ObterSerieAsync(PotenciaWatts) = 3 consultas.
+        // Cache miss: 1 ObterSeriesAsync (4 sparklines) + 1 ObterEventosRecentesPorCategoriaAsync + 1 ObterSerieAsync(PotenciaWatts) = 3 consultas.
         var painel1 = await montador.MontarAsync(CancellationToken.None);
 
         Assert.Equal(0, espiãoAnalitico.ChamadasGerarRelatorio);
         Assert.Equal(1, espiãoAnalitico.ChamadasObterResumoEnergiaHoje);
         Assert.Equal(1, espiãoRepo.ChamadasObterSeries);
-        Assert.Equal(1, espiãoRepo.ChamadasObterEventos);
+        Assert.Equal(0, espiãoRepo.ChamadasObterEventos);
+        Assert.Equal(1, espiãoRepo.ChamadasObterEventosPorCategoria);
         Assert.Equal(1, espiãoRepo.ChamadasObterSerie);
         Assert.Equal(3, espiãoRepo.TotalConsultasLeitura);
         Assert.Equal(4, espiãoRepo.UltimaListaMetricasLote.Count);
@@ -254,16 +255,17 @@ public sealed class N7BatchQueriesPoolingTests
         Assert.NotNull(custo.Valor);
         Assert.Equal(OrigemValor.Estimado, custo.Origem);
 
-        // Cache hit dentro de 60 s: 1 ObterSeriesAsync + 1 ObterEventosAsync = 2 consultas.
+        // Cache hit dentro de 60 s: relatório e séries em cache, apenas 1 consulta limitada de avisos.
         espiãoRepo.ZerarContadores();
         var painel2 = await montador.MontarAsync(CancellationToken.None);
 
         Assert.Equal(0, espiãoAnalitico.ChamadasGerarRelatorio);
         Assert.Equal(1, espiãoAnalitico.ChamadasObterResumoEnergiaHoje);
-        Assert.Equal(1, espiãoRepo.ChamadasObterSeries);
-        Assert.Equal(1, espiãoRepo.ChamadasObterEventos);
+        Assert.Equal(0, espiãoRepo.ChamadasObterSeries);
+        Assert.Equal(0, espiãoRepo.ChamadasObterEventos);
+        Assert.Equal(1, espiãoRepo.ChamadasObterEventosPorCategoria);
         Assert.Equal(0, espiãoRepo.ChamadasObterSerie);
-        Assert.Equal(2, espiãoRepo.TotalConsultasLeitura);
+        Assert.Equal(1, espiãoRepo.TotalConsultasLeitura);
         Assert.Equal(consumo.Valor, painel2.Indicadores.Single(i => i.Chave == ContratoPainel.ChaveConsumoHojeKwh).Valor);
     }
 
@@ -452,6 +454,9 @@ public sealed class N7BatchQueriesPoolingTests
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => interno.ObterEventosAsync(inicioUtc, fimUtc, cancellationToken);
 
+        public Task<IReadOnlyList<EventoHistorico>> ObterEventosRecentesPorCategoriaAsync(string categoria, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, int limite, CancellationToken cancellationToken = default)
+            => interno.ObterEventosRecentesPorCategoriaAsync(categoria, inicioUtc, fimUtc, limite, cancellationToken);
+
         public Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default)
             => interno.ObterResumosDiariosAsync(inicio, fim, cancellationToken);
 
@@ -471,7 +476,8 @@ public sealed class N7BatchQueriesPoolingTests
         public int ChamadasObterSerie { get; private set; }
         public int ChamadasObterSeries { get; private set; }
         public int ChamadasObterEventos { get; private set; }
-        public int TotalConsultasLeitura => ChamadasObterSerie + ChamadasObterSeries + ChamadasObterEventos;
+        public int ChamadasObterEventosPorCategoria { get; private set; }
+        public int TotalConsultasLeitura => ChamadasObterSerie + ChamadasObterSeries + ChamadasObterEventos + ChamadasObterEventosPorCategoria;
         public IReadOnlyList<MetricaHistorico> MetricasConsultadas { get { lock (_trava) { return [.. _metricas]; } } }
         public IReadOnlyList<MetricaHistorico> UltimaListaMetricasLote { get { lock (_trava) { return _ultimaListaLote; } } }
 
@@ -482,6 +488,7 @@ public sealed class N7BatchQueriesPoolingTests
                 ChamadasObterSerie = 0;
                 ChamadasObterSeries = 0;
                 ChamadasObterEventos = 0;
+                ChamadasObterEventosPorCategoria = 0;
                 _metricas.Clear();
                 _ultimaListaLote = [];
             }
@@ -528,6 +535,16 @@ public sealed class N7BatchQueriesPoolingTests
             }
 
             return interno.ObterEventosAsync(inicioUtc, fimUtc, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<EventoHistorico>> ObterEventosRecentesPorCategoriaAsync(string categoria, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, int limite, CancellationToken cancellationToken = default)
+        {
+            lock (_trava)
+            {
+                ChamadasObterEventosPorCategoria++;
+            }
+
+            return interno.ObterEventosRecentesPorCategoriaAsync(categoria, inicioUtc, fimUtc, limite, cancellationToken);
         }
 
         public Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default)

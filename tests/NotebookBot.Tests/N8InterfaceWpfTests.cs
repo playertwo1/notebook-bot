@@ -82,6 +82,7 @@ public sealed class N8InterfaceWpfTests
 
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("monitoramento");
         var monitoramento = janela.Paginas.Single(p => p.Id == "monitoramento");
         var cpu = monitoramento.Cartoes.Single(c => c.Titulo == "CPU");
         Assert.Equal("—", cpu.Valor);
@@ -126,6 +127,7 @@ public sealed class N8InterfaceWpfTests
         var (janela, _) = CriarJanela(cliente, new TemporizadorFalso(), new ConfirmadorFalso(resposta: false));
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("energia");
         var energia = janela.Paginas.Single(p => p.Id == "energia");
         var suspender = energia.Acoes.Single(a => a.Texto == "Suspender");
         suspender.Comando.Execute(null);
@@ -160,13 +162,6 @@ public sealed class N8InterfaceWpfTests
 
         Assert.Null(painel);
         Assert.Equal(EstadoIconeBandeja.SemContato, contexto.EstadoIcone);
-    }
-
-    [Fact]
-    public async Task ClientePadrao_SempreLancaPainelIndisponivel()
-    {
-        var cliente = new ClientePainelBandejaIndisponivel();
-        await Assert.ThrowsAsync<PainelIndisponivelException>(() => cliente.ObterPainelAsync(CancellationToken.None));
     }
 
     [Fact]
@@ -477,6 +472,11 @@ public sealed class N8InterfaceWpfTests
         var textos = new List<string>();
         ColetarTextos(janela, textos, 0);
         ColetarTextos(compacto, textos, 0);
+        foreach (var pagina in janela.Paginas)
+        {
+            janela.PaginaSelecionada = pagina;
+        }
+
         ColetarTextos(janela.Paginas, textos, 0);
 
         Assert.NotEmpty(textos);
@@ -516,13 +516,16 @@ public sealed class N8InterfaceWpfTests
 
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("historico");
         var historico = janela.Paginas.Single(p => p.Id == "historico");
         Assert.Equal("Estimado", historico.Cartoes.Single(c => c.Titulo == "Consumo de hoje").Dica);
         Assert.Equal("Estimado", historico.Cartoes.Single(c => c.Titulo == "Custo estimado").Dica);
+        janela.SelecionarPagina("energia");
         Assert.Equal("Estimado", janela.Paginas.Single(p => p.Id == "energia").Cartoes.Single(c => c.Titulo == "Consumo hoje").Dica);
 
         foreach (var pagina in janela.Paginas)
         {
+            janela.PaginaSelecionada = pagina;
             foreach (var cartao in pagina.Cartoes.Where(c => c.Dica != "Medido"))
             {
                 var texto = $"{cartao.Titulo} {cartao.Detalhe}";
@@ -722,6 +725,68 @@ public sealed class N8InterfaceWpfTests
     }
 
     [Fact]
+    public async Task JanelaPrincipal_IgnoraNotificacoesTardiasAposDispose()
+    {
+        var filaUi = new Queue<Action>();
+        var enfileirar = false;
+        var cliente = new ClienteFalso(_ => Task.FromResult(CriarPainel()));
+        var contexto = new ContextoPainel(
+            cliente,
+            new RelogioFalso(InicioUtc),
+            new ConfirmadorFalso(true),
+            despacharUi: acao =>
+            {
+                if (enfileirar)
+                {
+                    filaUi.Enqueue(acao);
+                }
+                else
+                {
+                    acao();
+                }
+            });
+        var temas = new GerenciadorTemas(Path.Combine(Path.GetTempPath(), "nb-n8-" + Guid.NewGuid().ToString("N"), "bandeja.json"));
+        var janela = new JanelaPrincipalViewModel(
+            contexto,
+            new TemporizadorFalso(),
+            temas,
+            null,
+            null,
+            duracaoAutoLimpezaSucesso: TimeSpan.FromMilliseconds(40));
+
+        Assert.Equal(TimeSpan.FromSeconds(5), JanelaPrincipalViewModel.DuracaoAutoLimpezaSucesso);
+        Assert.Equal(TimeSpan.FromSeconds(5), PainelCompactoViewModel.DuracaoAutoLimpezaSucesso);
+
+        contexto.Informar("Ação concluída antes do dispose.", TomNotificacaoPainel.Sucesso);
+        var notificacaoAntesDispose = janela.NotificacaoAcao;
+        Assert.NotNull(notificacaoAntesDispose);
+        Assert.Equal("Ação concluída antes do dispose.", janela.MensagemAcao);
+
+        // Enfileira uma notificação antes do Dispose para simular callback tardio na thread da UI.
+        enfileirar = true;
+        contexto.Informar("Callback tardio na UI.", TomNotificacaoPainel.Erro);
+        Assert.Single(filaUi);
+
+        janela.Dispose();
+
+        // Executa o callback que já estava na fila da UI após o Dispose.
+        while (filaUi.Count > 0)
+        {
+            filaUi.Dequeue()();
+        }
+
+        // Publica uma nova notificação após o Dispose.
+        enfileirar = false;
+        contexto.Informar("Mensagem publicada após dispose.", TomNotificacaoPainel.Aviso);
+
+        // Aguarda além da duração de auto-limpeza para garantir que o timer foi cancelado.
+        await Task.Delay(80);
+
+        Assert.Same(notificacaoAntesDispose, janela.NotificacaoAcao);
+        Assert.Equal("Ação concluída antes do dispose.", janela.MensagemAcao);
+    }
+
+    [Fact]
     public async Task PainelCompacto_MostraBannerDeErro_PlaceholderOffline_EDesabilitaControlesQuandoSemContatoOuAtualizando()
     {
         var falharPainel = false;
@@ -799,6 +864,7 @@ public sealed class N8InterfaceWpfTests
         var (janelaNegada, _) = CriarJanela(cliente, new TemporizadorFalso(), confirmadorNegado);
         await janelaNegada.AtualizarAsync();
 
+        janelaNegada.SelecionarPagina("automacoes");
         var automacoesNegada = janelaNegada.Paginas.Single(p => p.Id == "automacoes");
         var cancelarNegado = Assert.Single(automacoesNegada.Linhas).Primario;
         Assert.NotNull(cancelarNegado);
@@ -812,6 +878,7 @@ public sealed class N8InterfaceWpfTests
         var (janelaAceita, _) = CriarJanela(cliente, new TemporizadorFalso(), confirmadorAceito);
         await janelaAceita.AtualizarAsync();
 
+        janelaAceita.SelecionarPagina("automacoes");
         var automacoesAceita = janelaAceita.Paginas.Single(p => p.Id == "automacoes");
         var cancelarAceito = Assert.Single(automacoesAceita.Linhas).Primario;
         Assert.NotNull(cancelarAceito);
@@ -943,6 +1010,7 @@ public sealed class N8InterfaceWpfTests
 
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("aplicativos");
         var aplicativos = janela.Paginas.Single(p => p.Id == "aplicativos");
         Assert.Equal(4, aplicativos.Linhas.Count);
         Assert.Equal("Aplicativos autorizados", aplicativos.Linhas[0].Secao);

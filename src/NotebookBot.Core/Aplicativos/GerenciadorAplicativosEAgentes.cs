@@ -14,9 +14,6 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
     public const int MaximoTentativasRecuperacao = 3;
     public static readonly TimeSpan JanelaLimiteRecuperacao = TimeSpan.FromMinutes(10);
 
-    /// <summary>Atraso máximo tolerado após ExecutarEmUtc para executar um agendamento de aplicativo.</summary>
-    public static readonly TimeSpan ToleranciaAgendamentoAtrasado = TimeSpan.FromMinutes(5);
-
     /// <summary>Se o app for visto em execução de novo após este prazo do pedido de fechamento, a marca voluntária expira.</summary>
     public static readonly TimeSpan ExpiracaoMarcaFechamentoVoluntario = TimeSpan.FromMinutes(2);
 
@@ -33,7 +30,6 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
     private readonly SemaphoreSlim _travaRestauracao = new(1, 1);
     private readonly Action<string>? _registrarLogSeguro;
     private bool _sessaoIndisponivelAlertada;
-    private readonly Dictionary<Guid, string> _falhasTransitoriasAgendamento = [];
 
     private readonly HashSet<AplicativoSessaoAutorizado> _observadosEmExecucao = [];
     private readonly HashSet<AplicativoSessaoAutorizado> _alertasSemRespostaEmitidos = [];
@@ -59,12 +55,6 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
 
     /// <summary>Log de aviso estruturado e sanitizado (rejeições de allowlist etc.).</summary>
     public event Action<string>? LogSeguroEmitido;
-
-    /// <summary>
-    /// Laço legado de agendamentos de aplicativos da N5. O serviço o desliga (N6): os agendamentos pendentes são
-    /// migrados para o agendador protegido. Permanece ligado por padrão apenas para a API isolada da N5.
-    /// </summary>
-    public bool AgendadorLegadoAtivo { get; set; } = true;
 
     /// <summary>Agendamentos legados pendentes (não executados, cancelados, em disparo ou já migrados).</summary>
     public IReadOnlyList<AgendamentoAplicativo> ListarAgendamentosLegadosPendentes()
@@ -564,115 +554,6 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
             .ConfigureAwait(false);
     }
 
-    public (ResultadoOperacaoAplicativo Resultado, AgendamentoAplicativo? Agendamento) AgendarAplicativo(
-        string? identificadorApp,
-        TipoAcaoAgendamentoAplicativo tipoAcao,
-        DateTimeOffset executarEmUtc)
-    {
-        if (!CatalogoAplicativosAutorizados.TentarResolverPorIdentificador(identificadorApp, out var app))
-        {
-            RegistrarRejeicaoForaDaAllowlist("agendar", identificadorApp);
-            return (ResultadoOperacaoAplicativo.Falha(
-                "Aplicativo não autorizado para agendamento.",
-                bloqueadoPorSeguranca: true), null);
-        }
-
-        var agora = _relogio.AgoraUtc.ToUniversalTime();
-        var alvoUtc = executarEmUtc.ToUniversalTime();
-        if (alvoUtc <= agora)
-        {
-            return (ResultadoOperacaoAplicativo.Falha("O horário agendado deve estar no futuro."), null);
-        }
-
-        var agendamento = new AgendamentoAplicativo(
-            Id: Guid.NewGuid(),
-            Aplicativo: app,
-            TipoAcao: tipoAcao,
-            ExecutarEmUtc: alvoUtc,
-            ExigeConfirmacaoRecente: tipoAcao == TipoAcaoAgendamentoAplicativo.Fechar,
-            ConfirmadoEmUtc: null,
-            Executado: false,
-            Cancelado: false);
-
-        lock (_trava)
-        {
-            var estado = _repositorio.CarregarOuCriarPadrao();
-            var lista = estado.Agendamentos.Append(agendamento).ToArray();
-            _repositorio.Salvar(estado with
-            {
-                Agendamentos = lista,
-                AtualizadoEmUtc = agora
-            });
-        }
-
-        var nome = CatalogoAplicativosAutorizados.ObterNomeExibicao(app);
-        var acaoTexto = tipoAcao == TipoAcaoAgendamentoAplicativo.Abrir ? "abertura" : "fechamento";
-        return (ResultadoOperacaoAplicativo.Ok(
-            $"Agendamento de {acaoTexto} para '{nome}' criado ({alvoUtc:HH:mm:ss} UTC, id {agendamento.Id.ToString("N")[..8]}).",
-            [app]), agendamento);
-    }
-
-    /// <summary>Agenda usando o relógio injetado do gerenciador (nunca o relógio do sistema diretamente).</summary>
-    public (ResultadoOperacaoAplicativo Resultado, AgendamentoAplicativo? Agendamento) AgendarAplicativoEm(
-        string? identificadorApp,
-        TipoAcaoAgendamentoAplicativo tipoAcao,
-        TimeSpan aposAgora)
-        => AgendarAplicativo(identificadorApp, tipoAcao, _relogio.AgoraUtc.ToUniversalTime().Add(aposAgora));
-
-    public ResultadoOperacaoAplicativo ConfirmarAgendamentoRecente(Guid agendamentoId)
-    {
-        var agora = _relogio.AgoraUtc.ToUniversalTime();
-        lock (_trava)
-        {
-            var estado = _repositorio.CarregarOuCriarPadrao();
-            var alvo = estado.Agendamentos.FirstOrDefault(a => a.Id == agendamentoId && !a.Cancelado && !a.Executado);
-            if (alvo is null)
-            {
-                return ResultadoOperacaoAplicativo.Falha("Agendamento pendente não encontrado.");
-            }
-
-            var atualizados = estado.Agendamentos
-                .Select(a => a.Id == agendamentoId ? a with { ConfirmadoEmUtc = agora } : a)
-                .ToArray();
-
-            _repositorio.Salvar(estado with
-            {
-                Agendamentos = atualizados,
-                AtualizadoEmUtc = agora
-            });
-
-            return ResultadoOperacaoAplicativo.Ok(
-                $"Confirmação recente registrada para o agendamento de '{CatalogoAplicativosAutorizados.ObterNomeExibicao(alvo.Aplicativo)}' (válida por {ValidadeConfirmacaoPadrao.TotalSeconds:0}s).",
-                [alvo.Aplicativo]);
-        }
-    }
-
-    public ResultadoOperacaoAplicativo CancelarAgendamento(Guid agendamentoId)
-    {
-        var agora = _relogio.AgoraUtc.ToUniversalTime();
-        lock (_trava)
-        {
-            var estado = _repositorio.CarregarOuCriarPadrao();
-            var alvo = estado.Agendamentos.FirstOrDefault(a => a.Id == agendamentoId && !a.Cancelado && !a.Executado);
-            if (alvo is null)
-            {
-                return ResultadoOperacaoAplicativo.Falha("Agendamento pendente não encontrado.");
-            }
-
-            var atualizados = estado.Agendamentos
-                .Select(a => a.Id == agendamentoId ? a with { Cancelado = true } : a)
-                .ToArray();
-
-            _repositorio.Salvar(estado with
-            {
-                Agendamentos = atualizados,
-                AtualizadoEmUtc = agora
-            });
-
-            return ResultadoOperacaoAplicativo.Ok("Agendamento de aplicativo cancelado.");
-        }
-    }
-
     public async Task<IReadOnlyList<AlertaMonitoramentoAplicativo>> ExecutarCicloMonitoramentoERecuperacaoAsync(
         CancellationToken cancellationToken = default)
     {
@@ -918,133 +799,7 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
             }
         }
 
-        // 4. Avaliação de agendamentos individuais vencidos.
-        await ProcessarAgendamentosVencidosAsync(alertas, agora, cancellationToken).ConfigureAwait(false);
-
         return alertas;
-    }
-
-    private async Task ProcessarAgendamentosVencidosAsync(
-        List<AlertaMonitoramentoAplicativo> alertas,
-        DateTimeOffset agora,
-        CancellationToken cancellationToken)
-    {
-        if (!AgendadorLegadoAtivo)
-        {
-            return; // N6: o agendador protegido é o único agendador de aplicativos ativo.
-        }
-
-        var agendamentosVencidos = ObterEstadoAtual().Agendamentos
-            .Where(a => !a.Executado && !a.Cancelado && !a.Disparando && !a.Migrado && a.ExecutarEmUtc <= agora)
-            .ToArray();
-
-        foreach (var agendamento in agendamentosVencidos)
-        {
-            var nome = CatalogoAplicativosAutorizados.ObterNomeExibicao(agendamento.Aplicativo);
-            var tipoTexto = agendamento.TipoAcao == TipoAcaoAgendamentoAplicativo.Abrir ? "abertura" : "fechamento";
-            var atraso = agora - agendamento.ExecutarEmUtc;
-
-            // Fora da tolerância: nunca executa (nem em bloco após longa indisponibilidade); avisa uma única vez.
-            if (atraso > ToleranciaAgendamentoAtrasado)
-            {
-                string? ultimaFalha;
-                lock (_trava)
-                {
-                    _falhasTransitoriasAgendamento.Remove(agendamento.Id, out ultimaFalha);
-                }
-
-                var sufixoFalha = string.IsNullOrWhiteSpace(ultimaFalha) ? string.Empty : $" Última falha: {ultimaFalha}";
-                var avisoAtraso =
-                    $"Agendamento de {tipoTexto} de '{nome}' NÃO executado por atraso ({atraso.TotalMinutes:0} min; tolerância de {ToleranciaAgendamentoAtrasado.TotalMinutes:0} min). O aplicativo foi mantido como estava.{sufixoFalha}";
-                MarcarAgendamentoProcessado(agendamento.Id, avisoAtraso, naoExecutadoPorAtraso: true);
-                alertas.Add(new AlertaMonitoramentoAplicativo(
-                    agendamento.Aplicativo,
-                    "agendamento_nao_executado_atrasado",
-                    avisoAtraso,
-                    agora));
-                continue;
-            }
-
-            if (agendamento.TipoAcao == TipoAcaoAgendamentoAplicativo.Abrir)
-            {
-                RemoverFechamentoVoluntario(agendamento.Aplicativo);
-                ResetarTentativasRecuperacao(agendamento.Aplicativo);
-                // Persiste "Disparando" ANTES da ação: se o serviço cair no meio, o agendamento não é reexecutado.
-                DefinirAgendamentoDisparando(agendamento.Id, true);
-                var resAbrir = await _processos.AbrirAplicativoAsync(agendamento.Aplicativo, cancellationToken).ConfigureAwait(false);
-                if (!resAbrir.Sucesso && resAbrir.SessaoIndisponivel)
-                {
-                    // Falha transitória: mantém pendente para nova tentativa dentro da tolerância.
-                    DefinirAgendamentoDisparando(agendamento.Id, false);
-                    RegistrarFalhaTransitoriaAgendamento(agendamento.Id, resAbrir.MensagemPtBr);
-                    continue;
-                }
-
-                LimparFalhaTransitoriaAgendamento(agendamento.Id);
-                MarcarAgendamentoProcessado(agendamento.Id, resAbrir.MensagemPtBr);
-                alertas.Add(new AlertaMonitoramentoAplicativo(
-                    agendamento.Aplicativo,
-                    resAbrir.Sucesso ? "agendamento_aberto" : "agendamento_abertura_falhou",
-                    $"Agendamento de abertura '{nome}': {resAbrir.MensagemPtBr}",
-                    agora));
-                continue;
-            }
-
-            // Regra N5.1 / D5: fechamento agendado sem confirmação recente, com tarefa ativa ou estado desconhecido
-            // mantém o aplicativo aberto e avisa explicitamente. (Integração com o agendador protegido: N6.)
-            var confirmacaoRecente = agendamento.ConfirmadoEmUtc.HasValue
-                && (agora - agendamento.ConfirmadoEmUtc.Value) <= ValidadeConfirmacaoPadrao;
-
-            if (!confirmacaoRecente)
-            {
-                const string avisoSemConfirmacao =
-                    "Fechamento agendado mantido em espera: confirmação recente pendente/expirada. Aplicativo mantido aberto.";
-                LimparFalhaTransitoriaAgendamento(agendamento.Id);
-                MarcarAgendamentoProcessado(agendamento.Id, avisoSemConfirmacao);
-                alertas.Add(new AlertaMonitoramentoAplicativo(
-                    agendamento.Aplicativo,
-                    "agendamento_fechamento_sem_confirmacao",
-                    $"'{nome}': {avisoSemConfirmacao}",
-                    agora));
-                continue;
-            }
-
-            DefinirAgendamentoDisparando(agendamento.Id, true);
-            var resFechar = await FecharAplicativoTipadoAsync(
-                agendamento.Aplicativo,
-                confirmacaoRecenteValida: true,
-                cancellationToken,
-                automatico: true).ConfigureAwait(false);
-            if (!resFechar.Sucesso && resFechar.SessaoIndisponivel)
-            {
-                DefinirAgendamentoDisparando(agendamento.Id, false);
-                RegistrarFalhaTransitoriaAgendamento(agendamento.Id, resFechar.MensagemPtBr);
-                continue;
-            }
-
-            LimparFalhaTransitoriaAgendamento(agendamento.Id);
-            MarcarAgendamentoProcessado(agendamento.Id, resFechar.MensagemPtBr);
-            alertas.Add(new AlertaMonitoramentoAplicativo(
-                agendamento.Aplicativo,
-                resFechar.Sucesso ? "agendamento_fechado" : "agendamento_fechamento_bloqueado",
-                $"Agendamento de fechamento '{nome}': {resFechar.MensagemPtBr}",
-                agora));
-        }
-    }
-
-    private void DefinirAgendamentoDisparando(Guid id, bool disparando)
-    {
-        lock (_trava)
-        {
-            var estado = _repositorio.CarregarOuCriarPadrao();
-            _repositorio.Salvar(estado with
-            {
-                Agendamentos = estado.Agendamentos
-                    .Select(a => a.Id == id ? a with { Disparando = disparando } : a)
-                    .ToArray(),
-                AtualizadoEmUtc = _relogio.AgoraUtc.ToUniversalTime()
-            });
-        }
     }
 
     /// <summary>
@@ -1094,22 +849,6 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
         }
 
         return alertas;
-    }
-
-    private void RegistrarFalhaTransitoriaAgendamento(Guid id, string mensagem)
-    {
-        lock (_trava)
-        {
-            _falhasTransitoriasAgendamento[id] = mensagem;
-        }
-    }
-
-    private void LimparFalhaTransitoriaAgendamento(Guid id)
-    {
-        lock (_trava)
-        {
-            _falhasTransitoriasAgendamento.Remove(id);
-        }
     }
 
     /// <summary>
@@ -1628,31 +1367,6 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel
                     AtualizadoEmUtc = _relogio.AgoraUtc.ToUniversalTime()
                 });
             }
-        }
-    }
-
-    private void MarcarAgendamentoProcessado(Guid agendamentoId, string? ultimoAviso, bool naoExecutadoPorAtraso = false)
-    {
-        lock (_trava)
-        {
-            var estado = _repositorio.CarregarOuCriarPadrao();
-            var atualizados = estado.Agendamentos
-                .Select(a => a.Id == agendamentoId
-                    ? a with
-                    {
-                        Executado = true,
-                        Disparando = false,
-                        NaoExecutadoPorAtraso = naoExecutadoPorAtraso,
-                        UltimoAvisoPtBr = ultimoAviso
-                    }
-                    : a)
-                .ToArray();
-
-            _repositorio.Salvar(estado with
-            {
-                Agendamentos = atualizados,
-                AtualizadoEmUtc = _relogio.AgoraUtc.ToUniversalTime()
-            });
         }
     }
 

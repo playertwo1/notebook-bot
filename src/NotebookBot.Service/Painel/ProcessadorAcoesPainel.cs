@@ -27,6 +27,7 @@ public sealed class ProcessadorAcoesPainel
     private readonly IFonteAplicativosPainel _aplicativos;
     private readonly IControleTela _controleTela;
     private readonly Func<bool> _obterModoAutonomoAtivo;
+    private readonly ISinalPainel? _sinalPainel;
     private readonly object _trava = new();
     private readonly Dictionary<Guid, DateTimeOffset> _idsRegistrados = new();
 
@@ -37,7 +38,8 @@ public sealed class ProcessadorAcoesPainel
         IFonteAgendamentosPainel agendamentos,
         IFonteAplicativosPainel aplicativos,
         IControleTela controleTela,
-        Func<bool>? obterModoAutonomoAtivo = null)
+        Func<bool>? obterModoAutonomoAtivo = null,
+        ISinalPainel? sinalPainel = null)
     {
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _acoesEnergia = acoesEnergia ?? throw new ArgumentNullException(nameof(acoesEnergia));
@@ -46,6 +48,7 @@ public sealed class ProcessadorAcoesPainel
         _aplicativos = aplicativos ?? throw new ArgumentNullException(nameof(aplicativos));
         _controleTela = controleTela ?? throw new ArgumentNullException(nameof(controleTela));
         _obterModoAutonomoAtivo = obterModoAutonomoAtivo ?? (() => false);
+        _sinalPainel = sinalPainel;
     }
 
     public async Task<ResultadoAcaoPainelIpc> ProcessarAsync(
@@ -144,6 +147,7 @@ public sealed class ProcessadorAcoesPainel
             case AcaoPainel.AbrirAplicativo:
             {
                 var resultado = await _aplicativos.AbrirAplicativoAsync(solicitacao.Argumento, cancellationToken).ConfigureAwait(false);
+                _sinalPainel?.Sinalizar("Estado de aplicativo alterado.");
                 return Converter(id, resultado.Sucesso, resultado.MensagemPtBr);
             }
 
@@ -153,6 +157,7 @@ public sealed class ProcessadorAcoesPainel
                 var resultado = await _aplicativos
                     .FecharAplicativoAsync(solicitacao.Argumento, confirmacaoRecenteValida: true, cancellationToken)
                     .ConfigureAwait(false);
+                _sinalPainel?.Sinalizar("Estado de aplicativo alterado.");
                 return Converter(id, resultado.Sucesso, resultado.MensagemPtBr);
             }
 

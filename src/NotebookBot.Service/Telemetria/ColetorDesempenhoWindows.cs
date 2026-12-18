@@ -8,7 +8,7 @@ namespace NotebookBot.Service.Telemetria;
 /// <summary>
 /// Coletor Windows de CPU, GPU, RAM, espaço/saúde SSD, tempo ligado e top consumidores de RAM (N3.3).
 /// </summary>
-public sealed class ColetorDesempenhoWindows : IColetorDesempenho, IDisposable
+public sealed partial class ColetorDesempenhoWindows : IColetorDesempenho, IDisposable
 {
     private readonly OpcoesColetaTelemetria _opcoes;
     private readonly object _travaCpu = new();
@@ -348,7 +348,7 @@ public sealed class ColetorDesempenhoWindows : IColetorDesempenho, IDisposable
         public ulong ullAvailExtendedVirtual;
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+    private static partial bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 }

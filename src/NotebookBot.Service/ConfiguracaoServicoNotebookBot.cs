@@ -272,7 +272,8 @@ public static class ConfiguracaoServicoNotebookBot
             sp.GetRequiredService<IControleTela>(),
             sp.GetRequiredService<IControleEnergia>(),
             sp.GetRequiredService<GerenciadorAcoesEnergia>(),
-            registrarLog: RegistradorLogPainel(sp)));
+            registrarLog: RegistradorLogPainel(sp),
+            sinalPainel: sp.GetRequiredService<ISinalPainel>()));
         services.AddSingleton(sp => new ProcessadorAcoesPainel(
             sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<GerenciadorAcoesEnergia>(),
@@ -280,7 +281,8 @@ public static class ConfiguracaoServicoNotebookBot
             sp.GetRequiredService<IFonteAgendamentosPainel>(),
             sp.GetRequiredService<IFonteAplicativosPainel>(),
             sp.GetRequiredService<IControleTela>(),
-            () => sp.GetRequiredService<GerenciadorModosEnergia>().ObterEstadoAtual().ModoAutonomoAtivo));
+            () => sp.GetRequiredService<GerenciadorModosEnergia>().ObterEstadoAtual().ModoAutonomoAtivo,
+            sinalPainel: sp.GetRequiredService<ISinalPainel>()));
         services.AddSingleton<IDespachanteRequisicoesPainel, DespachanteRequisicoesPainel>();
         services.AddSingleton(sp => new ServidorIpcNamedPipe(
             sp.GetRequiredService<OpcoesIpcServidor>(),

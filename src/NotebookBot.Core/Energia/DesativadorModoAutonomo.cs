@@ -71,20 +71,7 @@ internal sealed class DesativadorModoAutonomo
 
         if (anterior is null)
         {
-            lock (_estado.Trava)
-            {
-                _estado.ModoAutonomoAtivo = false;
-                _estado.AutonomoIniciadoEmUtc = null;
-                _estado.AutonomoExpiraEmUtc = null;
-                _estado.PendenciasRestauracao.Limpar();
-                _estado.ValorTemporarioTampaTomada = null;
-                _estado.ValorTemporarioTampaBateria = null;
-                _estado.RecuperacaoPosReinicioPendente = false;
-                _estado.AlertaTampaFechadaBateriaEmitido = false;
-                _estado.AlertaBateriaCriticaEmitido = false;
-            }
-
-            await _estado.PersistirEstadoAtualMelhorEsforcoAsync(CancellationToken.None).ConfigureAwait(false);
+            await _estado.LimparEstadoSemSnapshotAsync().ConfigureAwait(false);
             return ResultadoOperacaoEnergia.Falha("Não há snapshot anterior preservado para restaurar o modo autônomo.");
         }
 
@@ -93,36 +80,9 @@ internal sealed class DesativadorModoAutonomo
         var resultadoExecucao = await _restaurador.ExecutarRestauracaoPendenteAsync(
             anterior, restaurarTomada, restaurarBateria, restaurarTela, restaurarInibicao, modoReinicio: false, cancellationToken).ConfigureAwait(false);
 
-        var estadoParaPersistir = _estado.CriarEstadoDuravelParaFimDeCiclo(anterior);
-        var erroPersistencia = await _estado.TentarSalvarEstadoDuravelAsync(estadoParaPersistir, CancellationToken.None).ConfigureAwait(false);
-
-        bool aindaTemPendencia;
-        lock (_estado.Trava)
-        {
-            _estado.ModoAutonomoAtivo = false;
-            _estado.AutonomoIniciadoEmUtc = null;
-            _estado.AutonomoExpiraEmUtc = null;
-            _estado.RecuperacaoPosReinicioPendente = false;
-            _estado.OrigemInterruptaEstavaAtiva = false;
-            _estado.AlertaTampaFechadaBateriaEmitido = false;
-            _estado.AlertaBateriaCriticaEmitido = false;
-
-            aindaTemPendencia = _estado.PendenciasRestauracao.PossuiAlguma;
-            if (!aindaTemPendencia)
-            {
-                _estado.EstadoAnteriorAutonomo = null;
-                _estado.ValorTemporarioTampaTomada = null;
-                _estado.ValorTemporarioTampaBateria = null;
-            }
-        }
-
-        if (resultadoExecucao.CanceladoPeloChamador)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-
-        var falhasTotais = resultadoExecucao.Falhas.ToList();
-        if (erroPersistencia is not null) falhasTotais.Add(erroPersistencia);
+        var (falhasTotais, aindaTemPendencia) = await _estado
+            .FinalizarCicloAutonomoAsync(anterior, resultadoExecucao, cancellationToken)
+            .ConfigureAwait(false);
 
         if (falhasTotais.Count > 0 || aindaTemPendencia)
         {
