@@ -346,6 +346,8 @@ public sealed class N8PainelTelegramTests
         todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}grafico_bateria_hoje");
         todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}exportar_pdf_7d");
         todos.Add($"{RoteadorComandosTelegram.PrefixoMidiaPainel}exportar_csv_7d");
+        todos.Add(RoteadorComandosTelegram.CallbackCancelarContagem);
+        todos.Add(RoteadorComandosTelegram.CallbackCancelarContagemPainel);
 
         string[] acoesTela =
         [

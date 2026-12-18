@@ -210,6 +210,66 @@ internal sealed class EstadoInternoModosEnergia
     public Task<string?> PersistirEstadoAtualComErroAsync(CancellationToken cancellationToken) =>
         TentarSalvarEstadoDuravelAsync(CriarEstadoDuravelAtual(), cancellationToken);
 
+    public Task LimparEstadoSemSnapshotAsync()
+    {
+        lock (Trava)
+        {
+            LimparFlagsModoAutonomoSemTrava();
+            PendenciasRestauracao.Limpar();
+            ValorTemporarioTampaTomada = null;
+            ValorTemporarioTampaBateria = null;
+        }
+
+        return PersistirEstadoAtualMelhorEsforcoAsync(CancellationToken.None);
+    }
+
+    public async Task<(List<string> FalhasTotais, bool AindaTemPendencia)> FinalizarCicloAutonomoAsync(
+        EstadoAnteriorModoAutonomo anterior,
+        ResultadoExecucaoRestauracao resultadoExecucao,
+        CancellationToken cancellationToken)
+    {
+        var estadoParaPersistir = CriarEstadoDuravelParaFimDeCiclo(anterior);
+        var erroPersistencia = await TentarSalvarEstadoDuravelAsync(estadoParaPersistir, CancellationToken.None).ConfigureAwait(false);
+
+        bool aindaTemPendencia;
+        lock (Trava)
+        {
+            LimparFlagsModoAutonomoSemTrava();
+
+            aindaTemPendencia = PendenciasRestauracao.PossuiAlguma;
+            if (!aindaTemPendencia)
+            {
+                EstadoAnteriorAutonomo = null;
+                ValorTemporarioTampaTomada = null;
+                ValorTemporarioTampaBateria = null;
+            }
+        }
+
+        if (resultadoExecucao.CanceladoPeloChamador)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
+        var falhasTotais = resultadoExecucao.Falhas.ToList();
+        if (erroPersistencia is not null)
+        {
+            falhasTotais.Add(erroPersistencia);
+        }
+
+        return (falhasTotais, aindaTemPendencia);
+    }
+
+    private void LimparFlagsModoAutonomoSemTrava()
+    {
+        ModoAutonomoAtivo = false;
+        AutonomoIniciadoEmUtc = null;
+        AutonomoExpiraEmUtc = null;
+        RecuperacaoPosReinicioPendente = false;
+        OrigemInterruptaEstavaAtiva = false;
+        AlertaTampaFechadaBateriaEmitido = false;
+        AlertaBateriaCriticaEmitido = false;
+    }
+
     public EstadoDuravelModoAutonomo CriarEstadoDuravelParaFimDeCiclo(EstadoAnteriorModoAutonomo anterior)
     {
         lock (Trava)
