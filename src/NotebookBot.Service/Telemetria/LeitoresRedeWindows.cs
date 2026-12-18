@@ -90,7 +90,7 @@ public sealed class LeitorInterfacesRedeWindows : ILeitorInterfacesRede
 /// conexão atual da primeira interface conectada e fecha. Não faz varredura, não pede permissões, não usa rede externa
 /// e não grava nada. Falhas viram status explícitos (acesso negado/indisponível), nunca exceções para o chamador.
 /// </summary>
-public sealed class LeitorWlanWindows : ILeitorWlan
+public sealed partial class LeitorWlanWindows : ILeitorWlan
 {
     private const uint VersaoCliente = 2;
     private const uint ErroAcessoNegado = 5;
@@ -217,25 +217,25 @@ public sealed class LeitorWlanWindows : ILeitorWlan
         ? LeituraWlan.AcessoNegado()
         : LeituraWlan.Indisponivel($"WLAN API indisponível (código {codigo})");
 
-    [DllImport("wlanapi.dll", ExactSpelling = true)]
+    [LibraryImport("wlanapi.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern uint WlanOpenHandle(
+    private static partial uint WlanOpenHandle(
         uint dwClientVersion,
         IntPtr pReserved,
         out uint pdwNegotiatedVersion,
         out IntPtr phClientHandle);
 
-    [DllImport("wlanapi.dll", ExactSpelling = true)]
+    [LibraryImport("wlanapi.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern uint WlanCloseHandle(IntPtr hClientHandle, IntPtr pReserved);
+    private static partial uint WlanCloseHandle(IntPtr hClientHandle, IntPtr pReserved);
 
-    [DllImport("wlanapi.dll", ExactSpelling = true)]
+    [LibraryImport("wlanapi.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern uint WlanEnumInterfaces(IntPtr hClientHandle, IntPtr pReserved, out IntPtr ppInterfaceList);
+    private static partial uint WlanEnumInterfaces(IntPtr hClientHandle, IntPtr pReserved, out IntPtr ppInterfaceList);
 
-    [DllImport("wlanapi.dll", ExactSpelling = true)]
+    [LibraryImport("wlanapi.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern uint WlanQueryInterface(
+    private static partial uint WlanQueryInterface(
         IntPtr hClientHandle,
         ref Guid pInterfaceGuid,
         int opCode,
@@ -244,7 +244,7 @@ public sealed class LeitorWlanWindows : ILeitorWlan
         out IntPtr ppData,
         out int pWlanOpcodeValueType);
 
-    [DllImport("wlanapi.dll", ExactSpelling = true)]
+    [LibraryImport("wlanapi.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern void WlanFreeMemory(IntPtr pMemory);
+    private static partial void WlanFreeMemory(IntPtr pMemory);
 }
