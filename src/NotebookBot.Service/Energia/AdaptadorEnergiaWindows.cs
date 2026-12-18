@@ -43,7 +43,7 @@ public interface IBackendEnergiaWindows
 /// Opera estritamente por APIs nativas tipadas (powrprof.dll, user32.dll, kernel32.dll, advapi32.dll),
 /// sem comandos livres, sem forçar fechamento e sem alterar configurações durante a inicialização.
 /// </summary>
-public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
+public sealed partial class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
 {
     private static readonly Guid GuidSystemButtonSubgroup = new("4f971e89-eebd-4455-a8de-9e59040e7347");
     private static readonly Guid GuidLidCloseAction = new("5ca83367-6e45-459f-a27b-476b1d01c936");
@@ -630,28 +630,28 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
         public uint Attributes;
     }
 
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
+    [LibraryImport("kernel32.dll")]
+    private static partial IntPtr GetCurrentProcess();
 
-    [DllImport("powrprof.dll", SetLastError = true)]
+    [LibraryImport("powrprof.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetPwrCapabilities(out SystemPowerCapabilities lpSystemPowerCapabilities);
+    private static partial bool GetPwrCapabilities(out SystemPowerCapabilities lpSystemPowerCapabilities);
 
-    [DllImport("powrprof.dll", SetLastError = true)]
+    [LibraryImport("powrprof.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetSuspendState(
+    private static partial bool SetSuspendState(
         [MarshalAs(UnmanagedType.Bool)] bool hibernate,
         [MarshalAs(UnmanagedType.Bool)] bool forceCritical,
         [MarshalAs(UnmanagedType.Bool)] bool disableWakeEvent);
 
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerSetActiveOverlayScheme(ref Guid overlayPolicyGuid);
+    [LibraryImport("powrprof.dll", SetLastError = true)]
+    private static partial uint PowerSetActiveOverlayScheme(ref Guid overlayPolicyGuid);
 
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerGetEffectiveOverlayScheme(out Guid effectiveOverlayGuid);
+    [LibraryImport("powrprof.dll", SetLastError = true)]
+    private static partial uint PowerGetEffectiveOverlayScheme(out Guid effectiveOverlayGuid);
 
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern uint PowerEnumerate(
+    [LibraryImport("powrprof.dll", SetLastError = true)]
+    private static partial uint PowerEnumerate(
         IntPtr rootPowerKey,
         IntPtr schemeGuid,
         IntPtr subGroupOfPowerSettingsGuid,
@@ -660,17 +660,17 @@ public sealed class AdaptadorEnergiaWindows : IAdaptadorEnergiaWindows
         IntPtr buffer,
         ref uint bufferSize);
 
-    [DllImport("user32.dll", SetLastError = true)]
+    [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ExitWindowsEx(uint uFlags, uint dwReason);
+    private static partial bool ExitWindowsEx(uint uFlags, uint dwReason);
 
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [LibraryImport("advapi32.dll", EntryPoint = "LookupPrivilegeValueW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool LookupPrivilegeValue(string? lpSystemName, string lpName, out Luid lpLuid);
+    private static partial bool LookupPrivilegeValue(string? lpSystemName, string lpName, out Luid lpLuid);
 
-    [DllImport("advapi32.dll", SetLastError = true)]
+    [LibraryImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AdjustTokenPrivileges(
+    private static partial bool AdjustTokenPrivileges(
         SafeAccessTokenHandle tokenHandle,
         [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
         ref TokenPrivileges newState,

@@ -815,7 +815,7 @@ internal sealed class AmbienteProcessosWindowsReal : IAmbienteProcessosWindows
     }
 }
 
-internal sealed class ProcessoSistemaReal : IProcessoSistemaInspecionado
+internal sealed partial class ProcessoSistemaReal : IProcessoSistemaInspecionado
 {
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint Synchronize = 0x00100000;
@@ -1063,43 +1063,43 @@ internal sealed class ProcessoSistemaReal : IProcessoSistemaInspecionado
         public uint dwHighDateTime;
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern SafeProcessHandle OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+    private static partial SafeProcessHandle OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryFullProcessImageNameW(SafeProcessHandle hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
+    private static partial bool QueryFullProcessImageNameW(SafeProcessHandle hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
+    private static partial bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetProcessTimes(
+    private static partial bool GetProcessTimes(
         SafeProcessHandle hProcess,
         out FileTime lpCreationTime,
         out FileTime lpExitTime,
         out FileTime lpKernelTime,
         out FileTime lpUserTime);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetExitCodeProcess(SafeProcessHandle hProcess, out uint lpExitCode);
+    private static partial bool GetExitCodeProcess(SafeProcessHandle hProcess, out uint lpExitCode);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern uint WaitForSingleObject(SafeProcessHandle hHandle, uint dwMilliseconds);
+    private static partial uint WaitForSingleObject(SafeProcessHandle hHandle, uint dwMilliseconds);
 
-    [DllImport("advapi32.dll", SetLastError = true)]
+    [LibraryImport("advapi32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetTokenInformation(
+    private static partial bool GetTokenInformation(
         SafeAccessTokenHandle tokenHandle,
         int tokenInformationClass,
         IntPtr tokenInformation,

@@ -35,6 +35,8 @@ public sealed class RoteadorComandosTelegram
     public const string AcaoTampaTomadaSuspender = "tampa_tomada_suspender";
     public const string AcaoTampaBateriaSuspender = "tampa_bateria_suspender";
     public const string AcaoTampaBateriaContinuar = "tampa_bateria_continuar";
+    public const string CallbackCancelarContagem = "cancelar_contagem";
+    public const string CallbackCancelarContagemPainel = "painel:cancelar_contagem";
 
     private readonly ManipuladorComandosTelemetriaTelegram _telemetria;
     private readonly ManipuladorComandosHistoricoEAvisosTelegram _historicoEAvisos;
@@ -57,7 +59,7 @@ public sealed class RoteadorComandosTelegram
     {
         _telemetria = new ManipuladorComandosTelemetriaTelegram(agregadorTelemetria);
         _historicoEAvisos = new ManipuladorComandosHistoricoEAvisosTelegram(analiticoHistorico, relogio, central, provedorOpcoesHistorico);
-        _energia = new ManipuladorComandosEnergiaTelegram(controleTela, gerenciadorModos, gerenciadorPerfis, gerenciadorAcoes);
+        _energia = new ManipuladorComandosEnergiaTelegram(controleTela, gerenciadorModos, gerenciadorPerfis, gerenciadorAcoes, relogio);
         _apps = new ManipuladorComandosAppsTelegram(gerenciadorAplicativos);
         _agendamentos = new ManipuladorComandosAgendamentosTelegram(gerenciadorAgendamentos);
     }
@@ -106,6 +108,7 @@ public sealed class RoteadorComandosTelegram
         CatalogoComandosTelegram.TentarExtrairMidiaPainelCallback(dadosCallback, out textoCompleto, out comandoNormalizado);
     public static bool TentarExtrairConfirmacaoCallback(string? dadosCallback, out string token, out string acaoControle) => CatalogoComandosTelegram.TentarExtrairConfirmacaoCallback(dadosCallback, out token, out acaoControle);
     public static bool TentarExtrairCancelamentoCallback(string? dadosCallback, out string token) => CatalogoComandosTelegram.TentarExtrairCancelamentoCallback(dadosCallback, out token);
+    public static bool TentarExtrairCancelarContagemCallback(string? dadosCallback, out bool origemPainel) => CatalogoComandosTelegram.TentarExtrairCancelarContagemCallback(dadosCallback, out origemPainel);
 
     public Task<string> ProcessarCallbackAsync(
         string? dadosCallback, StatusVinculoTelegram statusVinculo, int quantidadeAgendamentosPreservados, CancellationToken cancellationToken = default)
@@ -203,6 +206,8 @@ public sealed class RoteadorComandosTelegram
     public Task<bool> ConsultarHibernacaoDisponivelPainelAsync(CancellationToken cancellationToken = default) =>
         _energia.ConsultarHibernacaoDisponivelPainelAsync(cancellationToken);
     public bool ModoAutonomoAtivoPainel() => _energia.ModoAutonomoAtivoPainel();
+    public bool PossuiContagemEnergiaAtiva() => _energia.PossuiContagemAtiva();
+    public (bool Cancelada, string MensagemPtBr) CancelarContagemEnergia() => _energia.CancelarContagemPainel();
     public string DescreverEnergiaPainel(bool? hibernacaoDisponivel = null) => _energia.DescreverEnergiaPainel(hibernacaoDisponivel);
     public string DescreverTelaPainel() => _energia.DescreverTelaPainel();
     public string DescreverHistoricoPainel() => _historicoEAvisos.DescreverHistoricoPainel();
