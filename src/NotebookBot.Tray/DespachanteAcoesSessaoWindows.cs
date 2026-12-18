@@ -31,7 +31,7 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
 
     public event Action<EventoSessaoIpc>? EventoGerado;
 
-    public Task<EventoSessaoIpc> DespacharAsync(ComandoSessaoIpc comando, CancellationToken cancellationToken)
+    public async Task<EventoSessaoIpc> DespacharAsync(ComandoSessaoIpc comando, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(comando);
         cancellationToken.ThrowIfCancellationRequested();
@@ -49,7 +49,7 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
                 OcorridoEmUtc: _relogio.AgoraUtc);
 
             EventoGerado?.Invoke(falhaValidacao);
-            return Task.FromResult(falhaValidacao);
+            return falhaValidacao;
         }
 
         if (comando.Acao is TipoAcaoSessao.AbrirAplicativoAutorizado
@@ -67,7 +67,7 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
                 ResumoSeguro: motivoRecusa!,
                 OcorridoEmUtc: _relogio.AgoraUtc);
             EventoGerado?.Invoke(recusado);
-            return Task.FromResult(recusado);
+            return recusado;
         }
 
         EventoSessaoIpc evento;
@@ -149,9 +149,10 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
             case TipoAcaoSessao.ReiniciarAplicativoAutorizado:
                 evento = ConverterResultado(
                     comando,
-                    _executor.ReiniciarAplicativoAutorizado(
+                    await _executor.ReiniciarAplicativoAutorizadoAsync(
                         comando.AplicativoAlvo,
-                        ObterCaminhoLocalConfigurado(comando.AplicativoAlvo)));
+                        ObterCaminhoLocalConfigurado(comando.AplicativoAlvo),
+                        cancellationToken).ConfigureAwait(false));
                 break;
 
             case TipoAcaoSessao.ListarProcessosAutorizados:
@@ -163,7 +164,7 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
             case TipoAcaoSessao.ConsultarCotasOpenUsage:
                 evento = ConverterResultado(
                     comando,
-                    _executor.ConsultarCotasOpenUsage());
+                    await _executor.ConsultarCotasOpenUsageAsync(cancellationToken).ConfigureAwait(false));
                 break;
 
             case TipoAcaoSessao.ConsultarAtividadeSessao:
@@ -184,7 +185,7 @@ public sealed class DespachanteAcoesSessaoWindows : IDespachanteAcoesSessao, IOb
         }
 
         EventoGerado?.Invoke(evento);
-        return Task.FromResult(evento);
+        return evento;
     }
 
     private bool TentarRecusarComandoAplicativoObsoletoOuRepetido(ComandoSessaoIpc comando, out string? motivo)
