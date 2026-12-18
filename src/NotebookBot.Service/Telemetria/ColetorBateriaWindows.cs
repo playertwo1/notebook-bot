@@ -1,29 +1,49 @@
-using System.Management;
-using NotebookBot.Core.Energia;
+using NotebookBot.Core;
 using NotebookBot.Core.Telemetria;
 
 namespace NotebookBot.Service.Telemetria;
 
 /// <summary>
 /// Coletor Windows de bateria e energia via root\wmi, Win32_Battery e GetSystemPowerStatus (N3.3).
+/// Faz cache estático de <c>BatteryStaticData.DesignedCapacity</c>, atualiza <c>BatteryFullChargedCapacity</c>
+/// e <c>BatteryCycleCount</c> por TTL e mantém <c>BatteryStatus</c> dinâmico a cada ciclo.
 /// </summary>
 public sealed class ColetorBateriaWindows : IColetorBateria
 {
+    private readonly OpcoesColetaTelemetria _opcoes;
+    private readonly IRelogio _relogio;
+    private readonly ILeitorBateriaSistema _leitorSistema;
+    private readonly object _travaCache = new();
+
+    private bool _capacidadeOriginalCarregada;
+    private ValorTelemetria<double> _capacidadeOriginalCache = ValorTelemetria<double>.Indisponivel("BatteryStaticData indisponível", "mWh");
+
+    private ValorTelemetria<double>? _capacidadeAtualCache;
+    private ValorTelemetria<int>? _ciclosCache;
+    private DateTimeOffset? _ultimaAtualizacaoSaudeUtc;
+
+    public ColetorBateriaWindows(
+        OpcoesColetaTelemetria? opcoes = null,
+        IRelogio? relogio = null,
+        ILeitorBateriaSistema? leitorSistema = null)
+    {
+        _opcoes = opcoes ?? OpcoesColetaTelemetria.Padrao;
+        _relogio = relogio ?? new RelogioSistema();
+        _leitorSistema = leitorSistema ?? new LeitorBateriaSistemaWindows();
+    }
+
     public Task<BateriaSistema> ColetarAsync(CancellationToken cancellationToken)
     {
         return Task.Run(() => ColetarInterno(cancellationToken), cancellationToken);
     }
 
-    private static BateriaSistema ColetarInterno(CancellationToken cancellationToken)
+    private BateriaSistema ColetarInterno(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var nivel = ValorTelemetria<double>.Indisponivel("Nível de bateria indisponível", "%");
         var carregadorConectado = ValorTelemetria<bool>.Indisponivel("Estado AC indisponível");
         var carregando = ValorTelemetria<bool>.Indisponivel("Estado de carga indisponível");
-        var ciclos = ValorTelemetria<int>.Indisponivel("Ciclos indisponíveis");
-        var capOriginal = ValorTelemetria<double>.Indisponivel("BatteryStaticData indisponível", "mWh");
-        var capAtual = ValorTelemetria<double>.Indisponivel("BatteryFullChargedCapacity indisponível", "mWh");
         var capRestante = ValorTelemetria<double>.Indisponivel("RemainingCapacity indisponível", "mWh");
 
         double? taxaMw = null;
@@ -31,16 +51,17 @@ public sealed class ColetorBateriaWindows : IColetorBateria
         bool? flagDescarregando = null;
         int? minutosRestantesWindows = null;
 
-        if (NativosEnergiaWindows.GetSystemPowerStatus(out var sps))
+        var sps = _leitorSistema.LerSystemPowerStatus();
+        if (sps is not null)
         {
             if (sps.BatteryLifePercent <= 100)
             {
                 nivel = ValorTelemetria<double>.Medido(sps.BatteryLifePercent, "%", "GetSystemPowerStatus");
             }
 
-            if (sps.ACLineStatus is 0 or 1)
+            if (sps.AcLineStatus is 0 or 1)
             {
-                carregadorConectado = ValorTelemetria<bool>.Medido(sps.ACLineStatus == 1, string.Empty, "GetSystemPowerStatus");
+                carregadorConectado = ValorTelemetria<bool>.Medido(sps.AcLineStatus == 1, string.Empty, "GetSystemPowerStatus");
             }
 
             var isCharging = (sps.BatteryFlag & 8) != 0;
@@ -52,78 +73,35 @@ public sealed class ColetorBateriaWindows : IColetorBateria
             }
         }
 
-        try
+        var statusWmi = _leitorSistema.LerStatusBateriaWmi(cancellationToken);
+        if (statusWmi is not null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var bs = new ManagementObjectSearcher(
-                @"root\wmi",
-                "SELECT PowerOnline, Charging, Discharging, ChargeRate, DischargeRate, RemainingCapacity FROM BatteryStatus");
-            foreach (ManagementBaseObject obj in bs.Get())
+            carregadorConectado = ValorTelemetria<bool>.Medido(statusWmi.PowerOnline, string.Empty, "WMI BatteryStatus");
+            carregando = ValorTelemetria<bool>.Medido(statusWmi.Charging, string.Empty, "WMI BatteryStatus");
+            flagCarregando = statusWmi.Charging;
+            flagDescarregando = statusWmi.Discharging;
+
+            if (statusWmi.RemainingCapacity > 0)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var powerOnline = Convert.ToBoolean(obj["PowerOnline"]);
-                var charging = Convert.ToBoolean(obj["Charging"]);
-                var discharging = Convert.ToBoolean(obj["Discharging"]);
-                carregadorConectado = ValorTelemetria<bool>.Medido(powerOnline, string.Empty, "WMI BatteryStatus");
-                carregando = ValorTelemetria<bool>.Medido(charging, string.Empty, "WMI BatteryStatus");
-                flagCarregando = charging;
-                flagDescarregando = discharging;
+                capRestante = ValorTelemetria<double>.Medido(statusWmi.RemainingCapacity, "mWh", "WMI BatteryStatus");
+            }
 
-                var remaining = Convert.ToDouble(obj["RemainingCapacity"]);
-                if (remaining > 0)
-                {
-                    capRestante = ValorTelemetria<double>.Medido(remaining, "mWh", "WMI BatteryStatus");
-                }
-
-                var chargeRate = Convert.ToDouble(obj["ChargeRate"]);
-                var dischargeRate = Convert.ToDouble(obj["DischargeRate"]);
-                if (charging && chargeRate > 0)
-                {
-                    taxaMw = chargeRate;
-                }
-                else if (discharging && dischargeRate > 0)
-                {
-                    taxaMw = dischargeRate;
-                }
-                else if (chargeRate == 0 && dischargeRate == 0)
-                {
-                    taxaMw = 0;
-                }
-
-                break;
+            if (statusWmi.Charging && statusWmi.ChargeRate > 0)
+            {
+                taxaMw = statusWmi.ChargeRate;
+            }
+            else if (statusWmi.Discharging && statusWmi.DischargeRate > 0)
+            {
+                taxaMw = statusWmi.DischargeRate;
+            }
+            else if (statusWmi.ChargeRate == 0 && statusWmi.DischargeRate == 0)
+            {
+                taxaMw = 0;
             }
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            // Degrada sem falha.
-        }
 
-        capAtual = LerUnicoValorWmi(@"root\wmi", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity", "FullChargedCapacity", "mWh", "WMI BatteryFullChargedCapacity", cancellationToken);
-        capOriginal = LerUnicoValorWmi(@"root\wmi", "SELECT DesignedCapacity FROM BatteryStaticData", "DesignedCapacity", "mWh", "WMI BatteryStaticData", cancellationToken);
-
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var cc = new ManagementObjectSearcher(@"root\wmi", "SELECT CycleCount FROM BatteryCycleCount");
-            foreach (ManagementBaseObject obj in cc.Get())
-            {
-                var c = Convert.ToInt32(obj["CycleCount"]);
-                ciclos = ValorTelemetria<int>.Medido(c, "ciclos", "WMI BatteryCycleCount");
-                break;
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            // Degrada sem falha.
-        }
+        var capOriginal = ObterCapacidadeOriginalComCache(cancellationToken);
+        var (capAtual, ciclos) = ObterSaudeBateriaComCache(cancellationToken);
 
         var desgaste = CalculadoraTelemetria.CalcularDesgastePercentual(capOriginal, capAtual);
         var taxaWatts = CalculadoraTelemetria.CalcularTaxaCargaDescargaWatts(taxaMw, flagCarregando, flagDescarregando);
@@ -154,36 +132,46 @@ public sealed class ColetorBateriaWindows : IColetorBateria
             estado);
     }
 
-    private static ValorTelemetria<double> LerUnicoValorWmi(
-        string ns,
-        string query,
-        string propriedade,
-        string unidade,
-        string fonte,
-        CancellationToken cancellationToken)
+    private ValorTelemetria<double> ObterCapacidadeOriginalComCache(CancellationToken cancellationToken)
     {
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+
+        lock (_travaCache)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var searcher = new ManagementObjectSearcher(ns, query);
-            foreach (ManagementBaseObject obj in searcher.Get())
+            if (_capacidadeOriginalCarregada)
             {
-                var val = Convert.ToDouble(obj[propriedade]);
-                if (val > 0)
-                {
-                    return ValorTelemetria<double>.Medido(val, unidade, fonte);
-                }
+                return _capacidadeOriginalCache;
             }
 
-            return ValorTelemetria<double>.Indisponivel($"{propriedade} indisponível", unidade);
+            var leitura = _leitorSistema.LerCapacidadeOriginalWmi(cancellationToken);
+            _capacidadeOriginalCache = leitura;
+            _capacidadeOriginalCarregada = true;
+            return leitura;
         }
-        catch (OperationCanceledException)
+    }
+
+    private (ValorTelemetria<double> CapacidadeAtual, ValorTelemetria<int> Ciclos) ObterSaudeBateriaComCache(
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        lock (_travaCache)
         {
-            throw;
-        }
-        catch
-        {
-            return ValorTelemetria<double>.Indisponivel($"{propriedade} indisponível", unidade);
+            var agoraUtc = _relogio.AgoraUtc;
+            if (_capacidadeAtualCache is not null
+                && _ciclosCache is not null
+                && _ultimaAtualizacaoSaudeUtc.HasValue
+                && (agoraUtc - _ultimaAtualizacaoSaudeUtc.Value) < _opcoes.IntervaloAtualizacaoSaudeBateria)
+            {
+                return (_capacidadeAtualCache, _ciclosCache);
+            }
+
+            var capacidadeAtual = _leitorSistema.LerCapacidadeAtualWmi(cancellationToken);
+            var ciclos = _leitorSistema.LerCiclosWmi(cancellationToken);
+            _capacidadeAtualCache = capacidadeAtual;
+            _ciclosCache = ciclos;
+            _ultimaAtualizacaoSaudeUtc = agoraUtc;
+            return (capacidadeAtual, ciclos);
         }
     }
 }

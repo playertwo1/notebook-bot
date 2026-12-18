@@ -57,19 +57,7 @@ internal sealed class RestauradorPendenteModoAutonomo
 
         if (anterior is null)
         {
-            lock (_estado.Trava)
-            {
-                _estado.ModoAutonomoAtivo = false;
-                _estado.AutonomoIniciadoEmUtc = null;
-                _estado.AutonomoExpiraEmUtc = null;
-                _estado.PendenciasRestauracao.Limpar();
-                _estado.ValorTemporarioTampaTomada = null;
-                _estado.ValorTemporarioTampaBateria = null;
-                _estado.RecuperacaoPosReinicioPendente = false;
-                _estado.OrigemInterruptaEstavaAtiva = false;
-            }
-
-            await _estado.PersistirEstadoAtualMelhorEsforcoAsync(CancellationToken.None).ConfigureAwait(false);
+            await _estado.LimparEstadoSemSnapshotAsync().ConfigureAwait(false);
             return ResultadoOperacaoEnergia.Falha(
                 "Registro pós-reinício sem snapshot original preservado; nenhuma política foi alterada.",
                 avisoIndisponibilidade: true);
@@ -81,40 +69,9 @@ internal sealed class RestauradorPendenteModoAutonomo
             anterior, restaurarTomada, restaurarBateria, restaurarTela, restaurarInibicao, modoReinicio: true, cancellationToken)
             .ConfigureAwait(false);
 
-        var estadoParaPersistir = _estado.CriarEstadoDuravelParaFimDeCiclo(anterior);
-        var erroPersistencia = await _estado.TentarSalvarEstadoDuravelAsync(estadoParaPersistir, CancellationToken.None)
+        var (falhasTotais, aindaTemPendencia) = await _estado
+            .FinalizarCicloAutonomoAsync(anterior, resultadoExecucao, cancellationToken)
             .ConfigureAwait(false);
-
-        bool aindaTemPendencia;
-        lock (_estado.Trava)
-        {
-            _estado.ModoAutonomoAtivo = false;
-            _estado.AutonomoIniciadoEmUtc = null;
-            _estado.AutonomoExpiraEmUtc = null;
-            _estado.RecuperacaoPosReinicioPendente = false;
-            _estado.OrigemInterruptaEstavaAtiva = false;
-            _estado.AlertaTampaFechadaBateriaEmitido = false;
-            _estado.AlertaBateriaCriticaEmitido = false;
-
-            aindaTemPendencia = _estado.PendenciasRestauracao.PossuiAlguma;
-            if (!aindaTemPendencia)
-            {
-                _estado.EstadoAnteriorAutonomo = null;
-                _estado.ValorTemporarioTampaTomada = null;
-                _estado.ValorTemporarioTampaBateria = null;
-            }
-        }
-
-        if (resultadoExecucao.CanceladoPeloChamador)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-
-        var falhasTotais = resultadoExecucao.Falhas.ToList();
-        if (erroPersistencia is not null)
-        {
-            falhasTotais.Add(erroPersistencia);
-        }
 
         if (falhasTotais.Count > 0 || aindaTemPendencia)
         {
