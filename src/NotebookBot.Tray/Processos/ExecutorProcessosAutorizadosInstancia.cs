@@ -1,42 +1,8 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Security.Principal;
-using Microsoft.Win32.SafeHandles;
 using NotebookBot.Core.Aplicativos;
-using NotebookBot.Core.Energia;
 using NotebookBot.Core.Ipc;
 
 namespace NotebookBot.Tray;
-
-public interface IProcessoSistemaInspecionado : IDisposable
-{
-    int ProcessId { get; }
-    string NomeProcesso { get; }
-    bool Respondendo { get; }
-    double? RamMb { get; }
-    bool PossuiJanelaPrincipal { get; }
-    bool HasExited { get; }
-    bool TryObterCaminhoCompleto(out string? caminhoCompleto);
-    bool TryObterSidProprietario(out string? sidProprietario);
-    bool TryObterSessaoId(out int sessaoId);
-    bool TryObterInicioUtc(out DateTimeOffset inicioUtc);
-    bool TryObterCodigoSaida(out int codigoSaida);
-    bool SolicitarFechamentoNormal();
-    IProcessoSistemaInspecionado? ReterInstanciaParaMonitoramento();
-}
-
-public interface IAmbienteProcessosWindows
-{
-    string? ObterSidProprietarioAtual();
-    int ObterSessaoAtualId();
-    bool ReinicioOuDesligamentoEmAndamento();
-    DateTimeOffset AgoraUtc { get; }
-    void AguardarIntervalo(TimeSpan intervalo);
-    IReadOnlyList<IProcessoSistemaInspecionado> ListarProcessosSistema();
-    bool IniciarProcessoSemShell(string caminhoExeCanonico, string diretorioTrabalho, out int processId, out string? erro);
-}
 
 /// <summary>
 /// Executor de processos na sessão interativa estritamente limitado ao catálogo autorizado (D1, D5, N5.3).
@@ -65,11 +31,12 @@ public sealed class ExecutorProcessosAutorizadosInstancia : IDisposable
         DateTimeOffset InicioUtc);
 
     public ExecutorProcessosAutorizadosInstancia(
-        IAmbienteProcessosWindows? ambiente = null,
+        IAmbienteProcessosWindows ambiente,
         IProvedorSistemaArquivosExecutavel? sistemaArquivos = null,
         TimeSpan? prazoSaidaReinicio = null)
     {
-        _ambiente = ambiente ?? AmbienteProcessosWindowsReal.Instancia;
+        ArgumentNullException.ThrowIfNull(ambiente);
+        _ambiente = ambiente;
         _sistemaArquivos = sistemaArquivos;
         _prazoSaidaReinicio = prazoSaidaReinicio ?? PrazoPadraoSaidaReinicio;
     }
@@ -181,33 +148,136 @@ public sealed class ExecutorProcessosAutorizadosInstancia : IDisposable
         AplicativoSessaoAutorizado aplicativo,
         string? caminhoExecutavelLocal)
     {
+        var preparacao = PrepararFechamentoParaReinicio(aplicativo, caminhoExecutavelLocal);
+        if (preparacao.ResultadoImediato is not null)
+        {
+            return preparacao.ResultadoImediato;
+        }
+
+        var def = preparacao.Definicao!;
+        var caminhoCanonico = preparacao.CaminhoCanonico!;
+        var sidAtual = preparacao.SidAtual!;
+        var sessaoAtual = preparacao.SessaoAtual;
+        var retidos = preparacao.Retidos!;
+
+        try
+        {
+            // 2. Aguardar saída normal com prazo antes de abrir nova instância.
+            var inicioEspera = _ambiente.AgoraUtc;
+            var todosSairam = VerificarTodosSairam(retidos);
+
+            while (!todosSairam && (_ambiente.AgoraUtc - inicioEspera) < _prazoSaidaReinicio)
+            {
+                _ambiente.AguardarIntervalo(IntervaloPollingSaida);
+                todosSairam = VerificarTodosSairam(retidos);
+            }
+
+            var resultadoPosEspera = ValidarPosEsperaReinicio(def, caminhoCanonico, sidAtual, sessaoAtual, retidos, todosSairam);
+            if (resultadoPosEspera is not null)
+            {
+                return resultadoPosEspera;
+            }
+        }
+        finally
+        {
+            DisporRetidos(retidos);
+        }
+
+        return AbrirAplicativoAutorizado(aplicativo, caminhoCanonico);
+    }
+
+    public async Task<ResultadoExecutorSessaoWindows> ReiniciarAplicativoAutorizadoAsync(
+        AplicativoSessaoAutorizado aplicativo,
+        string? caminhoExecutavelLocal,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var preparacao = PrepararFechamentoParaReinicio(aplicativo, caminhoExecutavelLocal);
+        if (preparacao.ResultadoImediato is not null)
+        {
+            return preparacao.ResultadoImediato;
+        }
+
+        var def = preparacao.Definicao!;
+        var caminhoCanonico = preparacao.CaminhoCanonico!;
+        var sidAtual = preparacao.SidAtual!;
+        var sessaoAtual = preparacao.SessaoAtual;
+        var retidos = preparacao.Retidos!;
+
+        try
+        {
+            // 2. Aguardar saída normal assincronamente com prazo antes de abrir nova instância.
+            var inicioEspera = _ambiente.AgoraUtc;
+            var todosSairam = VerificarTodosSairam(retidos);
+
+            while (!todosSairam && (_ambiente.AgoraUtc - inicioEspera) < _prazoSaidaReinicio)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await _ambiente.AguardarIntervaloAsync(IntervaloPollingSaida, cancellationToken).ConfigureAwait(false);
+                todosSairam = VerificarTodosSairam(retidos);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var resultadoPosEspera = ValidarPosEsperaReinicio(def, caminhoCanonico, sidAtual, sessaoAtual, retidos, todosSairam);
+            if (resultadoPosEspera is not null)
+            {
+                return resultadoPosEspera;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            RemoverMarcacaoVoluntariaNaoSaidos(retidos);
+            throw;
+        }
+        finally
+        {
+            DisporRetidos(retidos);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return AbrirAplicativoAutorizado(aplicativo, caminhoCanonico);
+    }
+
+    private (
+        ResultadoExecutorSessaoWindows? ResultadoImediato,
+        DefinicaoAplicativoAutorizado? Definicao,
+        string? CaminhoCanonico,
+        string? SidAtual,
+        int SessaoAtual,
+        List<(ChaveInstanciaProcesso Chave, IProcessoSistemaInspecionado Handle)>? Retidos)
+        PrepararFechamentoParaReinicio(
+            AplicativoSessaoAutorizado aplicativo,
+            string? caminhoExecutavelLocal)
+    {
         var def = CatalogoAplicativosAutorizados.ObterDefinicao(aplicativo);
         if (def is null)
         {
-            return new ResultadoExecutorSessaoWindows(false, "Aplicativo fora da lista previamente autorizada.");
+            return (new ResultadoExecutorSessaoWindows(false, "Aplicativo fora da lista previamente autorizada."), null, null, null, 0, null);
         }
 
         // 1. Validar destino ANTES de fechar qualquer instância em execução.
         var validacao = ValidadorExecutavelAutorizado.ValidarParaExecucao(aplicativo, caminhoExecutavelLocal, _sistemaArquivos);
         if (!validacao.Valido || validacao.CaminhoCanonico is null)
         {
-            return new ResultadoExecutorSessaoWindows(
+            return (new ResultadoExecutorSessaoWindows(
                 false,
                 $"Reinício abortado antes de fechar '{def.NomeExibicao}': {validacao.MensagemErroPtBr}",
-                Indisponivel: true);
+                Indisponivel: true), null, null, null, 0, null);
         }
 
         if (!TryObterContextoSessaoSegura(out var sidAtual, out var sessaoAtual, out var erroContexto))
         {
-            return new ResultadoExecutorSessaoWindows(false, erroContexto!, Indisponivel: true);
+            return (new ResultadoExecutorSessaoWindows(false, erroContexto!, Indisponivel: true), null, null, null, 0, null);
         }
 
         var processos = EncontrarProcessosVerificados(def, validacao.CaminhoCanonico, sidAtual!, sessaoAtual);
         if (processos.Count == 0)
         {
-            return new ResultadoExecutorSessaoWindows(
+            return (new ResultadoExecutorSessaoWindows(
                 false,
-                $"'{def.NomeExibicao}' não está em execução verificável na sessão; nenhuma nova instância foi iniciada.");
+                $"'{def.NomeExibicao}' não está em execução verificável na sessão; nenhuma nova instância foi iniciada."), null, null, null, 0, null);
         }
 
         var retidos = new List<(ChaveInstanciaProcesso Chave, IProcessoSistemaInspecionado Handle)>();
@@ -220,9 +290,10 @@ public sealed class ExecutorProcessosAutorizadosInstancia : IDisposable
                 var retido = item.Processo.ReterInstanciaParaMonitoramento();
                 if (retido is null)
                 {
-                    return new ResultadoExecutorSessaoWindows(
+                    DisporRetidos(retidos);
+                    return (new ResultadoExecutorSessaoWindows(
                         false,
-                        $"Não foi possível acompanhar a instância de '{def.NomeExibicao}' para confirmar saída segura; reinício recusado sem iniciar segunda instância.");
+                        $"Não foi possível acompanhar a instância de '{def.NomeExibicao}' para confirmar saída segura; reinício recusado sem iniciar segunda instância."), null, null, null, 0, null);
                 }
 
                 retidos.Add((item.Chave, retido));
@@ -244,9 +315,9 @@ public sealed class ExecutorProcessosAutorizadosInstancia : IDisposable
         if (solicitados == 0)
         {
             DisporRetidos(retidos);
-            return new ResultadoExecutorSessaoWindows(
+            return (new ResultadoExecutorSessaoWindows(
                 false,
-                $"Não foi possível solicitar fechamento normal de '{def.NomeExibicao}' (sem janela principal; nenhuma segunda instância foi iniciada).");
+                $"Não foi possível solicitar fechamento normal de '{def.NomeExibicao}' (sem janela principal; nenhuma segunda instância foi iniciada)."), null, null, null, 0, null);
         }
 
         lock (_trava)
@@ -257,47 +328,41 @@ public sealed class ExecutorProcessosAutorizadosInstancia : IDisposable
             }
         }
 
-        try
+        return (null, def, validacao.CaminhoCanonico, sidAtual, sessaoAtual, retidos);
+    }
+
+    private ResultadoExecutorSessaoWindows? ValidarPosEsperaReinicio(
+        DefinicaoAplicativoAutorizado def,
+        string caminhoCanonico,
+        string sidAtual,
+        int sessaoAtual,
+        List<(ChaveInstanciaProcesso Chave, IProcessoSistemaInspecionado Handle)> retidos,
+        bool todosSairam)
+    {
+        if (!todosSairam)
         {
-            // 2. Aguardar saída normal com prazo antes de abrir nova instância.
-            var inicioEspera = _ambiente.AgoraUtc;
-            var todosSairam = VerificarTodosSairam(retidos);
-
-            while (!todosSairam && (_ambiente.AgoraUtc - inicioEspera) < _prazoSaidaReinicio)
-            {
-                _ambiente.AguardarIntervalo(IntervaloPollingSaida);
-                todosSairam = VerificarTodosSairam(retidos);
-            }
-
-            if (!todosSairam)
-            {
-                RemoverMarcacaoVoluntariaNaoSaidos(retidos);
-                return new ResultadoExecutorSessaoWindows(
-                    false,
-                    $"'{def.NomeExibicao}' não encerrou dentro do prazo ({_prazoSaidaReinicio.TotalSeconds:0.#}s) ou o fechamento foi cancelado na janela; nenhuma segunda instância foi iniciada.");
-            }
-
-            // 3. Reconfirmar que nenhuma instância verificável do executável permanece aberta na sessão.
-            var remanescentes = EncontrarProcessosVerificados(def, validacao.CaminhoCanonico, sidAtual!, sessaoAtual);
-            var aindaAbertos = remanescentes.Count > 0;
-            foreach (var rem in remanescentes)
-            {
-                rem.Processo.Dispose();
-            }
-
-            if (aindaAbertos)
-            {
-                return new ResultadoExecutorSessaoWindows(
-                    false,
-                    $"Ainda existe instância de '{def.NomeExibicao}' ativa na sessão; nenhuma segunda instância foi iniciada.");
-            }
-        }
-        finally
-        {
-            DisporRetidos(retidos);
+            RemoverMarcacaoVoluntariaNaoSaidos(retidos);
+            return new ResultadoExecutorSessaoWindows(
+                false,
+                $"'{def.NomeExibicao}' não encerrou dentro do prazo ({_prazoSaidaReinicio.TotalSeconds:0.#}s) ou o fechamento foi cancelado na janela; nenhuma segunda instância foi iniciada.");
         }
 
-        return AbrirAplicativoAutorizado(aplicativo, validacao.CaminhoCanonico);
+        // 3. Reconfirmar que nenhuma instância verificável do executável permanece aberta na sessão.
+        var remanescentes = EncontrarProcessosVerificados(def, caminhoCanonico, sidAtual, sessaoAtual);
+        var aindaAbertos = remanescentes.Count > 0;
+        foreach (var rem in remanescentes)
+        {
+            rem.Processo.Dispose();
+        }
+
+        if (aindaAbertos)
+        {
+            return new ResultadoExecutorSessaoWindows(
+                false,
+                $"Ainda existe instância de '{def.NomeExibicao}' ativa na sessão; nenhuma segunda instância foi iniciada.");
+        }
+
+        return null;
     }
 
     public ResultadoExecutorSessaoWindows ListarProcessosAutorizados(
@@ -693,471 +758,6 @@ public sealed class ExecutorProcessosAutorizadosInstancia : IDisposable
 
             _rastreados.Clear();
             _fechamentosVoluntariosSolicitados.Clear();
-        }
-    }
-}
-
-/// <summary>
-/// Fachada estática compatível para execução de processos autorizados em produção.
-/// </summary>
-public static class ExecutorProcessosAutorizadosWindows
-{
-    private static readonly ExecutorProcessosAutorizadosInstancia Padrao = new();
-
-    public static ResultadoExecutorSessaoWindows AbrirAplicativoAutorizado(
-        AplicativoSessaoAutorizado aplicativo,
-        string? caminhoExecutavelLocal)
-        => Padrao.AbrirAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
-
-    public static ResultadoExecutorSessaoWindows FecharAplicativoAutorizadoNormal(
-        AplicativoSessaoAutorizado aplicativo,
-        string? caminhoExecutavelLocal = null)
-        => Padrao.FecharAplicativoAutorizadoNormal(aplicativo, caminhoExecutavelLocal);
-
-    public static ResultadoExecutorSessaoWindows ReiniciarAplicativoAutorizado(
-        AplicativoSessaoAutorizado aplicativo,
-        string? caminhoExecutavelLocal)
-        => Padrao.ReiniciarAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
-
-    public static ResultadoExecutorSessaoWindows ListarProcessosAutorizados(
-        IReadOnlyDictionary<AplicativoSessaoAutorizado, string?>? caminhosExecutaveisLocais = null)
-        => Padrao.ListarProcessosAutorizados(caminhosExecutaveisLocais);
-}
-
-internal sealed class AmbienteProcessosWindowsReal : IAmbienteProcessosWindows
-{
-    public static readonly AmbienteProcessosWindowsReal Instancia = new();
-
-    public DateTimeOffset AgoraUtc => DateTimeOffset.UtcNow;
-
-    public string? ObterSidProprietarioAtual()
-    {
-        try
-        {
-            using var identidade = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-            return identidade.User?.Value;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    public int ObterSessaoAtualId()
-    {
-        try
-        {
-            using var atual = Process.GetCurrentProcess();
-            return atual.SessionId;
-        }
-        catch
-        {
-            return -1;
-        }
-    }
-
-    public bool ReinicioOuDesligamentoEmAndamento()
-    {
-        SinalEncerramentoSessaoWindows.Instancia.IniciarAssinatura();
-        return SinalEncerramentoSessaoWindows.Instancia.EmAndamento(AgoraUtc);
-    }
-
-    public void AguardarIntervalo(TimeSpan intervalo)
-    {
-        if (intervalo > TimeSpan.Zero)
-        {
-            Thread.Sleep(intervalo);
-        }
-    }
-
-    public IReadOnlyList<IProcessoSistemaInspecionado> ListarProcessosSistema()
-    {
-        var processos = Process.GetProcesses();
-        var lista = new List<IProcessoSistemaInspecionado>(processos.Length);
-        foreach (var proc in processos)
-        {
-            lista.Add(new ProcessoSistemaReal(proc));
-        }
-
-        return lista;
-    }
-
-    public bool IniciarProcessoSemShell(string caminhoExeCanonico, string diretorioTrabalho, out int processId, out string? erro)
-    {
-        processId = 0;
-        erro = null;
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = caminhoExeCanonico,
-                Arguments = string.Empty,
-                WorkingDirectory = diretorioTrabalho,
-                UseShellExecute = false,
-                CreateNoWindow = false
-            };
-
-            using var proc = Process.Start(psi);
-            if (proc is null)
-            {
-                erro = "O sistema operacional não retornou identificador de processo.";
-                return false;
-            }
-
-            processId = proc.Id;
-            return true;
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
-        {
-            erro = ex.Message;
-            return false;
-        }
-    }
-}
-
-internal sealed partial class ProcessoSistemaReal : IProcessoSistemaInspecionado
-{
-    private const uint ProcessQueryLimitedInformation = 0x1000;
-    private const uint Synchronize = 0x00100000;
-    private const uint TokenQuery = 0x0008;
-    private const uint WaitObject0 = 0x00000000;
-
-    private readonly Process _processo;
-    private SafeProcessHandle? _handle;
-    private bool _disposed;
-
-    public ProcessoSistemaReal(Process processo)
-    {
-        _processo = processo;
-        ProcessId = processo.Id;
-        NomeProcesso = SafeLerNome(processo);
-        _handle = OpenProcess(ProcessQueryLimitedInformation | Synchronize, false, (uint)ProcessId);
-        if (_handle.IsInvalid)
-        {
-            _handle.Dispose();
-            _handle = null;
-        }
-    }
-
-    public int ProcessId { get; }
-    public string NomeProcesso { get; }
-
-    public bool Respondendo
-    {
-        get
-        {
-            try { return _processo.Responding; }
-            catch { return false; }
-        }
-    }
-
-    public double? RamMb
-    {
-        get
-        {
-            try { return Math.Round(_processo.WorkingSet64 / (1024.0 * 1024.0), 1); }
-            catch { return null; }
-        }
-    }
-
-    public bool PossuiJanelaPrincipal
-    {
-        get
-        {
-            try { return _processo.MainWindowHandle != IntPtr.Zero; }
-            catch { return false; }
-        }
-    }
-
-    public bool HasExited
-    {
-        get
-        {
-            if (_handle is not null && !_handle.IsInvalid && !_handle.IsClosed)
-            {
-                return WaitForSingleObject(_handle, 0) == WaitObject0;
-            }
-
-            return _processo.HasExited;
-        }
-    }
-
-    public bool TryObterCaminhoCompleto(out string? caminhoCompleto)
-    {
-        caminhoCompleto = null;
-        if (_handle is null || _handle.IsInvalid || _handle.IsClosed)
-        {
-            return false;
-        }
-
-        var buffer = new char[1024];
-        var size = (uint)buffer.Length;
-        if (!QueryFullProcessImageNameW(_handle, 0, buffer, ref size) || size == 0)
-        {
-            return false;
-        }
-
-        caminhoCompleto = new string(buffer, 0, (int)size);
-        return true;
-    }
-
-    public bool TryObterSidProprietario(out string? sidProprietario)
-    {
-        sidProprietario = null;
-        if (_handle is null || _handle.IsInvalid || _handle.IsClosed)
-        {
-            return false;
-        }
-
-        if (!NativosEnergiaWindows.OpenProcessToken(_handle, TokenQuery, out var tokenHandle))
-        {
-            return false;
-        }
-
-        using (tokenHandle)
-        {
-            _ = GetTokenInformation(tokenHandle, 1 /* TokenUser */, IntPtr.Zero, 0, out var tamanho);
-            if (tamanho == 0)
-            {
-                return false;
-            }
-
-            var buffer = Marshal.AllocHGlobal((int)tamanho);
-            try
-            {
-                if (!GetTokenInformation(tokenHandle, 1, buffer, tamanho, out _))
-                {
-                    return false;
-                }
-
-                var sidPtr = Marshal.ReadIntPtr(buffer);
-                if (sidPtr == IntPtr.Zero)
-                {
-                    return false;
-                }
-
-                sidProprietario = new SecurityIdentifier(sidPtr).Value;
-                return !string.IsNullOrWhiteSpace(sidProprietario);
-            }
-            catch
-            {
-                return false;
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(buffer);
-            }
-        }
-    }
-
-    public bool TryObterSessaoId(out int sessaoId)
-    {
-        sessaoId = -1;
-        if (!ProcessIdToSessionId((uint)ProcessId, out var sid))
-        {
-            return false;
-        }
-
-        sessaoId = unchecked((int)sid);
-        return true;
-    }
-
-    public bool TryObterInicioUtc(out DateTimeOffset inicioUtc)
-    {
-        inicioUtc = default;
-        if (_handle is null || _handle.IsInvalid || _handle.IsClosed)
-        {
-            return false;
-        }
-
-        if (!GetProcessTimes(_handle, out var creation, out _, out _, out _))
-        {
-            return false;
-        }
-
-        var fileTime = ((long)creation.dwHighDateTime << 32) | (uint)creation.dwLowDateTime;
-        inicioUtc = DateTimeOffset.FromFileTime(fileTime).ToUniversalTime();
-        return true;
-    }
-
-    public bool TryObterCodigoSaida(out int codigoSaida)
-    {
-        codigoSaida = 0;
-        if (_handle is null || _handle.IsInvalid || _handle.IsClosed)
-        {
-            return false;
-        }
-
-        if (!GetExitCodeProcess(_handle, out var raw))
-        {
-            return false;
-        }
-
-        codigoSaida = unchecked((int)raw);
-        return true;
-    }
-
-    public bool SolicitarFechamentoNormal()
-    {
-        try
-        {
-            return _processo.MainWindowHandle != IntPtr.Zero && _processo.CloseMainWindow();
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    public IProcessoSistemaInspecionado? ReterInstanciaParaMonitoramento()
-    {
-        if (_handle is null || _handle.IsInvalid || _handle.IsClosed)
-        {
-            return null;
-        }
-
-        try
-        {
-            var procCopia = Process.GetProcessById(ProcessId);
-            var retido = new ProcessoSistemaReal(procCopia);
-            if (retido._handle is null
-                || !TryObterInicioUtc(out var inicioOrig)
-                || !retido.TryObterInicioUtc(out var inicioNovo)
-                || inicioOrig != inicioNovo)
-            {
-                retido.Dispose();
-                return null;
-            }
-
-            return retido;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static string SafeLerNome(Process proc)
-    {
-        try { return proc.ProcessName; }
-        catch { return string.Empty; }
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _handle?.Dispose();
-        _handle = null;
-        _processo.Dispose();
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FileTime
-    {
-        public uint dwLowDateTime;
-        public uint dwHighDateTime;
-    }
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial SafeProcessHandle OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
-
-    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool QueryFullProcessImageNameW(SafeProcessHandle hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetProcessTimes(
-        SafeProcessHandle hProcess,
-        out FileTime lpCreationTime,
-        out FileTime lpExitTime,
-        out FileTime lpKernelTime,
-        out FileTime lpUserTime);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetExitCodeProcess(SafeProcessHandle hProcess, out uint lpExitCode);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial uint WaitForSingleObject(SafeProcessHandle hHandle, uint dwMilliseconds);
-
-    [LibraryImport("advapi32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetTokenInformation(
-        SafeAccessTokenHandle tokenHandle,
-        int tokenInformationClass,
-        IntPtr tokenInformation,
-        uint tokenInformationLength,
-        out uint returnLength);
-}
-
-/// <summary>
-/// Sinal de encerramento de sessão do Windows (logoff/desligamento/reinício) recebido pela bandeja via
-/// SystemEvents.SessionEnding/SessionEnded. Saídas de processos observadas durante o encerramento nunca são quedas.
-/// Se o logoff for cancelado, o sinal expira após a janela de validade.
-/// </summary>
-public sealed class SinalEncerramentoSessaoWindows
-{
-    public static readonly TimeSpan JanelaValidade = TimeSpan.FromMinutes(2);
-    public static readonly SinalEncerramentoSessaoWindows Instancia = new();
-
-    private readonly object _trava = new();
-    private DateTimeOffset? _registradoEmUtc;
-    private bool _assinado;
-
-    public void Registrar(DateTimeOffset agoraUtc)
-    {
-        lock (_trava)
-        {
-            _registradoEmUtc = agoraUtc;
-        }
-    }
-
-    public bool EmAndamento(DateTimeOffset agoraUtc)
-    {
-        lock (_trava)
-        {
-            return _registradoEmUtc is { } t && (agoraUtc - t) <= JanelaValidade;
-        }
-    }
-
-    /// <summary>Assina os eventos reais do Windows (idempotente).</summary>
-    public void IniciarAssinatura()
-    {
-        lock (_trava)
-        {
-            if (_assinado)
-            {
-                return;
-            }
-
-            _assinado = true;
-        }
-
-        try
-        {
-            Microsoft.Win32.SystemEvents.SessionEnding += (_, _) => Registrar(DateTimeOffset.UtcNow);
-            Microsoft.Win32.SystemEvents.SessionEnded += (_, _) => Registrar(DateTimeOffset.UtcNow);
-        }
-        catch
-        {
-            // Sem assinatura, a classificação segue conservadora: apenas NTSTATUS de erro contam como queda.
         }
     }
 }

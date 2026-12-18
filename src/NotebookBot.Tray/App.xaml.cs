@@ -33,9 +33,8 @@ public partial class App : Application
             return;
         }
 
-        SinalEncerramentoSessaoWindows.Instancia.IniciarAssinatura();
-
         _serviceProvider = ConfiguracaoBandejaNotebookBot.ConstruirProvedorServicos();
+        _serviceProvider.GetRequiredService<SinalEncerramentoSessaoWindows>().IniciarAssinatura();
 
         var temas = _serviceProvider.GetRequiredService<GerenciadorTemas>();
         GerenciadorTemas.Aplicar(Resources.MergedDictionaries, temas.Carregar());

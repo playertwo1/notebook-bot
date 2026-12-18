@@ -70,12 +70,12 @@ public sealed class NativosEnergiaWindowsTests
             typeof(AdaptadorEnergiaWindows),
             typeof(ColetorBateriaWindows),
             typeof(ExecutorSessaoWindows),
-            typeof(ExecutorProcessosAutorizadosWindows)
+            typeof(ExecutorProcessosAutorizadosInstancia)
         ];
 
         var todosTiposAuditados = tiposAuditados
             .SelectMany(t => new[] { t }.Concat(t.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)))
-            .Concat(typeof(ExecutorProcessosAutorizadosWindows).Assembly
+            .Concat(typeof(ExecutorProcessosAutorizadosInstancia).Assembly
                 .GetTypes()
                 .Where(t => t.Name == "ProcessoSistemaReal"))
             .Distinct()
