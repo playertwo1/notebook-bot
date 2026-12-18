@@ -1126,8 +1126,12 @@ public sealed class N8InterfaceWpfTests
         await janela.AtualizarAsync();
         Assert.Equal(EstadoIconeBandeja.Conectado, contexto.EstadoIcone);
 
+        // Atualização preguiçosa: só a página selecionada recebe o snapshot; abrir a página aplica o último painel.
+        janela.SelecionarPagina("energia");
         var energia = janela.Paginas.Single(p => p.Id == "energia");
+        janela.SelecionarPagina("automacoes");
         var automacoes = janela.Paginas.Single(p => p.Id == "automacoes");
+        janela.SelecionarPagina("tela-tampa");
         var telaTampa = janela.Paginas.Single(p => p.Id == "tela-tampa");
 
         Assert.NotEmpty(energia.Acoes);
