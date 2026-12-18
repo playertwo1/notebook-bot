@@ -17,7 +17,9 @@
             BorderThickness="1"
             CornerRadius="14"
             Padding="18">
-        <StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -187,6 +189,7 @@
 
             <TextBlock Text="{Binding AtualizadoTexto}" HorizontalAlignment="Center"
                        Style="{StaticResource EstiloRotuloSecundario}" />
-        </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
     </Border>
 </UserControl>

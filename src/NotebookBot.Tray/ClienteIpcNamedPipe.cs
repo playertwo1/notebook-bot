@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.ExceptionServices;
 using System.Security.Principal;
 using NotebookBot.Core;
 using NotebookBot.Core.Ipc;
@@ -29,17 +31,28 @@ public sealed class VersaoProtocoloIncompativelIpcException : Exception
 /// </summary>
 public sealed class ClienteIpcNamedPipe : IAsyncDisposable
 {
+    internal const int LimiteConcorrenciaConsultasPadrao = 4;
+
     private readonly OpcoesIpcCliente _opcoes;
     private readonly IRelogio _relogio;
     private readonly IResolvedorIdentidadePipe _resolvedorIdentidade;
     private readonly IDespachanteAcoesSessao _despachanteSessao;
     private readonly Guid _sessaoClienteId = Guid.NewGuid();
+    private readonly SemaphoreSlim _semaforoConsultas;
+    private readonly object _travaFilas = new();
+    private readonly Dictionary<ChaveFilaComando, Task> _caudasPorFila = new();
+    private readonly ConcurrentDictionary<long, Task> _tarefasComandosEmVoo = new();
     private NamedPipeClientStream? _pipeClient;
     private CanalBidirecionalIpc? _canal;
+    private CancellationTokenSource? _ctsSessao;
+    private Exception? _falhaDespacho;
     private byte[]? _chaveTransitoSessao;
     private Task? _tarefaLeitura;
     private long _sequenciaPing;
+    private long _sequenciaComandoEmVoo;
     private int _disposed;
+
+    private readonly record struct ChaveFilaComando(bool EhFilaGlobal, AplicativoSessaoAutorizado Aplicativo);
 
     /// <summary>Disparado quando o serviço avisa que o painel mudou (PainelInvalidado, com debounce no serviço).</summary>
     public event Action? PainelInvalidado;
@@ -49,11 +62,27 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
         IRelogio relogio,
         IResolvedorIdentidadePipe resolvedorIdentidade,
         IDespachanteAcoesSessao despachanteSessao)
+        : this(opcoes, relogio, resolvedorIdentidade, despachanteSessao, LimiteConcorrenciaConsultasPadrao)
+    {
+    }
+
+    internal ClienteIpcNamedPipe(
+        OpcoesIpcCliente opcoes,
+        IRelogio relogio,
+        IResolvedorIdentidadePipe resolvedorIdentidade,
+        IDespachanteAcoesSessao despachanteSessao,
+        int limiteConcorrenciaConsultas)
     {
         _opcoes = opcoes ?? throw new ArgumentNullException(nameof(opcoes));
         _relogio = relogio ?? throw new ArgumentNullException(nameof(relogio));
         _resolvedorIdentidade = resolvedorIdentidade ?? throw new ArgumentNullException(nameof(resolvedorIdentidade));
         _despachanteSessao = despachanteSessao ?? throw new ArgumentNullException(nameof(despachanteSessao));
+        if (limiteConcorrenciaConsultas <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limiteConcorrenciaConsultas), "O limite de concorrência deve ser positivo.");
+        }
+
+        _semaforoConsultas = new SemaphoreSlim(limiteConcorrenciaConsultas, limiteConcorrenciaConsultas);
     }
 
     public bool EstaConectado => Volatile.Read(ref _disposed) == 0 && _canal is { EstaAtivo: true };
@@ -177,22 +206,23 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
             VersaoNegociada = respostaHandshake.VersaoNegociada;
             _chaveTransitoSessao = chaveTransito;
             _pipeClient = pipeClient;
-            _canal = new CanalBidirecionalIpc(
-                pipeClient,
-                _opcoes.TamanhoMaximoMensagemBytes,
-                _opcoes.PoliticaTimeout,
-                TratarMensagemDoServidorAsync);
-            _tarefaLeitura = _canal.IniciarLeituraAsync(cancellationToken);
+            IniciarCanalEmStream(pipeClient, cancellationToken);
         }
         catch
         {
             CriptografiaTransitoIpc.ZerarChave(ref _chaveTransitoSessao);
+            var ctsSessao = Interlocked.Exchange(ref _ctsSessao, null);
             var canal = Interlocked.Exchange(ref _canal, null);
             Interlocked.Exchange(ref _pipeClient, null);
             _tarefaLeitura = null;
 
             try
             {
+                if (ctsSessao is not null)
+                {
+                    await ctsSessao.CancelAsync().ConfigureAwait(false);
+                }
+
                 if (canal is not null)
                 {
                     await canal.DisposeAsync().ConfigureAwait(false);
@@ -200,10 +230,96 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
             }
             finally
             {
+                ctsSessao?.Dispose();
                 await pipeClient.DisposeAsync().ConfigureAwait(false);
             }
 
             throw;
+        }
+    }
+
+    internal void ConectarEmStreamParaTestes(Stream stream, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        VersaoNegociada = ProtocoloIpc.VersaoAtual;
+        IniciarCanalEmStream(stream, cancellationToken);
+    }
+
+    private void IniciarCanalEmStream(Stream stream, CancellationToken cancellationToken)
+    {
+        var ctsSessao = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var canal = new CanalBidirecionalIpc(
+            stream,
+            _opcoes.TamanhoMaximoMensagemBytes,
+            _opcoes.PoliticaTimeout,
+            TratarMensagemDoServidorAsync);
+
+        _ctsSessao = ctsSessao;
+        _canal = canal;
+        var tarefaLeituraCanal = canal.IniciarLeituraAsync(ctsSessao.Token);
+        _tarefaLeitura = MonitorarCicloSessaoAsync(tarefaLeituraCanal, ctsSessao);
+    }
+
+    private async Task MonitorarCicloSessaoAsync(Task tarefaLeituraCanal, CancellationTokenSource ctsSessao)
+    {
+        Exception? falhaCanal = null;
+        try
+        {
+            await tarefaLeituraCanal.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ctsSessao.IsCancellationRequested)
+        {
+            // Encerramento normal ou desencadeado por falha de despacho.
+        }
+        catch (Exception ex)
+        {
+            falhaCanal = ex;
+        }
+        finally
+        {
+            try
+            {
+                await ctsSessao.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Sessão já descartada.
+            }
+
+            await AguardarTarefasEmVooAsync().ConfigureAwait(false);
+        }
+
+        var falhaDespacho = Volatile.Read(ref _falhaDespacho);
+        if (falhaDespacho is not null and not (IOException or ObjectDisposedException))
+        {
+            ExceptionDispatchInfo.Capture(falhaDespacho).Throw();
+        }
+
+        if (falhaCanal is not null)
+        {
+            ExceptionDispatchInfo.Capture(falhaCanal).Throw();
+        }
+    }
+
+    private async Task AguardarTarefasEmVooAsync()
+    {
+        while (true)
+        {
+            var pendentes = _tarefasComandosEmVoo.Values.ToArray();
+            if (pendentes.Length == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                await Task.WhenAll(pendentes).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Exceções individuais já foram tratadas e registradas pelo executor em voo.
+            }
         }
     }
 
@@ -409,13 +525,13 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
         if (envelope.Tipo == TipoMensagemIpc.ComandoSessao)
         {
             var comando = EnquadramentoIpc.DesserializarPayload<ComandoSessaoIpc>(envelope);
-            var evento = await _despachanteSessao.DespacharAsync(comando, cancellationToken).ConfigureAwait(false);
-            var resposta = EnquadramentoIpc.CriarEnvelope(
-                TipoMensagemIpc.EventoSessao,
-                evento,
-                _relogio.AgoraUtc,
-                correlacaoId: envelope.CorrelacaoId);
-            await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+            var ctsSessao = _ctsSessao;
+            if (ctsSessao is null || ctsSessao.IsCancellationRequested || Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            AgendarComandoSessaoParticionado(canal, envelope.CorrelacaoId, comando, ctsSessao);
             return;
         }
 
@@ -437,6 +553,158 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
         }
     }
 
+    private void AgendarComandoSessaoParticionado(
+        CanalBidirecionalIpc canal,
+        Guid correlacaoId,
+        ComandoSessaoIpc comando,
+        CancellationTokenSource ctsSessao)
+    {
+        var tokenSessao = ctsSessao.Token;
+        var idTarefa = Interlocked.Increment(ref _sequenciaComandoEmVoo);
+        Task tarefaExecutada;
+
+        if (EhConsultaSomenteLeitura(comando.Acao))
+        {
+            tarefaExecutada = Task.Run(
+                () => ExecutarConsultaConcorrenteAsync(canal, correlacaoId, comando, ctsSessao, tokenSessao),
+                CancellationToken.None);
+        }
+        else
+        {
+            var chaveFila = ObterChaveFilaMutacao(comando);
+            lock (_travaFilas)
+            {
+                var anterior = _caudasPorFila.TryGetValue(chaveFila, out var existente)
+                    ? existente
+                    : Task.CompletedTask;
+
+                tarefaExecutada = Task.Run(
+                    () => ExecutarMutacaoSerialAsync(anterior, canal, correlacaoId, comando, ctsSessao, tokenSessao),
+                    CancellationToken.None);
+
+                _caudasPorFila[chaveFila] = tarefaExecutada;
+            }
+        }
+
+        _tarefasComandosEmVoo[idTarefa] = tarefaExecutada;
+        _ = tarefaExecutada.ContinueWith(
+            t => _tarefasComandosEmVoo.TryRemove(new KeyValuePair<long, Task>(idTarefa, t)),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private async Task ExecutarConsultaConcorrenteAsync(
+        CanalBidirecionalIpc canal,
+        Guid correlacaoId,
+        ComandoSessaoIpc comando,
+        CancellationTokenSource ctsSessao,
+        CancellationToken tokenSessao)
+    {
+        var adquiriu = false;
+        try
+        {
+            await _semaforoConsultas.WaitAsync(tokenSessao).ConfigureAwait(false);
+            adquiriu = true;
+            await ExecutarComandoEEnviarRespostaAsync(canal, correlacaoId, comando, tokenSessao).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (tokenSessao.IsCancellationRequested)
+        {
+            // Cancelado por desconexão ou descarte.
+        }
+        catch (Exception ex)
+        {
+            await RegistrarFalhaDespachoAsync(ex, ctsSessao).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (adquiriu)
+            {
+                _semaforoConsultas.Release();
+            }
+        }
+    }
+
+    private async Task ExecutarMutacaoSerialAsync(
+        Task tarefaAnterior,
+        CanalBidirecionalIpc canal,
+        Guid correlacaoId,
+        ComandoSessaoIpc comando,
+        CancellationTokenSource ctsSessao,
+        CancellationToken tokenSessao)
+    {
+        try
+        {
+            try
+            {
+                await tarefaAnterior.ConfigureAwait(false);
+            }
+            catch
+            {
+                // Falha da tarefa anterior já foi registrada pelo fluxo de despacho.
+            }
+
+            tokenSessao.ThrowIfCancellationRequested();
+            await ExecutarComandoEEnviarRespostaAsync(canal, correlacaoId, comando, tokenSessao).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (tokenSessao.IsCancellationRequested)
+        {
+            // Cancelado por desconexão ou descarte.
+        }
+        catch (Exception ex)
+        {
+            await RegistrarFalhaDespachoAsync(ex, ctsSessao).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ExecutarComandoEEnviarRespostaAsync(
+        CanalBidirecionalIpc canal,
+        Guid correlacaoId,
+        ComandoSessaoIpc comando,
+        CancellationToken cancellationToken)
+    {
+        var evento = await _despachanteSessao.DespacharAsync(comando, cancellationToken).ConfigureAwait(false);
+        var resposta = EnquadramentoIpc.CriarEnvelope(
+            TipoMensagemIpc.EventoSessao,
+            evento,
+            _relogio.AgoraUtc,
+            correlacaoId: correlacaoId);
+        await canal.EnviarAsync(resposta, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RegistrarFalhaDespachoAsync(Exception ex, CancellationTokenSource ctsSessao)
+    {
+        Interlocked.CompareExchange(ref _falhaDespacho, ex, null);
+        try
+        {
+            await ctsSessao.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Sessão já descartada.
+        }
+    }
+
+    private static bool EhConsultaSomenteLeitura(TipoAcaoSessao acao)
+        => acao is TipoAcaoSessao.ConsultarEstadoSessao
+            or TipoAcaoSessao.ListarProcessosAutorizados
+            or TipoAcaoSessao.ConsultarCotasOpenUsage
+            or TipoAcaoSessao.ConsultarAtividadeSessao;
+
+    private static ChaveFilaComando ObterChaveFilaMutacao(ComandoSessaoIpc comando)
+        => comando.Acao is TipoAcaoSessao.AbrirAplicativoAutorizado
+            or TipoAcaoSessao.FecharAplicativoAutorizado
+            or TipoAcaoSessao.ReiniciarAplicativoAutorizado
+            ? new ChaveFilaComando(EhFilaGlobal: false, Aplicativo: comando.AplicativoAlvo)
+            : new ChaveFilaComando(EhFilaGlobal: true, Aplicativo: AplicativoSessaoAutorizado.Nenhum);
+
+    private static bool EhErroEsperadoEncerramento(Exception ex)
+        => ex is OperationCanceledException
+            or IOException
+            or InvalidDataException
+            or TimeoutException
+            or ObjectDisposedException;
+
     private CanalBidirecionalIpc ObterCanalAtivo()
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
@@ -456,15 +724,37 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
         }
 
         CriptografiaTransitoIpc.ZerarChave(ref _chaveTransitoSessao);
+        var ctsSessao = Interlocked.Exchange(ref _ctsSessao, null);
         var canal = Interlocked.Exchange(ref _canal, null);
         var pipeClient = Interlocked.Exchange(ref _pipeClient, null);
-        _tarefaLeitura = null;
+        var tarefaLeitura = Interlocked.Exchange(ref _tarefaLeitura, null);
 
         try
         {
+            if (ctsSessao is not null)
+            {
+                await ctsSessao.CancelAsync().ConfigureAwait(false);
+            }
+
             if (canal is not null)
             {
                 await canal.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (tarefaLeitura is not null)
+            {
+                try
+                {
+                    await tarefaLeitura.ConfigureAwait(false);
+                }
+                catch (Exception ex) when (EhErroEsperadoEncerramento(ex) || ReferenceEquals(ex, Volatile.Read(ref _falhaDespacho)))
+                {
+                    // Erros esperados de transporte, protocolo, cancelamento ou falha de despacho já observados pelo ciclo do canal.
+                }
+            }
+            else
+            {
+                await AguardarTarefasEmVooAsync().ConfigureAwait(false);
             }
         }
         finally
@@ -473,6 +763,9 @@ public sealed class ClienteIpcNamedPipe : IAsyncDisposable
             {
                 await pipeClient.DisposeAsync().ConfigureAwait(false);
             }
+
+            ctsSessao?.Dispose();
+            _semaforoConsultas.Dispose();
         }
     }
 }
