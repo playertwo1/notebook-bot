@@ -889,6 +889,9 @@ public sealed class OtimizacaoColetaTelemetriaTests
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<EventoHistorico>>([]);
 
+        public Task<IReadOnlyList<EventoHistorico>> ObterEventosRecentesPorCategoriaAsync(string categoria, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, int limite, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<EventoHistorico>>([]);
+
         public Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<ResumoDiario>>([]);
 

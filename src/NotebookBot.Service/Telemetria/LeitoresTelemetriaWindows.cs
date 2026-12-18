@@ -85,7 +85,7 @@ public interface ILeitorDesempenhoSistema
     (IReadOnlyList<ConsumidorRam> Top, ValorTelemetria<int> TotalProcessos) LerTopConsumidoresRam(int quantidade, CancellationToken cancellationToken);
 }
 
-public sealed class LeitorDesempenhoSistemaWindows : ILeitorDesempenhoSistema
+public sealed partial class LeitorDesempenhoSistemaWindows : ILeitorDesempenhoSistema
 {
     public (ValorTelemetria<double> UsadaGb, ValorTelemetria<double> TotalGb, ValorTelemetria<double> UsoPct) LerMemoria()
     {
@@ -289,9 +289,9 @@ public sealed class LeitorDesempenhoSistemaWindows : ILeitorDesempenhoSistema
         public ulong ullAvailExtendedVirtual;
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+    private static partial bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 }
 
 public sealed record LeituraEnergiaSistema(

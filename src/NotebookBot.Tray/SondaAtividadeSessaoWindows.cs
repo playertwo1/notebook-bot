@@ -7,7 +7,7 @@ namespace NotebookBot.Tray;
 /// Mede ociosidade da sessão (GetLastInputInfo) e conta downloads parciais recentes na pasta Downloads
 /// (SHGetKnownFolderPath). Não envia nomes de arquivo. Sem recursão.
 /// </summary>
-public static class SondaAtividadeSessaoWindows
+public static partial class SondaAtividadeSessaoWindows
 {
     public static readonly TimeSpan JanelaDownloadParcial = TimeSpan.FromMinutes(2);
 
@@ -154,12 +154,12 @@ public static class SondaAtividadeSessaoWindows
         public uint DwTime;
     }
 
-    [DllImport("user32.dll", SetLastError = true)]
+    [LibraryImport("user32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetLastInputInfo(ref LastInputInfo plii);
+    private static partial bool GetLastInputInfo(ref LastInputInfo plii);
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [LibraryImport("shell32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
+    private static partial int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
 }
