@@ -249,7 +249,10 @@ public sealed class ConfiguracoesOfflineEFeedbackTests
             Assert.True(copiou);
             Assert.Equal("NB-4829-K7Q1", textoCopiado);
             Assert.Contains("copiado", vinculo.MensagemOperacaoVinculo, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal("Neutro", vinculo.TomMensagemOperacaoVinculo);
+            Assert.Equal(Tons.Destaque, vinculo.TomMensagemOperacaoVinculo);
+            Assert.NotNull(contexto.UltimaNotificacao);
+            Assert.Equal(TomNotificacaoPainel.Sucesso, contexto.UltimaNotificacao!.Tom);
+            Assert.Equal(Tons.Destaque, contexto.UltimaNotificacao.TomEstilo);
         }
         finally
         {

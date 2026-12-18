@@ -231,7 +231,7 @@ public sealed class N8CorrecoesAuditoriaTests
 
         Assert.DoesNotContain(pagina.Acoes, a => a.Texto == "Hibernar");
         Assert.Contains(pagina.Acoes, a => a.Texto == "Suspender");
-        Assert.Contains(pagina.Faixas, f => f.Texto.Contains("Hibernação indisponível"));
+        Assert.Contains(pagina.Faixas, f => f.Texto == TextosUsuario.HibernacaoIndisponivelBotaoOculto);
 
         pagina.Atualizar(PainelCp8(EstadoIconeBandeja.Conectado, [
             new IndicadorPainel(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", 1, "bool", OrigemValor.Medido, "Aceita.")

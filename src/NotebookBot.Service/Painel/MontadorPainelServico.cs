@@ -480,8 +480,8 @@ public sealed class MontadorPainelServico
     private static IndicadorPainel Hibernacao(bool? disponivel)
         => disponivel switch
         {
-            true => new(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", 1, "bool", OrigemValor.Medido, "Aceita pelo Windows (powercfg /a)."),
-            false => new(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", null, "bool", OrigemValor.Indisponivel, "Indisponível no Windows (powercfg /a). Não substituída por desligamento."),
+            true => new(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", 1, "bool", OrigemValor.Medido, TextosUsuario.HibernacaoAceitaNoWindows),
+            false => new(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", null, "bool", OrigemValor.Indisponivel, TextosUsuario.HibernacaoIndisponivelIndicador),
             null => Indisponivel(ChavesIndicadoresPainelEnergia.HibernacaoDisponivel, "Hibernação", "bool", "Consulta de hibernação indisponível.")
         };
 

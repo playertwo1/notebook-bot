@@ -74,7 +74,6 @@
                                      Command="{Binding DefinirDestaqueCommand}"
                                      CommandParameter="Ambar" />
                     </WrapPanel>
-                    <TextBlock Text="{Binding MensagemTema}" Style="{StaticResource EstiloRotuloSecundario}" Margin="0,4,0,0" />
                 </StackPanel>
             </Border>
 
@@ -146,21 +145,6 @@
                                 Command="{Binding RotacionarTokenCommand}"
                                 CommandParameter="{Binding ElementName=CaixaTokenBot}" />
                     </Grid>
-
-                    <Border Margin="0,10,0,0"
-                            Padding="12,8"
-                            CornerRadius="8"
-                            BorderThickness="1"
-                            Background="{DynamicResource PincelSuperficie}"
-                            Tag="{Binding Vinculo.TomMensagemOperacaoVinculo}"
-                            Style="{StaticResource EstiloBordaTom}"
-                            Visibility="{Binding Vinculo.MensagemOperacaoVinculo, Converter={StaticResource ConversorNaoNulo}}">
-                        <TextBlock Text="{Binding Vinculo.MensagemOperacaoVinculo}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Tag="{Binding Vinculo.TomMensagemOperacaoVinculo}"
-                                   Style="{StaticResource EstiloTextoTom}" />
-                    </Border>
                 </StackPanel>
             </Border>
 
@@ -204,7 +188,6 @@
                                 AutomationProperties.Name="Remover caminho do executável"
                                 Click="AoLimparCaminhoExecutavelClick" />
                     </WrapPanel>
-                    <TextBlock Margin="0,2,0,0" Style="{StaticResource EstiloRotuloSecundario}" Text="{Binding Vinculo.MensagemConfiguracaoExecutavel}" />
                 </StackPanel>
             </Border>
         </StackPanel>

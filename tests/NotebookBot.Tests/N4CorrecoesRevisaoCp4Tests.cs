@@ -531,7 +531,7 @@ public sealed class N4CorrecoesRevisaoCp4Tests
                 CriarCallback(19, DonoUserId, cbHib, "cb-hib", relogio.AgoraUtc),
                 BotId,
                 cts.Token);
-            Assert.Contains("indisponível", resHib.RespostaEnviadaPtBr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(TextosUsuario.HibernacaoIndisponivelAcaoRecusada, resHib.RespostaEnviadaPtBr);
             Assert.Equal(0, adaptadorEnergia.ChamadasHibernar);
             Assert.Equal(0, adaptadorEnergia.ChamadasDesligar);
 

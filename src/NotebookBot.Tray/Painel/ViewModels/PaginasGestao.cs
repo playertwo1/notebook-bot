@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using NotebookBot.Core;
+using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Historico;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Painel;
@@ -38,7 +39,7 @@ public sealed class PaginaPerfisViewModel : PaginaBase
         var faixas = new[]
         {
             new FaixaPagina(
-                "Editor de perfis somente leitura nesta fase. Alterações entram em uma etapa futura.",
+                "Os perfis de energia são somente leitura nesta versão. Você pode escolher e aplicar qualquer perfil abaixo.",
                 Tons.Ambar,
                 null,
                 chave: "aviso-editor"),
@@ -431,6 +432,25 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         }
     }
 
+    public ResultadoOperacaoAplicativo? ConfigurarCaminhoExecutavelLocal(
+        AplicativoSessaoAutorizado aplicativo,
+        string? caminhoExecutavel)
+    {
+        if (Vinculo is null)
+        {
+            return null;
+        }
+
+        var resultado = Vinculo.ConfigurarCaminhoExecutavelLocal(aplicativo, caminhoExecutavel);
+        Contexto.Informar(
+            resultado.MensagemPtBr,
+            resultado.Sucesso ? TomNotificacaoPainel.Sucesso : TomNotificacaoPainel.Erro);
+        return resultado;
+    }
+
+    public ResultadoOperacaoAplicativo? RemoverCaminhoExecutavelLocal(AplicativoSessaoAutorizado aplicativo)
+        => ConfigurarCaminhoExecutavelLocal(aplicativo, null);
+
     public void DefinirTema(string? nome)
     {
         if (!Enum.TryParse<TemaAplicativo>(nome, ignoreCase: true, out var tema))
@@ -531,6 +551,21 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
         {
             Contexto.DespacharUi(AtualizarComandosVinculo);
         }
+
+        if (e.PropertyName is nameof(PainelBandejaViewModel.MensagemOperacaoVinculo) or null)
+        {
+            var mensagem = Vinculo?.MensagemOperacaoVinculo;
+            if (!string.IsNullOrWhiteSpace(mensagem))
+            {
+                var tom = Vinculo?.TomMensagemOperacaoVinculo switch
+                {
+                    Tons.Vermelho => TomNotificacaoPainel.Erro,
+                    Tons.Destaque => TomNotificacaoPainel.Sucesso,
+                    _ => TomNotificacaoPainel.Aviso
+                };
+                Contexto.DespacharUi(() => Contexto.Informar(mensagem, tom));
+            }
+        }
     }
 
     private void AtualizarComandosVinculo()
@@ -550,18 +585,21 @@ public sealed class PaginaConfiguracoesViewModel : PaginaBase
             Notificar(nameof(TemaAtual));
             Notificar(nameof(DestaqueAtual));
             MensagemTema = $"Tema {TemaAtual} com destaque {DestaqueAtual} aplicado.";
+            Contexto.Informar(MensagemTema, TomNotificacaoPainel.Sucesso);
         }
         catch (IOException ex)
         {
             Notificar(nameof(TemaAtual));
             Notificar(nameof(DestaqueAtual));
             MensagemTema = $"Não foi possível salvar a escolha: {ex.Message}";
+            Contexto.Informar(MensagemTema, TomNotificacaoPainel.Erro);
         }
         catch (UnauthorizedAccessException ex)
         {
             Notificar(nameof(TemaAtual));
             Notificar(nameof(DestaqueAtual));
             MensagemTema = $"Não foi possível salvar a escolha: {ex.Message}";
+            Contexto.Informar(MensagemTema, TomNotificacaoPainel.Erro);
         }
     }
 }

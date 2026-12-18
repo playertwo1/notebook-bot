@@ -50,7 +50,7 @@ internal sealed class ManipuladorComandosTelemetriaTelegram
                 quantidadeAgendamentosPreservados,
                 _agregadorTelemetria?.UltimoSnapshot),
             "/testeconexao" or "/ping" =>
-                $"Conexão ativa com o {IdentidadeProduto.NomeProduto}. Canal privado autenticado (sessão v{statusVinculo.VersaoSessao}).",
+                TextosUsuario.ConexaoAtivaTelegram(),
             _ => "Comando não reconhecido. Envie /ajuda para listar os comandos disponíveis."
         };
     }
@@ -91,7 +91,7 @@ internal sealed class ManipuladorComandosTelemetriaTelegram
                 quantidadeAgendamentosPreservados,
                 _agregadorTelemetria?.UltimoSnapshot),
             "teste_conexao" or "ping" =>
-                $"Teste de conexão OK ({IdentidadeProduto.NomeProduto}, sessão v{statusVinculo.VersaoSessao}).",
+                TextosUsuario.TesteConexaoOkTelegram(),
             "ajuda" or "menu" or "painel" => MontarMenuAjuda(),
             var nav when nav.StartsWith("navegar:", StringComparison.Ordinal) => MontarMenuAjuda(),
             _ => "Ação de botão não reconhecida na versão atual."
@@ -114,7 +114,7 @@ internal sealed class ManipuladorComandosTelemetriaTelegram
                 "/autonomo [duração|sair] | /transporte [hibernar] — Modos operacionais",
                 "/economico | /equilibrado | /desempenho | /modoia | /noturno | /servidor | /inteligente | /perfis",
                 "/apps | /abrir <app> | /fechar <app> | /reiniciarapp <app> — Apps autorizados",
-                "/favoritos | /grupos | /agentes | /cotas | /inicializacao — Gestão D5",
+                TextosUsuario.AjudaGestaoAplicativos,
                 "/agendar <desligar|reiniciar|hibernar|suspender> <HH:mm|em 2h30m|quando-agentes-terminarem> [aguardar|prazo 60m|perguntar|cancelar] — Agenda ação de energia protegida (confirmação de 60 s)",
                 "/agendarapp <abrir|fechar> <app> <HH:mm|em 30m> — Agenda aplicativo (fechar sempre pede autorização)",
                 "/agendamentos | /cancelaragendamento <id> | /autorizar <id> — Lista, cancela ou autoriza agendamentos (autorizar exige confirmação de 60 s)",
@@ -141,9 +141,8 @@ internal sealed class ManipuladorComandosTelemetriaTelegram
             [
                 $"{IdentidadeProduto.NomeProduto} — Estado do canal:",
                 $"Bot: {botTexto}",
-                $"Proprietário vinculado: ID {statusVinculo.ProprietarioUserId}",
-                $"Sessão ativa: v{statusVinculo.VersaoSessao}",
-                $"Regra D20: comandos > {AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao.TotalSeconds:0}s são descartados",
+                TextosUsuario.ProprietarioVinculadoTelegram(statusVinculo.ProprietarioUserId),
+                TextosUsuario.RegraExpiracaoResumo(AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao),
                 $"Agendamentos confirmados preservados: {quantidadeAgendamentosPreservados}"
             ]);
     }

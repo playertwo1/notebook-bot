@@ -22,8 +22,8 @@ public static class FormatadorPainelTelemetria
 
         var sb = new StringBuilder();
         sb.AppendLine($"{IdentidadeProduto.NomeProduto} — Estado do canal:");
-        sb.AppendLine($"Bot: {botTexto} | Sessão ativa: v{statusVinculo.VersaoSessao} | Proprietário vinculado: ID {statusVinculo.ProprietarioUserId}");
-        sb.AppendLine($"Regra D20: comandos > {AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao.TotalSeconds:0}s são descartados | Agendamentos confirmados preservados: {quantidadeAgendamentosPreservados}");
+        sb.AppendLine(TextosUsuario.CabecalhoStatusResumido(botTexto, statusVinculo.ProprietarioUserId));
+        sb.AppendLine(TextosUsuario.RegraExpiracaoTelemetria(AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao, quantidadeAgendamentosPreservados));
 
         if (snapshot is null)
         {
@@ -31,7 +31,7 @@ public static class FormatadorPainelTelemetria
             return sb.ToString();
         }
 
-        sb.AppendLine($"Coleta UTC: {snapshot.ColetadoEmUtc:yyyy-MM-dd HH:mm:ss}Z");
+        sb.AppendLine(TextosUsuario.ColetaLocal(snapshot.ColetadoEmUtc));
         sb.AppendLine($"CPU: {snapshot.Desempenho.UsoCpuPercentual.FormatarPtBr(v => v.ToString("0.0", ptBr))} | RAM: {snapshot.Desempenho.UsoRamPercentual.FormatarPtBr(v => v.ToString("0.0", ptBr))}");
         sb.AppendLine($"Bateria: {snapshot.Bateria.NivelPercentual.FormatarPtBr(v => v.ToString("0", ptBr))} | Carregador: {FormatarBool(snapshot.Bateria.CarregadorConectado, "Conectado", "Desconectado")}");
         sb.AppendLine($"SSD livre: {snapshot.Desempenho.DiscoLivreGb.FormatarPtBr(v => v.ToString("0.0", ptBr))} | Temp. ACPI: {snapshot.Termico.TemperaturaMaximaZonaAcpiCelsius.FormatarPtBr(v => v.ToString("0.0", ptBr))}");
@@ -47,7 +47,7 @@ public static class FormatadorPainelTelemetria
         var ptBr = CultureInfo.GetCultureInfo("pt-BR");
         var sb = new StringBuilder();
         sb.AppendLine($"{IdentidadeProduto.NomeProduto} — /statuscompleto");
-        sb.AppendLine($"Sessão v{statusVinculo.VersaoSessao} | Agendamentos preservados: {quantidadeAgendamentosPreservados}");
+        sb.AppendLine(TextosUsuario.CabecalhoStatusCompleto(quantidadeAgendamentosPreservados));
 
         if (snapshot is null)
         {
@@ -55,7 +55,7 @@ public static class FormatadorPainelTelemetria
             return sb.ToString();
         }
 
-        sb.AppendLine($"Coleta UTC: {snapshot.ColetadoEmUtc:yyyy-MM-dd HH:mm:ss}Z");
+        sb.AppendLine(TextosUsuario.ColetaLocal(snapshot.ColetadoEmUtc));
         sb.AppendLine();
         sb.AppendLine("Desempenho:");
         sb.AppendLine($"- CPU: {snapshot.Desempenho.UsoCpuPercentual.FormatarPtBr(v => v.ToString("0.0", ptBr))}");

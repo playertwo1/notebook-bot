@@ -4,6 +4,7 @@ using NotebookBot.Core;
 using NotebookBot.Core.Aplicativos;
 using NotebookBot.Core.Ipc;
 using NotebookBot.Core.Telegram;
+using NotebookBot.Tray.Painel;
 
 namespace NotebookBot.Tray;
 
@@ -17,12 +18,12 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
     private readonly Action<Action>? _despacharParaUi;
     private string _estadoServico = "Aguardando conexão local com o serviço";
     private EstadoConexaoIpcBandeja _estadoConexaoIpc = EstadoConexaoIpcBandeja.Desconectado;
-    private string _textoEstadoConexao = "Desconectado do serviço local";
+    private string _textoEstadoConexao = TextosUsuario.EstadoConexaoDesconectado;
     private string _resumoUltimoEventoSessao = "Nenhuma ação de sessão recebida.";
     private string _estadoVinculoTelegram = "Telegram não vinculado localmente.";
     private string _codigoDesafioTemporario = string.Empty;
     private string _mensagemOperacaoVinculo = string.Empty;
-    private string _tomMensagemOperacaoVinculo = "Neutro";
+    private string _tomMensagemOperacaoVinculo = Tons.Neutro;
     private SolicitacaoVinculoPendente? _solicitacaoPendente;
     private AplicativoSessaoAutorizado _aplicativoConfigSelecionado = AplicativoSessaoAutorizado.T3Code;
     private string _caminhoExecutavelConfigurado = string.Empty;
@@ -58,8 +59,8 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
     public string TextoAbrirPainel => "Abrir painel";
     public string TextoOcultarPainel => "Ocultar para a bandeja";
     public string TextoSair => "Sair";
-    public string LimiteExpiracaoTexto => $"Regra D20 ativa: limite de {AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao.TotalSeconds:0}s";
-    public string ModoSimuladoTexto => "Ações da sessão interativa integradas via IPC local autenticado (N4)";
+    public string LimiteExpiracaoTexto => TextosUsuario.LimiteExpiracaoBandeja(AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao);
+    public string ModoSimuladoTexto => TextosUsuario.IntegracaoSessaoLocal;
     public DateTimeOffset UltimaAtualizacaoUtc => _ultimaAtualizacaoUtc;
 
     public string EstadoServico
@@ -319,13 +320,13 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
     {
         var textoRotulo = estado switch
         {
-            EstadoConexaoIpcBandeja.Conectado => "Conectado (IPC local autenticado)",
-            EstadoConexaoIpcBandeja.Conectando => "Conectando ao serviço...",
-            EstadoConexaoIpcBandeja.Reconectando => "Reconectando ao serviço...",
-            EstadoConexaoIpcBandeja.BloqueadoConfiguracao => "Bloqueado (configuração de segurança ausente)",
-            EstadoConexaoIpcBandeja.RejeitadoSeguranca => "Rejeitado (falha de segurança do servidor)",
-            EstadoConexaoIpcBandeja.VersaoIncompativel => "Incompatível (versão de protocolo IPC)",
-            _ => "Desconectado do serviço local"
+            EstadoConexaoIpcBandeja.Conectado => TextosUsuario.EstadoConexaoConectado,
+            EstadoConexaoIpcBandeja.Conectando => TextosUsuario.EstadoConexaoConectando,
+            EstadoConexaoIpcBandeja.Reconectando => TextosUsuario.EstadoConexaoReconectando,
+            EstadoConexaoIpcBandeja.BloqueadoConfiguracao => TextosUsuario.EstadoConexaoBloqueadoConfiguracao,
+            EstadoConexaoIpcBandeja.RejeitadoSeguranca => TextosUsuario.EstadoConexaoRejeitadoSeguranca,
+            EstadoConexaoIpcBandeja.VersaoIncompativel => TextosUsuario.EstadoConexaoVersaoIncompativel,
+            _ => TextosUsuario.EstadoConexaoDesconectado
         };
 
         ExecutarNoContextoUi(() =>
@@ -357,8 +358,8 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
         ExecutarNoContextoUi(() =>
         {
             EstadoVinculoTelegram = status.PossuiProprietarioVinculado
-                ? $"Proprietário vinculado: ID {status.ProprietarioUserId} (sessão v{status.VersaoSessao})"
-                : "Telegram aguardando vínculo local seguro.";
+                ? TextosUsuario.ProprietarioVinculadoTelegram(status.ProprietarioUserId)
+                : TextosUsuario.AguardandoVinculoTelegram;
 
             SolicitacaoPendente = status.SolicitacaoPendente;
             if (!status.PossuiDesafioAtivo)
@@ -378,8 +379,8 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
         ExecutarNoContextoUi(() =>
         {
             CodigoDesafioTemporario = desafio.CodigoTemporario;
-            TomMensagemOperacaoVinculo = "Neutro";
-            MensagemOperacaoVinculo = $"Código temporário gerado (expira em 5 min: {desafio.ExpiraEmUtc:HH:mm:ss} UTC).";
+            TomMensagemOperacaoVinculo = Tons.Destaque;
+            MensagemOperacaoVinculo = TextosUsuario.CodigoTemporarioGerado(desafio.ExpiraEmUtc);
             SolicitacaoPendente = null;
             _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
             NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
@@ -392,13 +393,13 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
 
         ExecutarNoContextoUi(() =>
         {
-            TomMensagemOperacaoVinculo = resultado.Sucesso ? "Neutro" : "Vermelho";
+            TomMensagemOperacaoVinculo = resultado.Sucesso ? Tons.Destaque : Tons.Vermelho;
             MensagemOperacaoVinculo = SanitizadorLogSeguro.SanitizarTexto(resultado.MensagemSeguraPtBr);
             if (resultado.StatusAtualizado is not null)
             {
                 EstadoVinculoTelegram = resultado.StatusAtualizado.PossuiProprietarioVinculado
-                    ? $"Proprietário vinculado: ID {resultado.StatusAtualizado.ProprietarioUserId} (sessão v{resultado.StatusAtualizado.VersaoSessao})"
-                    : "Telegram aguardando vínculo local seguro.";
+                    ? TextosUsuario.ProprietarioVinculadoTelegram(resultado.StatusAtualizado.ProprietarioUserId)
+                    : TextosUsuario.AguardandoVinculoTelegram;
                 SolicitacaoPendente = resultado.StatusAtualizado.SolicitacaoPendente;
                 if (resultado.Sucesso && resultado.StatusAtualizado.PossuiProprietarioVinculado)
                 {
@@ -418,7 +419,7 @@ public sealed class PainelBandejaViewModel : INotifyPropertyChanged
         var mensagemSegura = SanitizadorLogSeguro.SanitizarTexto(mensagemPtBr);
         ExecutarNoContextoUi(() =>
         {
-            TomMensagemOperacaoVinculo = ehErro ? "Vermelho" : "Neutro";
+            TomMensagemOperacaoVinculo = ehErro ? Tons.Vermelho : Tons.Destaque;
             MensagemOperacaoVinculo = mensagemSegura;
             _ultimaAtualizacaoUtc = _relogio.AgoraUtc;
             NotificarPropriedade(nameof(UltimaAtualizacaoUtc));
