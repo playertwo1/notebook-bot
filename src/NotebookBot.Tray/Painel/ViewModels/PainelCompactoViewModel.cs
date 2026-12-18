@@ -7,9 +7,89 @@ using NotebookBot.Core.Painel;
 namespace NotebookBot.Tray.Painel.ViewModels;
 
 /// <summary>Barra do painel compacto. <c>Origem</c> é o rótulo Medido, Estimado ou Indisponível do indicador.</summary>
-public sealed record BarraPainel(string Rotulo, string Valor, double Fracao, string Tom, string Origem = "");
+public sealed class BarraPainel : ObservableObject
+{
+    private string _rotulo;
+    private string _valor;
+    private double _fracao;
+    private string _tom;
+    private string _origem;
 
-public sealed record OpcaoPerfil(string Id, string Nome);
+    public BarraPainel(string rotulo, string valor, double fracao, string tom, string origem = "", string? chave = null)
+    {
+        Chave = string.IsNullOrWhiteSpace(chave) ? rotulo : chave;
+        _rotulo = rotulo;
+        _valor = valor;
+        _fracao = fracao;
+        _tom = tom;
+        _origem = origem;
+    }
+
+    public string Chave { get; }
+
+    public string Rotulo
+    {
+        get => _rotulo;
+        private set => Definir(ref _rotulo, value);
+    }
+
+    public string Valor
+    {
+        get => _valor;
+        private set => Definir(ref _valor, value);
+    }
+
+    public double Fracao
+    {
+        get => _fracao;
+        private set => Definir(ref _fracao, value);
+    }
+
+    public string Tom
+    {
+        get => _tom;
+        private set => Definir(ref _tom, value);
+    }
+
+    public string Origem
+    {
+        get => _origem;
+        private set => Definir(ref _origem, value);
+    }
+
+    internal void Atualizar(BarraPainel origem)
+    {
+        Rotulo = origem.Rotulo;
+        Valor = origem.Valor;
+        Fracao = origem.Fracao;
+        Tom = origem.Tom;
+        Origem = origem.Origem;
+    }
+}
+
+public sealed class OpcaoPerfil : ObservableObject
+{
+    private string _nome;
+
+    public OpcaoPerfil(string id, string nome)
+    {
+        Id = id;
+        _nome = nome;
+    }
+
+    public string Id { get; }
+
+    public string Nome
+    {
+        get => _nome;
+        private set => Definir(ref _nome, value);
+    }
+
+    internal void Atualizar(OpcaoPerfil origem)
+    {
+        Nome = origem.Nome;
+    }
+}
 
 /// <summary>
 /// Painel compacto da bandeja (prancha 05). Atualiza ao abrir, pelo botão e quando o serviço sinaliza mudança
@@ -92,6 +172,8 @@ public sealed class PainelCompactoViewModel : PainelComNotificacaoViewModelBase
         {
             if (Definir(ref _estaAtualizando, value))
             {
+                Notificar(nameof(EstaOcupado));
+                Notificar(nameof(TextoEstadoOcupado));
                 NotificarEstadoControles();
             }
         }
@@ -104,10 +186,20 @@ public sealed class PainelCompactoViewModel : PainelComNotificacaoViewModelBase
         {
             if (Definir(ref _estaExecutandoAcao, value))
             {
+                Notificar(nameof(EstaOcupado));
+                Notificar(nameof(TextoEstadoOcupado));
                 NotificarEstadoControles();
             }
         }
     }
+
+    public bool EstaOcupado => EstaAtualizando || EstaExecutandoAcao;
+
+    public string TextoEstadoOcupado => EstaExecutandoAcao
+        ? "Executando ação..."
+        : EstaAtualizando
+            ? "Atualizando..."
+            : string.Empty;
 
     public bool PodeExecutarAcaoOnline => !SemContato && !CarregandoInicial && !EstaAtualizando && !EstaExecutandoAcao && !EstaDescartado;
 
@@ -252,7 +344,6 @@ public sealed class PainelCompactoViewModel : PainelComNotificacaoViewModelBase
 
     private void PreencherBarras(PainelServicoIpc painel)
     {
-        Barras.Clear();
         var bateria = Indicador(painel, ContratoPainel.ChaveBateria);
         var cpu = Indicador(painel, ContratoPainel.ChaveCpu);
         var temperatura = Indicador(painel, ContratoPainel.ChaveCpuTemperatura);
@@ -261,13 +352,18 @@ public sealed class PainelCompactoViewModel : PainelComNotificacaoViewModelBase
         var total = Indicador(painel, ContratoPainel.ChaveRamTotalGb);
         var gpu = Indicador(painel, ContratoPainel.ChaveGpu);
 
-        Barras.Add(Barra("Bateria", bateria, Formatacao.TomBateria(bateria?.Valor)));
-        Barras.Add(Barra($"CPU · {Formatacao.Numero(temperatura?.Valor, "0", "°C")}", cpu, Tons.Azul));
-        Barras.Add(Barra($"RAM · {Formatacao.Numero(usada?.Valor, "0.0")} / {Formatacao.Numero(total?.Valor, "0", " GB")}", ram, Tons.Roxo));
-        Barras.Add(Barra("GPU integrada", gpu, Tons.Destaque));
+        var desejadas = new[]
+        {
+            Barra("bateria", "Bateria", bateria, Formatacao.TomBateria(bateria?.Valor)),
+            Barra("cpu", $"CPU · {Formatacao.Numero(temperatura?.Valor, "0", "°C")}", cpu, Tons.Azul),
+            Barra("ram", $"RAM · {Formatacao.Numero(usada?.Valor, "0.0")} / {Formatacao.Numero(total?.Valor, "0", " GB")}", ram, Tons.Roxo),
+            Barra("gpu", "GPU integrada", gpu, Tons.Destaque),
+        };
+
+        PaginaBase.Reconciliar(Barras, desejadas, b => b.Chave, (existente, nova) => existente.Atualizar(nova));
     }
 
-    private static BarraPainel Barra(string rotulo, IndicadorPainel? indicador, string tom)
+    private static BarraPainel Barra(string chave, string rotulo, IndicadorPainel? indicador, string tom)
     {
         var valor = indicador?.Valor;
         return new BarraPainel(
@@ -275,7 +371,8 @@ public sealed class PainelCompactoViewModel : PainelComNotificacaoViewModelBase
             Formatacao.Numero(valor, "0", "%"),
             valor is null ? 0 : Math.Clamp(valor.Value / 100.0, 0, 1),
             tom,
-            Formatacao.Dica(indicador));
+            Formatacao.Dica(indicador),
+            chave: chave);
     }
 
     private void PreencherPerfis(PainelServicoIpc painel)
@@ -283,19 +380,44 @@ public sealed class PainelCompactoViewModel : PainelComNotificacaoViewModelBase
         _carregandoPerfis = true;
         try
         {
-            Perfis.Clear();
-            foreach (var perfil in painel.Perfis)
+            if (!PerfisIguais(Perfis, painel.Perfis))
             {
-                Perfis.Add(new OpcaoPerfil(perfil.Id, perfil.NomePtBr));
+                var desejados = painel.Perfis
+                    .Select(p => new OpcaoPerfil(p.Id, p.NomePtBr))
+                    .ToList();
+                PaginaBase.Reconciliar(Perfis, desejados, p => p.Id, (existente, novo) => existente.Atualizar(novo));
             }
 
-            _perfilSelecionadoId = painel.Perfis.FirstOrDefault(p => p.Ativo)?.Id;
-            Notificar(nameof(PerfilSelecionadoId));
+            var ativoId = painel.Perfis.FirstOrDefault(p => p.Ativo)?.Id;
+            if (!string.Equals(_perfilSelecionadoId, ativoId, StringComparison.Ordinal))
+            {
+                _perfilSelecionadoId = ativoId;
+                Notificar(nameof(PerfilSelecionadoId));
+            }
         }
         finally
         {
             _carregandoPerfis = false;
         }
+    }
+
+    private static bool PerfisIguais(ObservableCollection<OpcaoPerfil> atuais, IReadOnlyList<PerfilPainel> novos)
+    {
+        if (atuais.Count != novos.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < atuais.Count; i++)
+        {
+            if (!string.Equals(atuais[i].Id, novos[i].Id, StringComparison.Ordinal)
+                || !string.Equals(atuais[i].Nome, novos[i].NomePtBr, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static IndicadorPainel? Indicador(PainelServicoIpc painel, string chave) =>

@@ -82,6 +82,17 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
+            <ProgressBar Grid.Row="0"
+                         IsIndeterminate="True"
+                         Height="3"
+                         VerticalAlignment="Top"
+                         Panel.ZIndex="10"
+                         IsHitTestVisible="False"
+                         BorderThickness="0"
+                         Background="{DynamicResource PincelSuperficie}"
+                         Foreground="{DynamicResource PincelDestaque}"
+                         Visibility="{Binding EstaOcupado, Converter={StaticResource ConversorVisibilidade}}" />
+
             <Border Grid.Row="0"
                     Tag="Vermelho"
                     Style="{StaticResource EstiloBordaTom}"
@@ -157,6 +168,21 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
                 <Grid Margin="24,16,24,0">
+                    <StackPanel HorizontalAlignment="Left"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding EstaOcupado, Converter={StaticResource ConversorVisibilidade}}">
+                        <Ellipse Width="7"
+                                 Height="7"
+                                 Margin="0,0,8,0"
+                                 VerticalAlignment="Center"
+                                 Fill="{DynamicResource PincelDestaque}" />
+                        <TextBlock Text="{Binding TextoEstadoOcupado}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PincelDestaqueTexto}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
                     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
                         <TextBlock Text="{Binding AtualizadoTexto}"
                                    Style="{StaticResource EstiloRotuloSecundario}"

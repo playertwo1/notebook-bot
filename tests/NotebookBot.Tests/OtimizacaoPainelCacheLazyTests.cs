@@ -346,22 +346,24 @@ public sealed class OtimizacaoPainelCacheLazyTests
         var temas = new GerenciadorTemas(Path.Combine(Path.GetTempPath(), $"nb-lazy-{Guid.NewGuid():N}", "bandeja.json"));
         using var janela = new JanelaPrincipalViewModel(contexto, temporizador, temas, null, null);
 
-        var reconstrucoesPorPagina = janela.Paginas.ToDictionary(p => p.Id, _ => 0);
+        var alteracoesPorPagina = janela.Paginas.ToDictionary(p => p.Id, _ => 0);
+        var resetsPorPagina = janela.Paginas.ToDictionary(p => p.Id, _ => 0);
         foreach (var pagina in janela.Paginas)
         {
-            void ContarReset(object? _, NotifyCollectionChangedEventArgs e)
+            void ContarAlteracao(object? _, NotifyCollectionChangedEventArgs e)
             {
+                alteracoesPorPagina[pagina.Id]++;
                 if (e.Action == NotifyCollectionChangedAction.Reset)
                 {
-                    reconstrucoesPorPagina[pagina.Id]++;
+                    resetsPorPagina[pagina.Id]++;
                 }
             }
 
-            pagina.Cartoes.CollectionChanged += ContarReset;
-            pagina.Linhas.CollectionChanged += ContarReset;
-            pagina.Acoes.CollectionChanged += ContarReset;
-            pagina.Faixas.CollectionChanged += ContarReset;
-            pagina.Graficos.CollectionChanged += ContarReset;
+            pagina.Cartoes.CollectionChanged += ContarAlteracao;
+            pagina.Linhas.CollectionChanged += ContarAlteracao;
+            pagina.Acoes.CollectionChanged += ContarAlteracao;
+            pagina.Faixas.CollectionChanged += ContarAlteracao;
+            pagina.Graficos.CollectionChanged += ContarAlteracao;
         }
 
         // Executa 12 atualizações de 5 s permanecendo na página inicial ("visao-geral").
@@ -376,11 +378,12 @@ public sealed class OtimizacaoPainelCacheLazyTests
         }
 
         Assert.Equal("visao-geral", janela.PaginaSelecionada.Id);
-        Assert.True(reconstrucoesPorPagina["visao-geral"] > 0);
-        // Todas as 9 páginas ocultas devem ter 0 reconstruções durante os 12 ticks!
+        Assert.True(alteracoesPorPagina["visao-geral"] > 0);
+        Assert.Equal(0, resetsPorPagina["visao-geral"]);
+        // Todas as 9 páginas ocultas devem ter 0 alterações durante os 12 ticks!
         foreach (var paginaOculta in janela.Paginas.Where(p => p.Id != "visao-geral"))
         {
-            Assert.Equal(0, reconstrucoesPorPagina[paginaOculta.Id]);
+            Assert.Equal(0, alteracoesPorPagina[paginaOculta.Id]);
         }
 
         // Trocar para "alertas" popula imediatamente a página a partir do último snapshot em cache, sem nova chamada IPC.
@@ -389,12 +392,13 @@ public sealed class OtimizacaoPainelCacheLazyTests
         Assert.Equal(chamadasIpcAntes, cliente.ChamadasObter);
         var alertas = janela.Paginas.Single(p => p.Id == "alertas");
         Assert.Contains(alertas.Linhas, l => l.Detalhe == "Aviso #12");
-        Assert.True(reconstrucoesPorPagina["alertas"] > 0);
+        Assert.True(alteracoesPorPagina["alertas"] > 0);
+        Assert.Equal(0, resetsPorPagina["alertas"]);
 
-        // Trocar de volta para "visao-geral" sem novo snapshot não reconstrói novamente.
-        var reconstrucoesVisaoAntes = reconstrucoesPorPagina["visao-geral"];
+        // Trocar de volta para "visao-geral" sem novo snapshot não dispara novas alterações.
+        var alteracoesVisaoAntes = alteracoesPorPagina["visao-geral"];
         janela.SelecionarPagina("visao-geral");
-        Assert.Equal(reconstrucoesVisaoAntes, reconstrucoesPorPagina["visao-geral"]);
+        Assert.Equal(alteracoesVisaoAntes, alteracoesPorPagina["visao-geral"]);
     }
 
     // ------------------------------------------------------------------ Helpers & Fakes
