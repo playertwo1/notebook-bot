@@ -5,7 +5,7 @@ namespace NotebookBot.Core.Aplicativos;
 
 /// <summary>
 /// Fachada pública que orquestra o catálogo estrito de aplicativos autorizados, favoritos, grupos,
-/// políticas de inicialização/restauração, recuperação pós-falha, agendamentos individuais,
+/// políticas de inicialização/restauração, recuperação pós-falha, migração de agendamentos legados,
 /// monitoramento de agentes/OpenUsage e bloqueios de segurança de trabalho ativo (N5.1–N5.6, D5).
 /// </summary>
 public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel, IControladorAplicativosAgendados
@@ -13,9 +13,6 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel, IC
     public static readonly TimeSpan ValidadeConfirmacaoPadrao = AvaliadorExpiracaoComandos.LimiteExpiracaoPadrao;
     public const int MaximoTentativasRecuperacao = 3;
     public static readonly TimeSpan JanelaLimiteRecuperacao = TimeSpan.FromMinutes(10);
-
-    /// <summary>Atraso máximo tolerado após ExecutarEmUtc para executar um agendamento de aplicativo.</summary>
-    public static readonly TimeSpan ToleranciaAgendamentoAtrasado = TimeSpan.FromMinutes(5);
 
     /// <summary>Se o app for visto em execução de novo após este prazo do pedido de fechamento, a marca voluntária expira.</summary>
     public static readonly TimeSpan ExpiracaoMarcaFechamentoVoluntario = TimeSpan.FromMinutes(2);
@@ -55,21 +52,11 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel, IC
         _monitor = new MonitorRecuperacaoAplicativos(_estado, processos, provedorAgentes, relogio);
         _controlador = new ControladorProcessosEAgentes(_estado, processos, provedorAgentes, provedorCotas, _monitor);
         _restaurador = new RestauradorBootEAvisoPreDesligamento(_estado, processos, provedorAgentes, inicioSistema, _monitor);
-        _agendadorLegado = new AgendadorLegadoAplicativos(_estado, processos, relogio, _monitor, _controlador);
+        _agendadorLegado = new AgendadorLegadoAplicativos(_estado, relogio);
     }
 
     /// <summary>Log de aviso estruturado e sanitizado (rejeições de allowlist etc.).</summary>
     public event Action<string>? LogSeguroEmitido;
-
-    /// <summary>
-    /// Laço legado de agendamentos de aplicativos da N5. O serviço o desliga (N6): os agendamentos pendentes são
-    /// migrados para o agendador protegido. Permanece ligado por padrão apenas para a API isolada da N5.
-    /// </summary>
-    public bool AgendadorLegadoAtivo
-    {
-        get => _agendadorLegado.AgendadorLegadoAtivo;
-        set => _agendadorLegado.AgendadorLegadoAtivo = value;
-    }
 
     /// <summary>Agendamentos legados pendentes (não executados, cancelados, em disparo ou já migrados).</summary>
     public IReadOnlyList<AgendamentoAplicativo> ListarAgendamentosLegadosPendentes()
@@ -174,30 +161,9 @@ public sealed class GerenciadorAplicativosEAgentes : IFonteAplicativosPainel, IC
         CancellationToken cancellationToken = default)
         => _controlador.FecharGrupoAsync(nomeGrupo, confirmacaoRecenteValida, cancellationToken);
 
-    public (ResultadoOperacaoAplicativo Resultado, AgendamentoAplicativo? Agendamento) AgendarAplicativo(
-        string? identificadorApp,
-        TipoAcaoAgendamentoAplicativo tipoAcao,
-        DateTimeOffset executarEmUtc)
-        => _agendadorLegado.AgendarAplicativo(identificadorApp, tipoAcao, executarEmUtc);
-
-    /// <summary>Agenda usando o relógio injetado do gerenciador (nunca o relógio do sistema diretamente).</summary>
-    public (ResultadoOperacaoAplicativo Resultado, AgendamentoAplicativo? Agendamento) AgendarAplicativoEm(
-        string? identificadorApp,
-        TipoAcaoAgendamentoAplicativo tipoAcao,
-        TimeSpan aposAgora)
-        => _agendadorLegado.AgendarAplicativoEm(identificadorApp, tipoAcao, aposAgora);
-
-    public ResultadoOperacaoAplicativo ConfirmarAgendamentoRecente(Guid agendamentoId)
-        => _agendadorLegado.ConfirmarAgendamentoRecente(agendamentoId);
-
-    public ResultadoOperacaoAplicativo CancelarAgendamento(Guid agendamentoId)
-        => _agendadorLegado.CancelarAgendamento(agendamentoId);
-
     public Task<IReadOnlyList<AlertaMonitoramentoAplicativo>> ExecutarCicloMonitoramentoERecuperacaoAsync(
         CancellationToken cancellationToken = default)
-        => _monitor.ExecutarCicloMonitoramentoERecuperacaoAsync(
-            _agendadorLegado.ProcessarAgendamentosVencidosAsync,
-            cancellationToken);
+        => _monitor.ExecutarCicloMonitoramentoERecuperacaoAsync(cancellationToken);
 
     /// <summary>
     /// Ao subir o serviço: agendamento deixado em "Disparando" (queda no meio da ação) não é reexecutado;

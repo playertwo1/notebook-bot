@@ -422,6 +422,11 @@ public sealed class PainelTelegram
                 return linhas;
 
             case MenuPainelTelegram.Energia:
+                if (_roteador.PossuiContagemEnergiaAtiva())
+                {
+                    linhas.Add([new BotaoInlineTelegram("⛔ Cancelar contagem", RoteadorComandosTelegram.CallbackCancelarContagemPainel)]);
+                }
+
                 // Energia: as ações usam o mesmo controle: já confirmado de uso único (60 s).
                 linhas.Add(Par(
                     new BotaoInlineTelegram("Desligar", $"{RoteadorComandosTelegram.PrefixoControleCallback}desligar_sistema"),

@@ -6,8 +6,6 @@ namespace NotebookBot.Core.Aplicativos;
 /// </summary>
 public interface IControladorAplicativosAgendados
 {
-    bool AgendadorLegadoAtivo { get; set; }
-
     IReadOnlyList<AgendamentoAplicativo> ListarAgendamentosLegadosPendentes();
 
     void MarcarAgendamentosLegadosMigrados(IEnumerable<Guid> ids);

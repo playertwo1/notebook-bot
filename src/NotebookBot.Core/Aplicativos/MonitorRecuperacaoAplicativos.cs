@@ -26,7 +26,6 @@ internal sealed class MonitorRecuperacaoAplicativos
     }
 
     public async Task<IReadOnlyList<AlertaMonitoramentoAplicativo>> ExecutarCicloMonitoramentoERecuperacaoAsync(
-        Func<List<AlertaMonitoramentoAplicativo>, DateTimeOffset, CancellationToken, Task>? processarAgendamentosVencidosAsync = null,
         CancellationToken cancellationToken = default)
     {
         var alertas = new List<AlertaMonitoramentoAplicativo>();
@@ -269,12 +268,6 @@ internal sealed class MonitorRecuperacaoAplicativos
                     _estado.AlertasIntervencaoEmitidos.Remove(agente.Aplicativo);
                 }
             }
-        }
-
-        // 4. Avaliação de agendamentos individuais vencidos.
-        if (processarAgendamentosVencidosAsync is not null)
-        {
-            await processarAgendamentosVencidosAsync(alertas, agora, cancellationToken).ConfigureAwait(false);
         }
 
         return alertas;

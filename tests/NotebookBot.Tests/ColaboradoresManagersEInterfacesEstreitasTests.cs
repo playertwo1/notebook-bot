@@ -103,7 +103,6 @@ public sealed class ColaboradoresManagersEInterfacesEstreitasTests
 
     private sealed class ControladorAplicativosStub : IControladorAplicativosAgendados
     {
-        public bool AgendadorLegadoAtivo { get; set; } = true;
         public List<AgendamentoAplicativo> LegadosPendentes { get; } = [];
         public List<Guid> Migrados { get; } = [];
         public List<string?> AberturasSolicitadas { get; } = [];
@@ -241,14 +240,8 @@ public sealed class ColaboradoresManagersEInterfacesEstreitasTests
         }
     }
 
-    private sealed class ProvedorCotasStub : IProvedorCotasOpenUsage
-    {
-        public Task<ResumoCotasOpenUsage> ConsultarCotasAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(new ResumoCotasOpenUsage(true, DateTimeOffset.UtcNow, [], "OK"));
-    }
-
     [Fact]
-    public void InterfacesEstreitas_DefinemApenasOsCincoMembrosEsperados_EGerenciadorAgendamentosNaoDependeDeConcretos()
+    public void InterfacesEstreitas_DefinemApenasOsMembrosEsperados_EGerenciadorAgendamentosNaoDependeDeConcretos()
     {
         var membrosApps = typeof(IControladorAplicativosAgendados).GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m is not MethodInfo { IsSpecialName: true })
@@ -259,7 +252,6 @@ public sealed class ColaboradoresManagersEInterfacesEstreitasTests
         Assert.Equal(
             [
                 nameof(IControladorAplicativosAgendados.AbrirAplicativoAsync),
-                nameof(IControladorAplicativosAgendados.AgendadorLegadoAtivo),
                 nameof(IControladorAplicativosAgendados.FecharAplicativoAsync),
                 nameof(IControladorAplicativosAgendados.ListarAgendamentosLegadosPendentes),
                 nameof(IControladorAplicativosAgendados.MarcarAgendamentosLegadosMigrados)
@@ -344,7 +336,6 @@ public sealed class ColaboradoresManagersEInterfacesEstreitasTests
         // Migração via IControladorAplicativosAgendados
         var migrados = gerenciador.MigrarAgendamentosLegados(usuarioId: 1001);
         Assert.Equal(1, migrados);
-        Assert.False(apps.AgendadorLegadoAtivo);
         Assert.Single(apps.Migrados);
         Assert.Single(gerenciador.ObterAvisosPendentes());
 
@@ -607,36 +598,49 @@ public sealed class ColaboradoresManagersEInterfacesEstreitasTests
     }
 
     [Fact]
-    public async Task Colaborador_AgendadorLegadoAplicativos_RespeitaFlagDesligadoEMarcaInterrompidos()
+    public void Colaborador_AgendadorLegadoAplicativos_ListaMigraEMarcaInterrompidos()
     {
         var relogio = new RelogioControlado();
         var repo = new RepositorioAplicativosMemoria(relogio.AgoraUtc);
-        var processos = new GerenciadorProcessosStub();
-        var agentes = new ProvedorAgentesStub();
-        var cotas = new ProvedorCotasStub();
         var estado = new EstadoInternoAplicativosEAgentes(repo, relogio);
-        var monitor = new MonitorRecuperacaoAplicativos(estado, processos, agentes, relogio);
-        var controlador = new ControladorProcessosEAgentes(estado, processos, agentes, cotas, monitor);
-        var legado = new AgendadorLegadoAplicativos(estado, processos, relogio, monitor, controlador);
+        var legado = new AgendadorLegadoAplicativos(estado, relogio);
 
-        var (res, ag) = legado.AgendarAplicativoEm("t3code", TipoAcaoAgendamentoAplicativo.Abrir, TimeSpan.FromMinutes(1));
-        Assert.True(res.Sucesso);
-        Assert.NotNull(ag);
+        var agPendente = new AgendamentoAplicativo(
+            Guid.NewGuid(),
+            AplicativoSessaoAutorizado.T3Code,
+            TipoAcaoAgendamentoAplicativo.Abrir,
+            relogio.AgoraUtc.AddMinutes(5),
+            ExigeConfirmacaoRecente: false);
+        var agDisparando = new AgendamentoAplicativo(
+            Guid.NewGuid(),
+            AplicativoSessaoAutorizado.Claude,
+            TipoAcaoAgendamentoAplicativo.Fechar,
+            relogio.AgoraUtc.AddMinutes(1),
+            ExigeConfirmacaoRecente: true,
+            Disparando: true);
 
-        // Desligado pelo N6: não executa nada mesmo vencido
-        legado.AgendadorLegadoAtivo = false;
-        relogio.AgoraUtc = relogio.AgoraUtc.AddMinutes(2);
-        var alertasDesligado = new List<AlertaMonitoramentoAplicativo>();
-        await legado.ProcessarAgendamentosVencidosAsync(alertasDesligado, relogio.AgoraUtc, CancellationToken.None);
-        Assert.Empty(alertasDesligado);
-        Assert.Empty(processos.Abertos);
+        var estadoAtual = repo.CarregarOuCriarPadrao();
+        repo.Salvar(estadoAtual with
+        {
+            Agendamentos = [agPendente, agDisparando],
+            AtualizadoEmUtc = relogio.AgoraUtc
+        });
 
-        // Quando ativo: executa dentro da tolerância
-        legado.AgendadorLegadoAtivo = true;
-        var alertasAtivo = new List<AlertaMonitoramentoAplicativo>();
-        await legado.ProcessarAgendamentosVencidosAsync(alertasAtivo, relogio.AgoraUtc, CancellationToken.None);
-        Assert.Contains(alertasAtivo, a => a.Codigo == "agendamento_aberto");
-        Assert.Equal([AplicativoSessaoAutorizado.T3Code], processos.Abertos);
+        var pendentes = legado.ListarAgendamentosLegadosPendentes();
+        Assert.Single(pendentes);
+        Assert.Equal(agPendente.Id, pendentes[0].Id);
+
+        legado.MarcarAgendamentosLegadosMigrados([agPendente.Id]);
+        Assert.Empty(legado.ListarAgendamentosLegadosPendentes());
+        Assert.True(repo.CarregarOuCriarPadrao().Agendamentos.Single(a => a.Id == agPendente.Id).Migrado);
+
+        var alertas = legado.MarcarAgendamentosInterrompidos();
+        var alerta = Assert.Single(alertas);
+        Assert.Equal("agendamento_interrompido", alerta.Codigo);
+        var atualizado = repo.CarregarOuCriarPadrao().Agendamentos.Single(a => a.Id == agDisparando.Id);
+        Assert.True(atualizado.Interrompido);
+        Assert.False(atualizado.Disparando);
+        Assert.True(atualizado.Executado);
     }
 
     [Fact]

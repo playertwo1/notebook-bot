@@ -208,7 +208,6 @@ internal sealed class ValidadorECriadorAgendamentos
 
     public int MigrarAgendamentosLegados(long usuarioId)
     {
-        _aplicativos.AgendadorLegadoAtivo = false; // N6: este agendador passa a ser o único em funcionamento
         if (usuarioId <= 0)
         {
             return 0;
