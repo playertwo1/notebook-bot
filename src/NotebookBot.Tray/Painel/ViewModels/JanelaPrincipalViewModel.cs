@@ -14,6 +14,8 @@ public sealed class JanelaPrincipalViewModel : PainelComNotificacaoViewModelBase
 
     private readonly ITemporizadorPainel _temporizador;
     private readonly RelayCommand _atualizarCommand;
+    private readonly Dictionary<PaginaBase, PainelServicoIpc> _ultimoPainelPorPagina = new();
+    private PainelServicoIpc? _ultimoPainel;
     private PaginaBase _paginaSelecionada;
     private bool _visivel;
     private bool _estaAtualizando;
@@ -79,6 +81,7 @@ public sealed class JanelaPrincipalViewModel : PainelComNotificacaoViewModelBase
                 return;
             }
 
+            AplicarUltimoPainelSePendente(value);
             Definir(ref _paginaSelecionada, value);
             NotificarEstadoContato();
         }
@@ -242,10 +245,10 @@ public sealed class JanelaPrincipalViewModel : PainelComNotificacaoViewModelBase
                 return;
             }
 
-            foreach (var pagina in Paginas)
-            {
-                pagina.Atualizar(painel);
-            }
+            _ultimoPainel = painel;
+            var paginaAtual = _paginaSelecionada;
+            paginaAtual.Atualizar(painel);
+            _ultimoPainelPorPagina[paginaAtual] = painel;
 
             EstadoResumo = painel.ResumoEstadoPtBr;
             ResumoDispositivo = $"{painel.NomeDispositivo} · {painel.PerfilAtivoPtBr}";
@@ -295,6 +298,24 @@ public sealed class JanelaPrincipalViewModel : PainelComNotificacaoViewModelBase
     });
 
     private void AoExecutandoAcaoAlterado(bool executando) => Contexto.DespacharUi(() => EstaExecutandoAcao = executando);
+
+    private void AplicarUltimoPainelSePendente(PaginaBase pagina)
+    {
+        var painel = _ultimoPainel;
+        if (painel is null)
+        {
+            return;
+        }
+
+        if (_ultimoPainelPorPagina.TryGetValue(pagina, out var aplicado)
+            && ReferenceEquals(aplicado, painel))
+        {
+            return;
+        }
+
+        pagina.Atualizar(painel);
+        _ultimoPainelPorPagina[pagina] = painel;
+    }
 
     private void NotificarEstadoContato()
     {

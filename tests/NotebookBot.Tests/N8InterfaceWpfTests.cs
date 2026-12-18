@@ -82,6 +82,7 @@ public sealed class N8InterfaceWpfTests
 
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("monitoramento");
         var monitoramento = janela.Paginas.Single(p => p.Id == "monitoramento");
         var cpu = monitoramento.Cartoes.Single(c => c.Titulo == "CPU");
         Assert.Equal("—", cpu.Valor);
@@ -126,6 +127,7 @@ public sealed class N8InterfaceWpfTests
         var (janela, _) = CriarJanela(cliente, new TemporizadorFalso(), new ConfirmadorFalso(resposta: false));
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("energia");
         var energia = janela.Paginas.Single(p => p.Id == "energia");
         var suspender = energia.Acoes.Single(a => a.Texto == "Suspender");
         suspender.Comando.Execute(null);
@@ -477,6 +479,11 @@ public sealed class N8InterfaceWpfTests
         var textos = new List<string>();
         ColetarTextos(janela, textos, 0);
         ColetarTextos(compacto, textos, 0);
+        foreach (var pagina in janela.Paginas)
+        {
+            janela.PaginaSelecionada = pagina;
+        }
+
         ColetarTextos(janela.Paginas, textos, 0);
 
         Assert.NotEmpty(textos);
@@ -516,13 +523,16 @@ public sealed class N8InterfaceWpfTests
 
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("historico");
         var historico = janela.Paginas.Single(p => p.Id == "historico");
         Assert.Equal("Estimado", historico.Cartoes.Single(c => c.Titulo == "Consumo de hoje").Dica);
         Assert.Equal("Estimado", historico.Cartoes.Single(c => c.Titulo == "Custo estimado").Dica);
+        janela.SelecionarPagina("energia");
         Assert.Equal("Estimado", janela.Paginas.Single(p => p.Id == "energia").Cartoes.Single(c => c.Titulo == "Consumo hoje").Dica);
 
         foreach (var pagina in janela.Paginas)
         {
+            janela.PaginaSelecionada = pagina;
             foreach (var cartao in pagina.Cartoes.Where(c => c.Dica != "Medido"))
             {
                 var texto = $"{cartao.Titulo} {cartao.Detalhe}";
@@ -861,6 +871,7 @@ public sealed class N8InterfaceWpfTests
         var (janelaNegada, _) = CriarJanela(cliente, new TemporizadorFalso(), confirmadorNegado);
         await janelaNegada.AtualizarAsync();
 
+        janelaNegada.SelecionarPagina("automacoes");
         var automacoesNegada = janelaNegada.Paginas.Single(p => p.Id == "automacoes");
         var cancelarNegado = Assert.Single(automacoesNegada.Linhas).Primario;
         Assert.NotNull(cancelarNegado);
@@ -874,6 +885,7 @@ public sealed class N8InterfaceWpfTests
         var (janelaAceita, _) = CriarJanela(cliente, new TemporizadorFalso(), confirmadorAceito);
         await janelaAceita.AtualizarAsync();
 
+        janelaAceita.SelecionarPagina("automacoes");
         var automacoesAceita = janelaAceita.Paginas.Single(p => p.Id == "automacoes");
         var cancelarAceito = Assert.Single(automacoesAceita.Linhas).Primario;
         Assert.NotNull(cancelarAceito);
@@ -1005,6 +1017,7 @@ public sealed class N8InterfaceWpfTests
 
         await janela.AtualizarAsync();
 
+        janela.SelecionarPagina("aplicativos");
         var aplicativos = janela.Paginas.Single(p => p.Id == "aplicativos");
         Assert.Equal(4, aplicativos.Linhas.Count);
         Assert.Equal("Aplicativos autorizados", aplicativos.Linhas[0].Secao);
