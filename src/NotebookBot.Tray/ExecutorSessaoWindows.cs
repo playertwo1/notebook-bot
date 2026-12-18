@@ -32,11 +32,18 @@ public sealed partial class ExecutorSessaoWindows : IExecutorSessaoWindows, IDis
     private static readonly Guid GuidVideoPowerdownTimeout = new("3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e");
 
     private readonly object _trava = new();
+    private readonly ExecutorProcessosAutorizadosInstancia _executorProcessos;
     private readonly LeitorCotasOpenUsageSessaoWindows _leitorOpenUsage = new(new RelogioSistema());
     private IntPtr _handleRequisicaoEnergia = IntPtr.Zero;
     private bool _suspensaoInibida;
     private bool? _ultimoEstadoTelaApagada;
     private bool _ultimaSessaoBloqueada;
+
+    public ExecutorSessaoWindows(ExecutorProcessosAutorizadosInstancia executorProcessos)
+    {
+        ArgumentNullException.ThrowIfNull(executorProcessos);
+        _executorProcessos = executorProcessos;
+    }
 
     public ResultadoExecutorSessaoWindows ApagarTelaSemBloquear()
     {
@@ -452,23 +459,23 @@ public sealed partial class ExecutorSessaoWindows : IExecutorSessaoWindows, IDis
     private static partial bool PowerClearRequest(IntPtr powerRequest, int requestType);
 
     public ResultadoExecutorSessaoWindows AbrirAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
-        => ExecutorProcessosAutorizadosWindows.AbrirAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
+        => _executorProcessos.AbrirAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
 
     public ResultadoExecutorSessaoWindows FecharAplicativoAutorizadoNormal(AplicativoSessaoAutorizado aplicativo)
-        => ExecutorProcessosAutorizadosWindows.FecharAplicativoAutorizadoNormal(aplicativo);
+        => _executorProcessos.FecharAplicativoAutorizadoNormal(aplicativo);
 
     public ResultadoExecutorSessaoWindows FecharAplicativoAutorizadoNormal(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
-        => ExecutorProcessosAutorizadosWindows.FecharAplicativoAutorizadoNormal(aplicativo, caminhoExecutavelLocal);
+        => _executorProcessos.FecharAplicativoAutorizadoNormal(aplicativo, caminhoExecutavelLocal);
 
     public ResultadoExecutorSessaoWindows ReiniciarAplicativoAutorizado(AplicativoSessaoAutorizado aplicativo, string? caminhoExecutavelLocal)
-        => ExecutorProcessosAutorizadosWindows.ReiniciarAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
+        => _executorProcessos.ReiniciarAplicativoAutorizado(aplicativo, caminhoExecutavelLocal);
 
     public ResultadoExecutorSessaoWindows ListarProcessosAutorizados()
-        => ExecutorProcessosAutorizadosWindows.ListarProcessosAutorizados();
+        => _executorProcessos.ListarProcessosAutorizados();
 
     public ResultadoExecutorSessaoWindows ListarProcessosAutorizados(
         IReadOnlyDictionary<AplicativoSessaoAutorizado, string?> caminhosExecutaveisLocais)
-        => ExecutorProcessosAutorizadosWindows.ListarProcessosAutorizados(caminhosExecutaveisLocais);
+        => _executorProcessos.ListarProcessosAutorizados(caminhosExecutaveisLocais);
 
     public ResultadoExecutorSessaoWindows ConsultarCotasOpenUsage()
         => _leitorOpenUsage.ConsultarCotasOpenUsage();

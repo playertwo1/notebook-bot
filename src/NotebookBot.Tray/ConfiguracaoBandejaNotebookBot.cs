@@ -54,6 +54,9 @@ public static class ConfiguracaoBandejaNotebookBot
         services.AddSingleton<IRelogio, RelogioSistema>();
         services.AddSingleton<AvaliadorExpiracaoComandos>();
         services.AddSingleton<IResolvedorIdentidadePipe, ResolvedorIdentidadePipeWindows>();
+        services.AddSingleton<SinalEncerramentoSessaoWindows>();
+        services.AddSingleton<IAmbienteProcessosWindows, AmbienteProcessosWindowsReal>();
+        services.AddSingleton<ExecutorProcessosAutorizadosInstancia>();
         services.AddSingleton<IExecutorSessaoWindows, ExecutorSessaoWindows>();
         services.AddSingleton<DespachanteAcoesSessaoWindows>();
         services.AddSingleton<IDespachanteAcoesSessao>(sp => sp.GetRequiredService<DespachanteAcoesSessaoWindows>());
