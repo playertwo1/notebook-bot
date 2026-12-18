@@ -284,6 +284,156 @@ public sealed class PainelTelegramSubmenusLiveTests
         Assert.Contains("truncado", limitado, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task Energia_DesligarEReiniciarPeloPainel_IncluemAvisoDeAppsEAgentesAtivos()
+    {
+        using var ctx = new CtxLive(
+            appsConfigurados: [AplicativoSessaoAutorizado.T3Code, AplicativoSessaoAutorizado.Claude],
+            appsEmExecucao: [AplicativoSessaoAutorizado.T3Code, AplicativoSessaoAutorizado.Claude],
+            agentesEmExecucao: [AplicativoSessaoAutorizado.Claude]);
+
+        await ctx.MensagemAsync("/painel");
+        var idPainel = ctx.Transporte.ObterEnviosComId()[0].MensagemId;
+        await ctx.CallbackAsync("painel:energia", mensagemId: idPainel);
+
+        var pedidoDesligar = await ctx.CallbackAsync("controle:desligar_sistema", mensagemId: idPainel);
+        Assert.Contains("Confirmação necessária para 'Desligar notebook", pedidoDesligar.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        Assert.Contains("T3 Code", pedidoDesligar.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        Assert.Contains("Claude", pedidoDesligar.RespostaEnviadaPtBr, StringComparison.Ordinal);
+
+        var pedidoReiniciar = await ctx.CallbackAsync("controle:reiniciar_sistema", mensagemId: idPainel);
+        Assert.Contains("Confirmação necessária para 'Reiniciar notebook", pedidoReiniciar.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        Assert.Contains("T3 Code", pedidoReiniciar.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        Assert.Contains("Claude", pedidoReiniciar.RespostaEnviadaPtBr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Confirmacao_ConfirmarCancelarExpirarOuInvalida_EditaEmLugarELimpaTeclado()
+    {
+        using var ctx = new CtxLive();
+
+        // 1. Cancelar edita em lugar e limpa botões.
+        await ctx.CallbackAsync("painel:acao:autonomo_ativar");
+        var botaoCancelar = ctx.Transporte.ObterMensagensComBotoes().Last().Botoes.SelectMany(l => l)
+            .Single(b => b.DadosCallback.StartsWith("cancelar:", StringComparison.Ordinal));
+        const long msgCancel = 2001;
+        ctx.Transporte.RegistrarMensagemExistente(Dono, msgCancel);
+
+        var resCancel = await ctx.CallbackAsync(botaoCancelar.DadosCallback, mensagemId: msgCancel);
+        Assert.Contains("Solicitação de controle cancelada.", resCancel.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        var edicaoCancel = ctx.Transporte.ObterEdicoes().Last();
+        Assert.Equal(msgCancel, edicaoCancel.MensagemId);
+        Assert.Empty(edicaoCancel.Botoes);
+
+        // 2. Confirmar ação sem contagem edita em lugar e limpa botões.
+        await ctx.CallbackAsync("painel:acao:autonomo_ativar");
+        var botaoConfirmar = ctx.Transporte.ObterMensagensComBotoes().Last().Botoes.SelectMany(l => l)
+            .Single(b => b.DadosCallback.StartsWith("confirmar:", StringComparison.Ordinal));
+        const long msgConfirm = 2002;
+        ctx.Transporte.RegistrarMensagemExistente(Dono, msgConfirm);
+
+        await ctx.CallbackAsync(botaoConfirmar.DadosCallback, mensagemId: msgConfirm);
+        var edicaoConfirm = ctx.Transporte.ObterEdicoes().Last();
+        Assert.Equal(msgConfirm, edicaoConfirm.MensagemId);
+        Assert.Empty(edicaoConfirm.Botoes);
+
+        // 3. Reuso inválido edita em lugar e limpa botões.
+        const long msgInvalida = 2003;
+        ctx.Transporte.RegistrarMensagemExistente(Dono, msgInvalida);
+        var resInvalida = await ctx.CallbackAsync(botaoConfirmar.DadosCallback, mensagemId: msgInvalida);
+        Assert.Contains("Confirmação inválida, já utilizada", resInvalida.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        var edicaoInvalida = ctx.Transporte.ObterEdicoes().Last();
+        Assert.Equal(msgInvalida, edicaoInvalida.MensagemId);
+        Assert.Empty(edicaoInvalida.Botoes);
+
+        // 4. Expirada (> 60s) edita em lugar e limpa botões.
+        await ctx.CallbackAsync("painel:acao:autonomo_sair");
+        var botaoExpirado = ctx.Transporte.ObterMensagensComBotoes().Last().Botoes.SelectMany(l => l)
+            .Single(b => b.DadosCallback.StartsWith("confirmar:", StringComparison.Ordinal));
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(65));
+        const long msgExpirada = 2004;
+        ctx.Transporte.RegistrarMensagemExistente(Dono, msgExpirada);
+
+        var resExpirada = await ctx.CallbackAsync(botaoExpirado.DadosCallback, mensagemId: msgExpirada);
+        Assert.True(resExpirada.DescartadaPorExpiracao);
+        var edicaoExpirada = ctx.Transporte.ObterEdicoes().Last();
+        Assert.Equal(msgExpirada, edicaoExpirada.MensagemId);
+        Assert.Empty(edicaoExpirada.Botoes);
+
+        // 5. Fallback para EnviarMensagemAsync quando a mensagem foi apagada no chat.
+        await ctx.CallbackAsync("painel:acao:autonomo_sair");
+        var botaoFallback = ctx.Transporte.ObterMensagensComBotoes().Last().Botoes.SelectMany(l => l)
+            .Single(b => b.DadosCallback.StartsWith("cancelar:", StringComparison.Ordinal));
+        const long msgApagada = 2099; // Não registrada em _mensagensExistentes -> lança MensagemTelegramInexistenteException.
+        var enviadasAntes = ctx.Transporte.ObterMensagensEnviadas().Count;
+
+        await ctx.CallbackAsync(botaoFallback.DadosCallback, mensagemId: msgApagada);
+        Assert.Equal(enviadasAntes + 1, ctx.Transporte.ObterMensagensEnviadas().Count);
+        Assert.Contains("Solicitação de controle cancelada.", ctx.Transporte.ObterMensagensEnviadas().Last().TextoPtBr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ContagemEnergia_ConfirmarMostraBotaoCancelar_EnergiaExibeStatus_ECancelamentoFuncionaDeAmbosOsLocais()
+    {
+        using var ctx = new CtxLive(manterContagemAtiva: true);
+        await ctx.MensagemAsync("/painel");
+        var idPainel = ctx.Transporte.ObterEnviosComId()[0].MensagemId;
+        await ctx.CallbackAsync("painel:energia", mensagemId: idPainel);
+
+        // 1. Confirmar Desligar transforma a mensagem de confirmação em status de contagem com botão "Cancelar contagem".
+        await ctx.CallbackAsync("controle:desligar_sistema", mensagemId: idPainel);
+        var botaoConfirmar = ctx.Transporte.ObterMensagensComBotoes().Last().Botoes.SelectMany(l => l)
+            .Single(b => b.DadosCallback.StartsWith("confirmar:", StringComparison.Ordinal));
+        const long msgConfirmacao = 3001;
+        ctx.Transporte.RegistrarMensagemExistente(Dono, msgConfirmacao);
+
+        await ctx.CallbackAsync(botaoConfirmar.DadosCallback, mensagemId: msgConfirmacao);
+        var edicaoContagem = ctx.Transporte.ObterEdicoes().Last();
+        Assert.Equal(msgConfirmacao, edicaoContagem.MensagemId);
+        Assert.Contains("Desligamento agendado em 30s", edicaoContagem.TextoPtBr, StringComparison.Ordinal);
+        var botaoCancelarCard = Assert.Single(edicaoContagem.Botoes.SelectMany(l => l));
+        Assert.Contains("Cancelar contagem", botaoCancelarCard.TextoPtBr, StringComparison.Ordinal);
+        Assert.Equal(RoteadorComandosTelegram.CallbackCancelarContagem, botaoCancelarCard.DadosCallback);
+
+        // 2. Submenu Energia exibe contagem ativa (ação + segundos restantes) e botão "Cancelar contagem" na primeira linha.
+        ctx.Relogio.Avancar(TimeSpan.FromSeconds(6));
+        await ctx.CallbackAsync("painel:energia", mensagemId: idPainel);
+        var edicaoEnergia = ctx.Transporte.ObterEdicoes().Last();
+        Assert.Equal(idPainel, edicaoEnergia.MensagemId);
+        Assert.Contains("Contagem ativa: Desligar em 24s.", edicaoEnergia.TextoPtBr, StringComparison.Ordinal);
+        var primeiraLinha = edicaoEnergia.Botoes[0];
+        var botaoCancelarPainel = Assert.Single(primeiraLinha);
+        Assert.Contains("Cancelar contagem", botaoCancelarPainel.TextoPtBr, StringComparison.Ordinal);
+        Assert.Equal(RoteadorComandosTelegram.CallbackCancelarContagemPainel, botaoCancelarPainel.DadosCallback);
+
+        // 3. Tocar em "Cancelar contagem" no cartão de contagem cancela sem segunda confirmação e limpa o botão em lugar.
+        var resCancelarCard = await ctx.CallbackAsync(botaoCancelarCard.DadosCallback, mensagemId: msgConfirmacao);
+        Assert.True(resCancelarCard.Autorizada);
+        Assert.Contains("cancelada com segurança", resCancelarCard.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        Assert.True(ctx.Acoes.ObterContagemPendente()?.Cancelado);
+        var edicaoCardCancelado = ctx.Transporte.ObterEdicoes().Last();
+        Assert.Equal(msgConfirmacao, edicaoCardCancelado.MensagemId);
+        Assert.Empty(edicaoCardCancelado.Botoes);
+
+        // 4. Iniciar nova contagem (Reiniciar) e cancelar pelo botão no submenu Energia: atualiza o submenu e remove o botão.
+        await ctx.CallbackAsync("controle:reiniciar_sistema", mensagemId: idPainel);
+        var botaoConfirmarReinicio = ctx.Transporte.ObterMensagensComBotoes().Last().Botoes.SelectMany(l => l)
+            .Single(b => b.DadosCallback.StartsWith("confirmar:", StringComparison.Ordinal));
+        const long msgConfirmacao2 = 3002;
+        ctx.Transporte.RegistrarMensagemExistente(Dono, msgConfirmacao2);
+        await ctx.CallbackAsync(botaoConfirmarReinicio.DadosCallback, mensagemId: msgConfirmacao2);
+        Assert.False(ctx.Acoes.ObterContagemPendente()?.Cancelado);
+
+        var resCancelarPainel = await ctx.CallbackAsync(RoteadorComandosTelegram.CallbackCancelarContagemPainel, mensagemId: idPainel);
+        Assert.True(resCancelarPainel.Autorizada);
+        Assert.Contains("cancelada com segurança", resCancelarPainel.RespostaEnviadaPtBr, StringComparison.Ordinal);
+        Assert.True(ctx.Acoes.ObterContagemPendente()?.Cancelado);
+        var edicaoEnergiaDepois = ctx.Transporte.ObterEdicoes().Last();
+        Assert.Equal(idPainel, edicaoEnergiaDepois.MensagemId);
+        Assert.DoesNotContain("Contagem ativa:", edicaoEnergiaDepois.TextoPtBr, StringComparison.Ordinal);
+        Assert.DoesNotContain(edicaoEnergiaDepois.Botoes.SelectMany(l => l), b => b.TextoPtBr.Contains("Cancelar contagem", StringComparison.Ordinal));
+    }
+
     private sealed class CtxLive : IDisposable
     {
         private readonly ICofreCredenciais _cofre;
@@ -293,7 +443,9 @@ public sealed class PainelTelegramSubmenusLiveTests
             bool hibernacaoDisponivel = false,
             bool comHistorico = false,
             IReadOnlyList<AplicativoSessaoAutorizado>? appsConfigurados = null,
-            IReadOnlyList<AplicativoSessaoAutorizado>? appsEmExecucao = null)
+            IReadOnlyList<AplicativoSessaoAutorizado>? appsEmExecucao = null,
+            IReadOnlyList<AplicativoSessaoAutorizado>? agentesEmExecucao = null,
+            bool manterContagemAtiva = false)
         {
             Diretorio = Path.Combine(Path.GetTempPath(), $"notebook-bot-live-painel-{Guid.NewGuid():N}");
             Directory.CreateDirectory(Diretorio);
@@ -322,11 +474,14 @@ public sealed class PainelTelegramSubmenusLiveTests
             Energia = new ControleEnergiaFalso(hibernacaoDisponivel);
             Tela = new ControleTelaFalso();
             Modos = new GerenciadorModosEnergia(Energia, Tela, Relogio);
-            Acoes = new GerenciadorAcoesEnergia(Energia, Relogio, aguardarAsync: (_, _) => Task.CompletedTask);
+            Func<TimeSpan, CancellationToken, Task> aguardarContagem = manterContagemAtiva
+                ? (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)
+                : (_, _) => Task.CompletedTask;
+            Acoes = new GerenciadorAcoesEnergia(Energia, Relogio, aguardarAsync: aguardarContagem);
 
             var repoApps = new RepositorioAppsEmMemoria(Relogio, appsConfigurados ?? []);
             Processos = new GerenciadorProcessosFalso(appsEmExecucao ?? []);
-            Apps = new GerenciadorAplicativosEAgentes(repoApps, Processos, new ProvedorAgentesFalso(), new ProvedorCotasFalso(), Relogio);
+            Apps = new GerenciadorAplicativosEAgentes(repoApps, Processos, new ProvedorAgentesFalso(agentesEmExecucao ?? []), new ProvedorCotasFalso(), Relogio);
 
             Agendador = new GerenciadorAgendamentosProtegidos(
                 new RepositorioAgendamentosEmMemoria(Relogio),
@@ -531,13 +686,31 @@ public sealed class PainelTelegramSubmenusLiveTests
             => Task.FromResult(ResultadoOperacaoAplicativo.Ok($"Aplicativo {aplicativo} reiniciado."));
     }
 
-    private sealed class ProvedorAgentesFalso : IProvedorAgentes
+    private sealed class ProvedorAgentesFalso(IReadOnlyList<AplicativoSessaoAutorizado>? emExecucao = null) : IProvedorAgentes
     {
+        private readonly IReadOnlyList<AplicativoSessaoAutorizado> _emExecucao = emExecucao ?? [];
+
         public Task<IReadOnlyList<DiagnosticoAgente>> ConsultarAgentesAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<DiagnosticoAgente>>([]);
+        {
+            IReadOnlyList<DiagnosticoAgente> lista = _emExecucao
+                .Select(app => new DiagnosticoAgente(app, true, EstadoTarefaAgente.EmExecucao, 1, 0, 0, true, "Em execução"))
+                .ToArray();
+            return Task.FromResult(lista);
+        }
 
         public Task<DiagnosticoAgente> ConsultarAgenteAsync(AplicativoSessaoAutorizado aplicativo, CancellationToken cancellationToken = default)
-            => Task.FromResult(new DiagnosticoAgente(aplicativo, false, EstadoTarefaAgente.Desconhecido, null, null, null, false, "Indisponível"));
+        {
+            var ativo = _emExecucao.Contains(aplicativo);
+            return Task.FromResult(new DiagnosticoAgente(
+                aplicativo,
+                ativo,
+                ativo ? EstadoTarefaAgente.EmExecucao : EstadoTarefaAgente.Desconhecido,
+                ativo ? 1 : null,
+                ativo ? 0 : null,
+                ativo ? 0 : null,
+                ativo,
+                ativo ? "Em execução" : "Indisponível"));
+        }
     }
 
     private sealed class ProvedorCotasFalso : IProvedorCotasOpenUsage

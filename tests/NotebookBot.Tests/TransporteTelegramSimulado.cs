@@ -78,16 +78,16 @@ internal sealed class TransporteTelegramSimulado : ITransporteTelegram
     public IReadOnlyList<(long ChatId, long MensagemId, string TextoPtBr, IReadOnlyList<IReadOnlyList<BotaoInlineTelegram>> Botoes)> ObterEnviosComId() =>
         [.. _envios];
 
-    /// <summary>Registra uma mensagem já existente no chat para testar edições em mensagens não fixadas.</summary>
-    public void RegistrarMensagemExistente(long chatId, long mensagemId, string textoPtBr = "")
-    {
-        _mensagensExistentes[(chatId, mensagemId)] = textoPtBr;
-    }
-
     /// <summary>Simula o usuário apagando uma mensagem do chat: a próxima edição dela falha como no Telegram.</summary>
     public void RemoverMensagem(long chatId, long mensagemId)
     {
         _mensagensExistentes.TryRemove((chatId, mensagemId), out _);
+    }
+
+    /// <summary>Registra uma mensagem existente (ex.: prompt de confirmação) para permitir edição in-place nos testes.</summary>
+    public void RegistrarMensagemExistente(long chatId, long mensagemId, string texto = "")
+    {
+        _mensagensExistentes[(chatId, mensagemId)] = texto;
     }
 
     public bool MensagemExiste(long chatId, long mensagemId) => _mensagensExistentes.ContainsKey((chatId, mensagemId));
