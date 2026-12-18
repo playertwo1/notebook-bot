@@ -238,6 +238,11 @@ public sealed partial class DespachanteRequisicoesPainel : IDespachanteRequisico
         var resultado = _processadorPainel is null
             ? new ResultadoAcaoPainelIpc(solicitacao.IdSolicitacao, false, "Controle do painel indisponível neste serviço.")
             : await _processadorPainel.ProcessarAsync(solicitacao, cancellationToken).ConfigureAwait(false);
+        if (solicitacao.Acao is AcaoPainel.AbrirAplicativo or AcaoPainel.FecharAplicativo)
+        {
+            _montadorPainel?.InvalidarCacheAplicativos();
+        }
+
         return EnquadramentoIpc.CriarEnvelope(
             TipoMensagemIpc.ResultadoAcaoPainel,
             resultado,

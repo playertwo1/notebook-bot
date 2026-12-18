@@ -18,6 +18,8 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
     private readonly TimeSpan _duracaoAutoLimpezaSucesso;
     private readonly RelayCommand _atualizarCommand;
     private readonly RelayCommand _descartarMensagemCommand;
+    private readonly Dictionary<PaginaBase, PainelServicoIpc> _ultimoPainelPorPagina = new();
+    private PainelServicoIpc? _ultimoPainel;
     private PaginaBase _paginaSelecionada;
     private bool _visivel;
     private bool _estaAtualizando;
@@ -90,6 +92,7 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            AplicarUltimoPainelSePendente(value);
             Definir(ref _paginaSelecionada, value);
             NotificarEstadoContato();
         }
@@ -290,10 +293,10 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            foreach (var pagina in Paginas)
-            {
-                pagina.Atualizar(painel);
-            }
+            _ultimoPainel = painel;
+            var paginaAtual = _paginaSelecionada;
+            paginaAtual.Atualizar(painel);
+            _ultimoPainelPorPagina[paginaAtual] = painel;
 
             EstadoResumo = painel.ResumoEstadoPtBr;
             ResumoDispositivo = $"{painel.NomeDispositivo} · {painel.PerfilAtivoPtBr}";
@@ -392,6 +395,24 @@ public sealed class JanelaPrincipalViewModel : ObservableObject, IDisposable
             anterior.Cancel();
             anterior.Dispose();
         }
+    }
+
+    private void AplicarUltimoPainelSePendente(PaginaBase pagina)
+    {
+        var painel = _ultimoPainel;
+        if (painel is null)
+        {
+            return;
+        }
+
+        if (_ultimoPainelPorPagina.TryGetValue(pagina, out var aplicado)
+            && ReferenceEquals(aplicado, painel))
+        {
+            return;
+        }
+
+        pagina.Atualizar(painel);
+        _ultimoPainelPorPagina[pagina] = painel;
     }
 
     private void NotificarEstadoContato()

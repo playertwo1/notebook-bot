@@ -114,6 +114,14 @@ internal static class AuxiliaresAvisosTeste
         public Task<IReadOnlyList<EventoHistorico>> ObterEventosAsync(DateTimeOffset inicioUtc, DateTimeOffset fimUtc, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<EventoHistorico>>(Eventos.ToArray());
 
+        public Task<IReadOnlyList<EventoHistorico>> ObterEventosRecentesPorCategoriaAsync(string categoria, DateTimeOffset inicioUtc, DateTimeOffset fimUtc, int limite, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<EventoHistorico>>(
+                Eventos
+                    .Where(e => e.Categoria == categoria && e.InstanteUtc >= inicioUtc && e.InstanteUtc < fimUtc)
+                    .OrderByDescending(e => e.InstanteUtc)
+                    .Take(limite)
+                    .ToArray());
+
         public Task<IReadOnlyList<ResumoDiario>> ObterResumosDiariosAsync(DateOnly inicio, DateOnly fim, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<ResumoDiario>>([]);
 
