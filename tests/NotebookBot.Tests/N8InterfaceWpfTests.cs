@@ -722,6 +722,68 @@ public sealed class N8InterfaceWpfTests
     }
 
     [Fact]
+    public async Task JanelaPrincipal_IgnoraNotificacoesTardiasAposDispose()
+    {
+        var filaUi = new Queue<Action>();
+        var enfileirar = false;
+        var cliente = new ClienteFalso(_ => Task.FromResult(CriarPainel()));
+        var contexto = new ContextoPainel(
+            cliente,
+            new RelogioFalso(InicioUtc),
+            new ConfirmadorFalso(true),
+            despacharUi: acao =>
+            {
+                if (enfileirar)
+                {
+                    filaUi.Enqueue(acao);
+                }
+                else
+                {
+                    acao();
+                }
+            });
+        var temas = new GerenciadorTemas(Path.Combine(Path.GetTempPath(), "nb-n8-" + Guid.NewGuid().ToString("N"), "bandeja.json"));
+        var janela = new JanelaPrincipalViewModel(
+            contexto,
+            new TemporizadorFalso(),
+            temas,
+            null,
+            null,
+            duracaoAutoLimpezaSucesso: TimeSpan.FromMilliseconds(40));
+
+        Assert.Equal(TimeSpan.FromSeconds(5), JanelaPrincipalViewModel.DuracaoAutoLimpezaSucesso);
+        Assert.Equal(TimeSpan.FromSeconds(5), PainelCompactoViewModel.DuracaoAutoLimpezaSucesso);
+
+        contexto.Informar("Ação concluída antes do dispose.", TomNotificacaoPainel.Sucesso);
+        var notificacaoAntesDispose = janela.NotificacaoAcao;
+        Assert.NotNull(notificacaoAntesDispose);
+        Assert.Equal("Ação concluída antes do dispose.", janela.MensagemAcao);
+
+        // Enfileira uma notificação antes do Dispose para simular callback tardio na thread da UI.
+        enfileirar = true;
+        contexto.Informar("Callback tardio na UI.", TomNotificacaoPainel.Erro);
+        Assert.Single(filaUi);
+
+        janela.Dispose();
+
+        // Executa o callback que já estava na fila da UI após o Dispose.
+        while (filaUi.Count > 0)
+        {
+            filaUi.Dequeue()();
+        }
+
+        // Publica uma nova notificação após o Dispose.
+        enfileirar = false;
+        contexto.Informar("Mensagem publicada após dispose.", TomNotificacaoPainel.Aviso);
+
+        // Aguarda além da duração de auto-limpeza para garantir que o timer foi cancelado.
+        await Task.Delay(80);
+
+        Assert.Same(notificacaoAntesDispose, janela.NotificacaoAcao);
+        Assert.Equal("Ação concluída antes do dispose.", janela.MensagemAcao);
+    }
+
+    [Fact]
     public async Task PainelCompacto_MostraBannerDeErro_PlaceholderOffline_EDesabilitaControlesQuandoSemContatoOuAtualizando()
     {
         var falharPainel = false;
